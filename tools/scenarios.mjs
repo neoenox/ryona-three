@@ -34,7 +34,7 @@ const setupFrontPin = () => {
   const e = s.enemies[0];
   e.resetForMotionPreview();
   window.__cap.placeFront(e, s, 0.60); // CombatConstants.GrabStandoff
-  window.__cap.freezeOthers(s);
+  // ほかの敵は固定しない（Unity の GrappleTestDriver も固定しない。固定すると二人目・殴り役・引き起こしの加勢が来ない）。
   const ok = e.forceStartPin(false);
   return { ok, grappled: s.grapple.isGrappled, kind: s.grapple.kind, wall: s.grapple.isWallPin };
 };
@@ -45,7 +45,7 @@ const setupWallPin = () => {
   const e = s.enemies[0];
   e.resetForMotionPreview();
   window.__cap.placeFront(e, s, 0.90);
-  window.__cap.freezeOthers(s);
+  // ほかの敵は固定しない（Unity の GrappleTestDriver も固定しない。固定すると二人目・殴り役・引き起こしの加勢が来ない）。
   const ok = e.forceStartPin(true);
   return { ok, grappled: s.grapple.isGrappled, kind: s.grapple.kind, wall: s.grapple.isWallPin };
 };
@@ -56,7 +56,7 @@ const setupBearHug = () => {
   const e = s.enemies[0];
   e.resetForMotionPreview();
   window.__cap.placeFront(e, s, 0.54); // CombatConstants.BearHugStandoff
-  window.__cap.freezeOthers(s);
+  // ほかの敵は固定しない（Unity の GrappleTestDriver も固定しない。固定すると二人目・殴り役・引き起こしの加勢が来ない）。
   const ok = e.forceStartBearHug();
   return { ok, grappled: s.grapple.isGrappled, kind: s.grapple.kind };
 };
@@ -67,7 +67,7 @@ const setupAnkle = () => {
   const e = s.enemies[0];
   e.resetForMotionPreview();
   window.__cap.placeBack(e, s, 0.72);
-  window.__cap.freezeOthers(s);
+  // ほかの敵は固定しない（Unity の GrappleTestDriver も固定しない。固定すると二人目・殴り役・引き起こしの加勢が来ない）。
   const ok = e.forceStartBackGrab(3); // GrappleKind.AnkleGrab
   return { ok, grappled: s.grapple.isGrappled, kind: s.grapple.kind };
 };
@@ -80,7 +80,7 @@ const setupHaul = (args) => {
   const e = s.enemies[0];
   e.resetForMotionPreview();
   window.__cap.placeFront(e, s, 1.15);
-  window.__cap.freezeOthers(s);
+  // ほかの敵は固定しない（Unity の GrappleTestDriver も固定しない。固定すると二人目・殴り役・引き起こしの加勢が来ない）。
   window.__cap.forceDown(s, e, args.prone);
   return { down: s.stats.isDown, forward: s.stats.downIsForward, haulActive: s.haul.active };
 };
@@ -92,7 +92,7 @@ const setupMount = (args) => {
   const e = s.enemies[0];
   e.resetForMotionPreview();
   window.__cap.placeFront(e, s, 1.15);
-  window.__cap.freezeOthers(s);
+  // ほかの敵は固定しない（Unity の GrappleTestDriver も固定しない。固定すると二人目・殴り役・引き起こしの加勢が来ない）。
   window.__cap.forceDown(s, e, args.prone);
   return { down: s.stats.isDown, forward: s.stats.downIsForward };
 };

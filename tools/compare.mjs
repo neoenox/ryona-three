@@ -6,7 +6,7 @@
 //
 // 対応の取り方:
 //   - Unity の f_m は t = m × 間隔（idle は 0.5 秒、ほかは 0.05 秒）。Unity の全フレームから rows 枚を等間隔に選ぶ。
-//   - spike は capture.json の t が最も近い保存フレームを選ぶ（ずれは各セルに Δt として出す）。
+//   - spike は実時間（コマ番号 ÷ 60）が最も近い保存フレームを選ぶ。capture.json の t はヒットストップで止まるので使わない。
 //     spike の撮影が短くて届かないときは「範囲外」と書いて空ける（無理に最後のコマを当てない）。
 //   - motionseq は 1 場面 70 枚 × 10 で、保存番号がそのまま Unity の番号に対応する（compare-conditions.md）。
 // 画像は Unity の見え方と同じ向き（capture.mjs の撮った画は CSS の左右反転を含む）。
@@ -52,14 +52,17 @@ function pairUp(spikeDir) {
     const uT = m * interval;
     let s = null;
     if (key === 'motionseq') {
-      s = frames[m] ? { index: m, t: frames[m].t, row: frames[m] } : null;
+      s = frames[m] ? { index: m, t: frames[m].t, gameT: frames[m].t, row: frames[m] } : null;
     } else {
-      // spike の t は 1 コマ目が約 1/60 秒。Unity の f_0 を t=0 とみなし、最も近い t を選ぶ。
-      const lastT = frames[frames.length - 1]?.t ?? 0;
-      if (uT <= lastT + interval / 2) {
+      // Unity の連番は実時間で撮る（ヒットストップ中も 0.05 秒ごとに残る）。spike の capture.json の t は
+      // ゲーム内時刻でヒットストップ中は止まるので、t ではなく実時間（保存 k は (k × every + 1) / 60 秒）で合わせる。
+      const every = cap.every ?? 1;
+      const real = (k) => (k * every + 1) / 60;
+      const last = frames.length - 1;
+      if (uT <= real(last) + interval / 2) {
         let best = 0;
-        for (let i = 1; i < frames.length; i++) if (Math.abs(frames[i].t - uT) < Math.abs(frames[best].t - uT)) best = i;
-        s = { index: best, t: frames[best].t, row: frames[best] };
+        for (let i = 1; i < frames.length; i++) if (Math.abs(real(i) - uT) < Math.abs(real(best) - uT)) best = i;
+        s = { index: best, t: +real(best).toFixed(3), gameT: frames[best].t, row: frames[best] };
       }
     }
     pairs.push({ unity: { index: m, t: +uT.toFixed(3), file: findFrame(unity.dir, m) },
@@ -84,7 +87,7 @@ function html(job) {
   const body = job.pairs.map((p) => {
     const u = cell(p.unity.file ? dataUrl(p.unity.file) : null, `Unity #${p.unity.index} t=${p.unity.t.toFixed(2)}`, 'Unity のコマが見つからない');
     const s = p.spike
-      ? cell(dataUrl(p.spike.file), `spike #${p.spike.index} t=${p.spike.t.toFixed(2)} Δt=${(p.spike.t - p.unity.t).toFixed(2)} ${stateLabel(p.spike.state)}`, '')
+      ? cell(dataUrl(p.spike.file), `spike #${p.spike.index} 実${p.spike.t.toFixed(2)}s（ゲーム${(p.spike.gameT ?? p.spike.t).toFixed(2)}） ${stateLabel(p.spike.state)}`, '')
       : cell(null, 'spike —', '範囲外（spike の撮影が短い）');
     return `<div class="r">${s}${u}</div>`;
   }).join('');
@@ -108,7 +111,7 @@ try {
     await page.screenshot({ path: out, fullPage: true });
     fs.writeFileSync(path.join(dir, 'compare.json'), JSON.stringify({
       scenario: job.key, unityDir: job.unity.dir, interval: job.interval, rows,
-      pairs: job.pairs.map((p) => ({ unity: { index: p.unity.index, t: p.unity.t }, spike: p.spike ? { index: p.spike.index, t: p.spike.t, state: stateLabel(p.spike.state) } : null })),
+      pairs: job.pairs.map((p) => ({ unity: { index: p.unity.index, t: p.unity.t }, spike: p.spike ? { index: p.spike.index, t: p.spike.t, gameT: p.spike.gameT, state: stateLabel(p.spike.state) } : null })),
     }, null, 2));
     const missing = job.pairs.filter((p) => !p.spike).length;
     console.log(`${job.key}: ${out}${missing ? `（範囲外 ${missing}/${rows}）` : ''}`);
