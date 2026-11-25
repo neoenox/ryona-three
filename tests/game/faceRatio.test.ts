@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   classifyFaceStage, isTransition, aggregateRatios, FaceStageNames,
+  FaceRequiredRatio, FaceBaseline, FaceBaselineTolerance, judgeFaceRatios,
   type FaceRatioRecord,
 } from '../../src/game/faceRatio';
 
@@ -122,5 +123,50 @@ describe('aggregateRatios（段ごとの readable 率）', () => {
   it('移行フレームが無ければ transition は null', () => {
     const r = aggregateRatios([rec({ readable: true, splitWeight: 0 })]);
     expect(r.transition).toBeNull();
+  });
+});
+
+describe('M2 回帰ゲート（tools/face-gate.mjs が使う判定）', () => {
+  it('Unity の RequiredRatio を固定する（二人がかりだけ 0.90）', () => {
+    expect([...FaceRequiredRatio]).toEqual([0.75, 0.75, 0.90, 0.75]);
+  });
+
+  it('基準値は実測（998f6ed、4200 フレーム、Held のみ）より下げない', () => {
+    // node tools/face-gate.mjs の実測: 488/545, 170/182, 311/351, 397〜398/526。
+    // これを下回る値へ書き換えたら落ちる（基準を緩めるのは「直した」ではなく「見逃した」）。
+    const floor = [488 / 545, 170 / 182, 311 / 351, 397 / 526];
+    FaceBaseline.forEach((b, i) => {
+      expect(b.readable / b.total).toBeGreaterThanOrEqual(floor[i]! - 1e-12);
+    });
+    expect(FaceBaselineTolerance).toBeLessThanOrEqual(0.005);
+  });
+
+  it('基準どおりなら悪化なし。下限 0.90 未達の段は未達として返す（下限を下げて通さない）', () => {
+    const j = judgeFaceRatios(FaceBaseline.map((b) => b.readable / b.total));
+    expect(j.every((s) => s.notWorse)).toBe(true);
+    expect(j.map((s) => s.meetsRequired)).toEqual(
+      FaceBaseline.map((b, i) => b.readable / b.total >= FaceRequiredRatio[i]!));
+  });
+
+  it('許容幅を超えて下がった段は悪化として落ちる', () => {
+    const measured = FaceBaseline.map((b) => b.readable / b.total);
+    measured[3] = measured[3]! - 0.006;
+    const j = judgeFaceRatios(measured);
+    expect(j[3]!.notWorse).toBe(false);
+    expect(j[0]!.notWorse && j[1]!.notWorse && j[2]!.notWorse).toBe(true);
+  });
+
+  it('1 フレームの揺れは悪化にしない', () => {
+    const measured = FaceBaseline.map((b) => b.readable / b.total);
+    measured[3] = (FaceBaseline[3]!.readable - 1) / FaceBaseline[3]!.total;
+    expect(judgeFaceRatios(measured)[3]!.notWorse).toBe(true);
+  });
+
+  it('サンプル 0 の段（null）は測れていないので悪化扱い', () => {
+    const measured: Array<number | null> = FaceBaseline.map((b) => b.readable / b.total);
+    measured[2] = null;
+    const j = judgeFaceRatios(measured);
+    expect(j[2]!.notWorse).toBe(false);
+    expect(j[2]!.meetsRequired).toBe(false);
   });
 });
