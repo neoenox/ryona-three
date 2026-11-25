@@ -71,8 +71,8 @@ Unity と同じく **`stage === 8`（Held）のフレームだけ**を数えた�
 - ~~二人がかりが 0.8860 対 0.90 で未達~~ → `7cc1774` で 1.0000（351/351）。原因は `wallSplitGuard` ではなく、`gameMain.ts` の `wallEntrantPosition` が Unity 空間へ変換されておらず、振り向きが ±42° に張り付いて拘束役の側を向いていたこと
 - **3 人がかりは 0.7567（398/526）**。Unity の実測（`MioPrototype/Logs` の `[FaceVisible]` 6 回）が 74〜81% なので、Unity と同等の範囲。移植の差としての未達ではない。turned は顔パンの山と一致
 - 顔パンの押し方向（`gameMain.ts` の `playFacePunch`）は **意図的に Unity と左右逆のまま**（ユーザー判断 2026-11-25）。Unity どおりにすると 3 人がかりの顔パンの山で後頭部が映る。差分は `Verify/qa/facepush-toU.patch`
-- `face` 場面（羽交い締め → 顔パン）は setup 成功でも 900 フレームで顔パンが 0 発・readable 0。原因未調査
-- `?game&nowallpin` の計測は壁と全段同じ値で、レーンを測れていない疑い
+- ~~`face` 場面で顔パンが 0 発~~ → `cfa41bb` で解消。`tools/scenarios.mjs` の `setupBackGrab` が拘束役以外を全員固定し、殴り役が選ばれなかった（Unity の `GrappleTestDriver` は固定しない）。乱数は未固定なので、M3 では `Verify/qa/capture-seeded.mjs` の固定が要る
+- ~~`?nowallpin` が効かない~~ → `8a2d449` で解消（`GameSession` の world に `noWallPin` が無かった）。既存の `measure-phases-v2-lane-held.json` は実は壁の計測なので使わない
 - 拘束・膝の hidden 57（遮蔽 A）は別問題
 
 ### 4. 顔可視率の回帰ゲート（`e426058`）
@@ -92,7 +92,7 @@ Unity と同じく **`stage === 8`（Held）のフレームだけ**を数えた�
    - 再計測は `node Verify/qa/measure-phases-v2.mjs` 相当で、Held のみ・4200 フレーム
 3. **M4 第2回: 実リグの角度を Unity の実測レンジと突き合わせて差分をリスト化**（rig-port の担当。まだ未実施）
 4. **M3: 19 場面の撮影と compare.png**（verifier。`tools/capture.mjs` と `tools/motion_audit.mjs` がある）
-5. **game-port の M1 REPORT 修正文の残り**（`REPORT.md` に古い「未」が 4 箇所残っている）
+5. ~~game-port の M1 REPORT 修正文の残り~~ → `4f5128d` で 5 行（1283・1305・1320・1330・1352）に根拠付きの訂正を付けた。再マウント待ちと Haul の Finish は既に「直した」と書かれていた
 
 ## 守るべきこと
 
