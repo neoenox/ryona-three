@@ -70,7 +70,10 @@
 
 **担当**: rig-port（生ボーン接続、ベース姿勢、拘束・打撃の姿勢）、visual-port（pinball カメラ・bearhug 残差）、lead（見た目の判断）
 **到達条件**:
-- JointSkeletonBuilder が実 VRM の `J_Bip_*` から Rest 回転と蝶番軸を Capture し、`measureJoints` の 12 関節すべてが Non-null
+- JointSkeletonBuilder が spike の VRM から Rest 回転と蝶番軸を Capture し、`measureJoints` の 12 関節すべてが Non-null
+  - 2026-11-25 訂正: spike は `src/gameMain.ts:337` で `v.humanoid.getNormalizedBoneNode(...)` を使っており、**正規化ボーン**（生ボーン `J_Bip_*` ではない）。REPORT.md の「生ボーンでの姿勢は未実施」と一致する
+  - したがって判定は「正規化ボーンを `JointSkeleton` へ渡して `isValid` / `hasRestRotations` / `hasHinges` が true」で行う。生ボーン名で拾うと第1回で必ず false になり「やらない」に誤判定するため
+  - 真の生ボーン姿勢が必要になった場合は別作業として切り出す
 - Idle / Walk / Guard / Down / GetUp の角度が Unity の実測レンジ内
 - belly / face / wallpin の compare.png で上体の折れと手首・足元の形が Unity と同等
 - 顔可視率が三人がかり 75% 以上・拘束・膝 84% 以上を維持

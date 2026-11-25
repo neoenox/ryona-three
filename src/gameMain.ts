@@ -481,6 +481,12 @@ document.body.appendChild(pauseEl);
 const clock = new THREE.Clock();
 // 検証用: __manualFrames を立てると自動の rAF を止め、__game.step(dt) で描画込みの 1 フレームずつ進められる（ペインの rAF が遅いとき用）。
 let manualDt: number | null = null;
+
+/** 直前フレームの顔の可視率（Unity の -facelog 相当）。撮影・QA が読む。 */
+const faceLog: Array<{
+  stage: number; held: number; visible: number; inFrame: number;
+  facingAngle: number; readable: boolean; blocker: string | null;
+}> = [];
 function frame() {
   if (!(window as unknown as { __manualFrames?: boolean }).__manualFrames) requestAnimationFrame(frame);
   const raw = manualDt ?? Math.min(clock.getDelta(), 1 / 20);
@@ -617,6 +623,22 @@ function frame() {
       });
     });
   }
+  // 顔の可視率を毎フレーム記録する（Unity の -facelog 相当）。
+  // 撮影・実プレイ QA が「顔が見えていたか」を数値で判定できるようにする。
+  // RequiredRatio との比較は呼び出し側（テスト・撮影スクリプト）が行う。
+  faceLog.length = 0;
+  const fr = faceReading();
+  const sess = session.grapple.session;
+  faceLog.push({
+    stage: sess.stage,
+    held: sess.heldSeconds,
+    visible: fr.visible,
+    inFrame: fr.inFrame,
+    facingAngle: fr.facingAngle,
+    readable: fr.readable,
+    blocker: (fr as { blocker?: string | null }).blocker ?? null,
+  });
+
   renderer.render(scene, camera);
 }
 frame();
@@ -628,4 +650,5 @@ function faceReading() {
   const probe = makeProbe(cp, cp.clone().add(new THREE.Vector3(0, 0, 1).applyQuaternion(cq)), camera.fov, 0.05);
   return { ...measureFace(probe, headPose(), blockers), size: screenFaceSize(probe, headPose()), lens: lensClearance(cp, blockers) };
 }
-(window as unknown as Record<string, unknown>).__game = { step: (dt = 1 / 60) => { manualDt = dt; try { frame(); } finally { manualDt = null; } }, faceReading, blockers, session, camera, scene, figures, get rig() { return playerRig; }, get animator() { return animator; }, get sfx() { return sfx; }, hitStop, get vrm() { return vrm; }, timeHost };
+(window as unknown as Record<string, unknown>).__game = { faceLog, step: (dt = 1 / 60) => { manualDt = dt; try { frame(); } finally { manualDt = null; } }, faceReading, blockers, session, camera, scene, figures, get rig() { return playerRig; }, get animator() { return animator; }, get sfx() { return sfx; }, hitStop, get vrm() { return vrm; }, timeHost };
+

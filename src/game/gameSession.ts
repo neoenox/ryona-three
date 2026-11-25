@@ -513,6 +513,10 @@ export class GameSession {
   update(dt: number, input: SessionInput = {}): HudView {
     this.time += dt;
 
+    // 戦闘の寄り引きと死亡演出。Unity の CameraDirector は Update（unscaled）で回る。
+    // これを呼ばないと死亡時の 1.25 引き / -0.85 見下ろしと deathFramingActive が動かない。
+    this.cameraDirector.update(input.unscaledDeltaTime ?? dt);
+
     this.stats.update(dt, { strugglePressed: input.struggle, moveSqrMagnitude: (input.moveX ?? 0) ** 2 });
     // 馬乗り・引き起こしは「リグが準備できている倒れた彼女」に対してだけ始まる。
     if (this.stats.isDown && !this.stats.isDead) {
