@@ -5,3 +5,8 @@ public/*.vrm
 public/voice/
 *.log
 .vite
+
+# 撮影・比較の出力（Verify/qa の既存ファイルは追跡済みのまま）
+Verify/*
+# 比較条件の文書だけは追跡する
+!Verify/compare-conditions.md

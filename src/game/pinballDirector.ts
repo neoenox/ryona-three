@@ -8,6 +8,12 @@ import type { PlayerGrapple } from './playerGrapple';
 import { BlowHitDeadlineSeconds, BlowFoldSeconds, HandOffWaitSeconds, RearResetSeconds, FinishWindupScale, FinishHitDeadlineSeconds, stepInGoal, sandwichHandOffKind } from './pinballFinish';
 
 export const CatchLeadSeconds = 0.63;   // 0.13 + 0.33 + 0.17
+/** 受け止めの窓から受け渡しまでの間（C# RunRounds の WaitForSeconds(CatchLeadSeconds + 0.12f) の 0.12）。 */
+export const HandOffBeatSeconds = 0.12;
+/** 受け渡しから次の往復が始まるまでの待ち（C# RunRounds の WaitForSeconds(0.9f)）。 */
+export const RoundRestSeconds = 0.9;
+/** 1 往復の所要（受け止め 0.63 ＋ 間 0.12 ＋ 待ち 0.9）。C# RunRounds と同値。 */
+export const RoundSeconds = CatchLeadSeconds + HandOffBeatSeconds + RoundRestSeconds;
 export const RollCheckSeconds = 1;
 export const AfterGrappleGraceSeconds = 1.5;
 export const OpeningTimeoutSeconds = 2.5;
@@ -49,12 +55,20 @@ export class PinballDirector {
   private sandwichNextAt = 0;
   private sandwichHitterLeft = false;
   private sandwichHitter: EnemyBrain | null = null;
+  /** 挟み撃ちで打ち終えた本数（C# の Sandwich の for の i）。命中数とは別に数える。 */
+  private sandwichBlow = 0;
   private sandwichLanded = 0;
   private inSandwich = false;
   /** 現在时刻（ラウンド進行用、update で進める）。 */
   private now = 0;
-  /** ラウンドの次に受け止めを待つ時刻。 */
-  private catchTime = 0;
+  /** いまの往復に入ったか（C# RunRounds の for の周回の頭まで来たか）。 */
+  private roundStarted = false;
+  /** 受け渡し（最終ラウンドなら挟み撃ち）を行う時刻。C# の WaitForSeconds(CatchLeadSeconds + 0.12f) の明け。 */
+  private handOffAt = 0;
+  /** 受け渡し後、次の往復が始まる時刻。C# の WaitForSeconds(0.9f) の明け。 */
+  private roundRestUntil = 0;
+  /** ピンポンを掛けている相手（解除でピンポン中フラグを戻すため保持する。C# の _grapple）。 */
+  private grappled: PlayerGrapple<any> | null = null;
 
   constructor(private readonly env: PinballEnv) {
     this.rules = PinballRules.default;
@@ -112,17 +126,22 @@ export class PinballDirector {
     if (!grapple) return;
 
     if (this.active) {
-      // 挟み撃ち・締めの進行
-      if (this.inSandwich) { this.tickSandwich(grapple); return; }
-      if (this.finishPending && this.now >= this.finishDeadline) { this.finishFallback(grapple); return; }
-      // 起点の胸突きが当たらないまま待ち続けない
-      if (this.round === 0 && !this.roundsRunning && this.now >= this.openingDeadline) {
-        this.env.log?.('[Pinball] cancel: 起点の胸突きが当たらない（時間切れ）');
-        grapple.release();
-        this.cancel();
-        return;
+      // 演出の途中で例外が出ても、ピンポン中フラグを残さない（背後に掴まれたまま固まるのを防ぐ）。
+      try {
+        // 挟み撃ち・締めの進行
+        if (this.inSandwich) { this.tickSandwich(grapple); return; }
+        if (this.finishPending && this.now >= this.finishDeadline) { this.finishFallback(grapple); return; }
+        // 起点の胸突きが当たらないまま待ち続けない
+        if (this.round === 0 && !this.roundsRunning && this.now >= this.openingDeadline) {
+          this.env.log?.('[Pinball] cancel: 起点の胸突きが当たらない（時間切れ）');
+          grapple.release();
+          this.cancel();
+          return;
+        }
+        this.tickRounds(grapple);
+      } catch (err) {
+        this.abortAfterError(grapple, err);
       }
-      this.tickRounds(grapple);
       return;
     }
 
@@ -165,31 +184,41 @@ export class PinballDirector {
     this.rear = rear;
     this.active = true;
     this.roundsRunning = false;
+    this.roundStarted = false;
+    this.roundRestUntil = 0;
+    this.handOffAt = 0;
     this.round = 0;
     this.inputUsed = false;
     this.nextAllowed = this.now + Math.max(4, cooldownSeconds) + 3;
+    // C# の SetPinball(true)。解除は必ず cancel（C# の Cancel → SetPinball(false)）を通すので、相手を覚えておく。
+    this.grappled = grapple;
     grapple.session.pinballActive = true;
-    grapple.begin(rear, GrappleKind.Back);
 
-    for (const e of this.env.enemies()) {
-      if (e && e !== front && e !== rear) e.lockForHandOff(4);
-    }
+    try {
+      grapple.begin(rear, GrappleKind.Back);
 
-    // 起点の胸突きは 1.0m（ジャブの届く 1.25m の内側）
-    const her = this.env.playerPos();
-    let side = Math.sign(front.pos.x - her.x);
-    if (Math.abs(side) < 0.5) side = 1;
-    front.cancelBystanderWindup(0);
-    front.place(new THREE.Vector3(her.x + OpeningStandOff * side, 0, her.z), side > 0 ? -Math.PI / 2 : Math.PI / 2);
-    if (!front.tryStartPinballPunch()) {
-      this.env.log?.(`[Pinball] cancel: ${front.name} が胸突きを始められない phase=${front.phase}`);
-      grapple.release();
-      this.cancel();
-      return;
+      for (const e of this.env.enemies()) {
+        if (e && e !== front && e !== rear) e.lockForHandOff(4);
+      }
+
+      // 起点の胸突きは 1.0m（ジャブの届く 1.25m の内側）
+      const her = this.env.playerPos();
+      let side = Math.sign(front.pos.x - her.x);
+      if (Math.abs(side) < 0.5) side = 1;
+      front.cancelBystanderWindup(0);
+      front.place(new THREE.Vector3(her.x + OpeningStandOff * side, 0, her.z), side > 0 ? -Math.PI / 2 : Math.PI / 2);
+      if (!front.tryStartPinballPunch()) {
+        this.env.log?.(`[Pinball] cancel: ${front.name} が胸突きを始められない phase=${front.phase}`);
+        grapple.release();
+        this.cancel();
+        return;
+      }
+      this.catchAt = this.now + front.tagPunchSecondsToStrike + CatchLeadSeconds;
+      this.openingDeadline = this.now + OpeningTimeoutSeconds;
+      this.env.log?.(`[Pinball] start front=${front.name} rear=${rear.name}`);
+    } catch (err) {
+      this.abortAfterError(grapple, err);
     }
-    this.catchAt = this.now + front.tagPunchSecondsToStrike + CatchLeadSeconds;
-    this.openingDeadline = this.now + OpeningTimeoutSeconds;
-    this.env.log?.(`[Pinball] start front=${front.name} rear=${rear.name}`);
   }
 
   /** 受け止めの入力（C# の Brace / Update の入力判定共通）。 */
@@ -201,11 +230,10 @@ export class PinballDirector {
     return timing;
   }
 
-  /** 逃げる（受け止め成功）。 */
+  /** 逃げる（受け止め成功）。C# の Escape は最後に Cancel を呼ぶ（＝SetPinball(false)）。 */
   private escape(): void {
     this.env.onEscape?.();
-    this.active = false;
-    this.roundsRunning = false;
+    this.cancel();
   }
 
   /** 開始の胸突きが当たった（OnHitReceived）。 */
@@ -213,16 +241,37 @@ export class PinballDirector {
     if (!this.active || this.round !== 0 || this.roundsRunning || attacker !== this.front) return;
     this.env.log?.('[Pinball] opening punch landed');
     this.roundsRunning = true;
-    this.catchTime = this.now + CatchLeadSeconds;
+    // C# は胸突きが当たった時点で RunRounds を起こし、最初の周回の頭で受け止めを 0.63 秒先に置き直す。
+    this.beginRound();
+  }
+
+  /** 往復の頭（C# RunRounds の for の周回の頭）。もがき受け付けを戻し、受け止めの窓を 0.63 秒先に置く。 */
+  private beginRound(): void {
+    this.roundStarted = true;
+    this.inputUsed = false;
+    this.catchAt = this.now + CatchLeadSeconds;
+    this.handOffAt = this.catchAt + HandOffBeatSeconds;
   }
 
   /** ラウンド進行（コルーチン RunRounds の毎フレーム版）。 */
   private tickRounds(grapple: PlayerGrapple<any>): void {
     if (!this.roundsRunning) return;
-    if (this.now < this.catchTime) return;
+
+    // 受け渡しのあと 0.9 秒待ってから次の周に入る（C# の yield return new WaitForSeconds(0.9f)）。
+    if (!this.roundStarted) {
+      if (this.now < this.roundRestUntil) return;
+      this.beginRound();
+      return;
+    }
+
+    // 受け止めの窓（0.63 秒）＋ 受け渡しまでの間（0.12 秒）。C# の WaitForSeconds(CatchLeadSeconds + 0.12f)。
+    if (this.now < this.handOffAt) return;
+
     if (this.rules.isFinal(this.round)) {
       this.inSandwich = true;
       this.sandwichLanded = 0;
+      this.sandwichBlow = 0;
+      this.inputUsed = true;   // C# の Sandwich 冒頭: 挟み撃ちの間は踏みとどまりも効かない
       this.env.log?.('[Pinball] sandwich begin');
       this.finishPending = true;
       this.roundsRunning = false;
@@ -234,15 +283,14 @@ export class PinballDirector {
     grapple.handOff(next, kind, true);
     this.env.log?.(`[Pinball] round=${this.round + 1} → ${next.name}`);
     this.round++;
-    this.inputUsed = false;
-    this.catchAt = this.now + CatchLeadSeconds;
-    this.catchTime = this.now + 0.9;
+    // 次の周は受け渡しの 0.9 秒後。その頭で受け止めを置き直す（1 往復 = 0.63 + 0.12 + 0.9 = 1.65 秒）。
+    this.roundStarted = false;
+    this.roundRestUntil = this.now + RoundRestSeconds;
   }
 
-  /** 挟み撃ちの一発が当たった。 */
+  /** 挟み撃ちの一発が当たった（C# の OnHitReceived）。数えるのは Sandwich の待ち側だけで、ここでは数えない。 */
   onSandwichHit(attacker: EnemyBrain | null): void {
     if (!this.active || attacker !== this.sandwichHitter) return;
-    this.sandwichLanded++;
     this.sandwichHitter = null;
     this.env.log?.(`[Pinball] sandwich blow landed by ${attacker?.name}`);
   }
@@ -250,9 +298,9 @@ export class PinballDirector {
   /** 最後の一発が当たった。 */
   onFinishHit(attacker: EnemyBrain | null): void {
     if (!this.active || !this.finishPending || attacker !== this.front) return;
+    // C# の FinishOnHit: 拘束を解いて倒し、最後に Cancel（＝SetPinball(false)）する。
     this.env.onFinish?.();
-    this.active = false;
-    this.finishPending = false;
+    this.cancel();
   }
 
   /** 挟み撃ちの進行（C# の Sandwich コルーチンを毎フレーム版にしたもの）。 */
@@ -294,7 +342,9 @@ export class PinballDirector {
       return;
     }
     if (this.sandwichStep === 2) {
-      if (this.sandwichLanded < SandwichBlows) {
+      // 1 発を打ち終えた（C# の for の i++）。C# は命中数ではなく打った本数で締めへ入る。
+      this.sandwichBlow++;
+      if (this.sandwichBlow < SandwichBlows) {
         const nextHolderIsRear = hitter === this.rear;
         grapple.handOff(hitter, sandwichHandOffKind(!nextHolderIsRear) === 'pin' ? GrappleKind.Pin : GrappleKind.Back, true);
         this.sandwichStep = 0;
@@ -332,15 +382,41 @@ export class PinballDirector {
     this.env.onFinish?.();
     this.cancel();
   }
-  /** 強制終了。 */
+  /**
+   * 演出の途中で例外が出たときの後始末。
+   * ピンポン中フラグを必ず戻し、背後に掴まれたまま固まらないように拘束も解く。
+   */
+  private abortAfterError(grapple: PlayerGrapple<any>, err: unknown): void {
+    this.env.log?.(`[Pinball] cancel: 例外 ${err instanceof Error ? err.message : String(err)}`);
+    try {
+      grapple.release();
+    } catch {
+      // 後始末そのものが失敗しても、フラグの解除だけは通す。
+    }
+    this.cancel();
+  }
+
+  /** 強制終了。C# の Cancel と同じく、最後にピンポン中フラグを必ず戻す（SetPinball(false)）。 */
   cancel(): void {
+    const grapple = this.grappled;
+    this.grappled = null;
     this.active = false;
     this.roundsRunning = false;
+    this.roundStarted = false;
+    this.roundRestUntil = 0;
+    this.handOffAt = 0;
     this.front = null;
     this.rear = null;
     this.sandwichHitter = null;
+    this.sandwichStep = 0;
+    this.sandwichNextAt = 0;
+    this.sandwichBlow = 0;
     this.finishPending = false;
     this.inSandwich = false;
+    // 正常終了・キャンセル・例外のどこから来ても通す（C# の Cancel → SetPinball(false)）。
+    // もがきの抑制は消さない: スパイクは pinballActive の早期 return でもがきを止めているので、
+    // ここで clearStruggleSuppression を呼ぶと壁拘束が立てた抑制まで巻き戻ってしまう。
+    if (grapple) grapple.session.pinballActive = false;
   }
 
   reset(): void {

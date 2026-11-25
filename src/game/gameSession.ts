@@ -30,6 +30,8 @@ import { beginOrderedAttack } from './heldBellyPunchPlacement';
 import { HeldPunchCamera, type HeldPunchPoseValues } from './heldBellyPunchCamera';
 import type { HeldPunchAnim } from './heldBellyPunchDirector';
 import { LanePinCamera } from './feel/lanePinCamera';
+import { driveBearHugCamera } from './feel/bearHugCamera';
+import { PinballFinishDistanceScale, PinballFinishHoldSeconds, PinballShotDistanceScale, PinballShotPivot, PinballShotSeconds, pinballFocusX } from './feel/pinballCamera';
 import { GrappleKind } from '../core';
 import { Coroutines } from './coroutines';
 import { GrappleHandOff } from './grappleHandOff';
@@ -127,6 +129,8 @@ export class GameSession {
   readonly wristPull: WristPullDirector;
   private readonly pinballTest: boolean;
   private pinballHoldFrameUntil = -Infinity;
+  /** 前のフレームで挟み撃ちのカメラを保っていたか（Unity の Cancel で寄りを戻すため）。 */
+  private pinballCameraActive = false;
   /** 彼女の体（Unity 空間）。motor から毎フレーム写す。 */
   readonly body = { position: new THREE.Vector3(StartX, 0, 0), yaw: Math.PI / 2, forward: new THREE.Vector3(1, 0, 0), faceTowards: (_d: THREE.Vector3) => {} };
 
@@ -447,7 +451,7 @@ export class GameSession {
         const front = this.pinball.frontEnemy;
         this.grapple.release();
         this.stats.forceDown({ seconds: CombatConstants.DownDuration, reason: 'pinball-finish', attacker: front as never, launchDistance: 0, launchHeight: 0, forward: true });
-        this.pinballHoldFrameUntil = this.time + 1.2;
+        this.pinballHoldFrameUntil = this.time + PinballFinishHoldSeconds;
         this.pinball.cancel();
       },
     });
@@ -546,6 +550,7 @@ export class GameSession {
     this.heldPunch.update(dt, this.grapple);
     this.driveHeldPunchCamera();
     this.driveLanePinCamera(dt);
+    this.driveBearHugShot();
     this.input.light = !!input.light;
     this.input.heavy = !!input.heavy;
     this.input.brk = !!input.brk;
@@ -672,16 +677,40 @@ export class GameSession {
   private updatePinball(dt: number): void {
     const cfg = RyonaConfig.instance.Pinball;
     const p = this.pinball;
-    // 締めのあと少しの間は、倒れる彼女を寄りで見せる。
-    if (!p.isActive && this.time < this.pinballHoldFrameUntil) this.cameraRig.holdFocus(0.55, 0, this.body.position.x, 0.3);
     if (p.isActive) {
       const f = p.frontEnemy, r = p.rearEnemy;
-      if (f && r) this.cameraRig.holdFocus(0.46, 0, (f.pos.x + r.pos.x) * 0.5, 0.3);
+      if (f && r) {
+        // Unity の FrameCamera（PinballDirector.cs:622）: 前後の敵の中間を映す寄り（0.46 / 注視点 0 / 0.3 秒）。
+        // 彼女が画の端へ寄らないよう、中心を彼女から離しすぎない範囲に限る（feel/pinballCamera.ts）。
+        this.cameraRig.holdFocus(PinballShotDistanceScale, PinballShotPivot, pinballFocusX(f.pos.x, r.pos.x, this.body.position.x), PinballShotSeconds);
+      }
+      this.pinballCameraActive = true;
       // 受け止めの入力（逃げる）。挟み撃ちの最中は効かない（逃げ場がない）。
       if (!p.isInSandwich && (this.input.light || this.input.heavy || this.input.brk)) p.brace(this.time);
+    } else if (this.pinballCameraActive) {
+      // Unity の Cancel（PinballDirector.cs:619）: 挟み撃ちが終わったら寄りをその場で戻す（残り時間の減衰を待たない）。
+      this.pinballCameraActive = false;
+      this.cameraRig.holdFocus(1, 0, 0, 0);
+    }
+    // 締めのあと少しの間は、倒れる彼女を寄りで見せる（Unity の FinishHoldSeconds 1.2 秒のあいだ 0.55）。
+    if (!p.isActive && this.time < this.pinballHoldFrameUntil) {
+      this.cameraRig.holdFocus(PinballFinishDistanceScale, 0, this.body.position.x, PinballShotSeconds);
     }
     if (this.pinballTest) { p.updateTest(this.grapple, cfg.CooldownSeconds, this.stats.isDown); return; }
     p.update(dt, this.grapple, cfg.Chance, cfg.CooldownSeconds);
+  }
+
+  /**
+   * ベアハッグ中は、抱えている敵の体が彼女の顔を隠す。Unity の BearHugPose.LateUpdate（実行順 21000）と
+   * 同じく、二人の上体と背中へ回した腕が入る寄りを毎フレーム保つ（feel/bearHugCamera.ts）。
+   * 条件も Unity に合わせる: 彼女がベアハッグで拘束され、その拘束役が実際に抱えている間だけ。
+   */
+  private driveBearHugShot(): void {
+    const g = this.grapple;
+    if (!g.isGrappled || g.kind !== GrappleKind.BearHug) return;
+    const captor = g.captor as unknown as EnemyBrain | null;
+    if (!captor || !captor.isBearHugging) return;
+    driveBearHugCamera(this.cameraRig, this.body.position.x, this.body.forward.x, g.squeezePulse);
   }
 
   private hudSnapshot(): HudSnapshot {
