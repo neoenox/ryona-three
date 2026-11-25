@@ -260,7 +260,9 @@ const wallOverrides: Record<string, () => unknown> = {
   isWallTransition: () => session.grapple.session.isWallTransition,
   // 彼女の姿勢が読む、拘束役の「受け止め」（引き渡しで受け取るとき）と、壁の二人目が入ってくる位置（顔をそちらへ向ける）。
   captorCatch: () => { const c = session.grapple.captor as unknown as { isCatching: boolean; catchImpact: number } | null; return c ? { isCatching: c.isCatching, catchImpact: c.catchImpact } : null; },
-  wallEntrantPosition: () => { const e = session.wall.wallEntrant as unknown as { position: THREE.Vector3 } | null; return e ? e.position : null; },
+  // 姿勢側の host.position は UTransform（Unity 空間、x 反転）なので、敵の位置（ゲームの座標）も toU で揃える。
+  // 揃えないと x の差が彼女の位置の 2 倍に膨らみ、振り向きが ±42° のクランプに張り付いて拘束役の側を向く（二人がかりの turned 40）。
+  wallEntrantPosition: () => { const e = session.wall.wallEntrant as unknown as { position: THREE.Vector3 } | null; return e ? toU(e.position) : null; },
   wallPhase: () => session.grapple.session.stage,
   wallPhaseProgress: () => session.grapple.session.stageProgress,
   wallSlideWeight: () => session.grapple.session.wallSlideWeight,

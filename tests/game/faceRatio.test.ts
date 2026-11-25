@@ -132,9 +132,9 @@ describe('M2 回帰ゲート（tools/face-gate.mjs が使う判定）', () => {
   });
 
   it('基準値は実測（998f6ed、4200 フレーム、Held のみ）より下げない', () => {
-    // node tools/face-gate.mjs の実測: 488/545, 170/182, 311/351, 397〜398/526。
+    // node tools/face-gate.mjs の実測: 488/545, 170/182, 351/351（振り向きの修正後。前は 311）, 397〜398/526。
     // これを下回る値へ書き換えたら落ちる（基準を緩めるのは「直した」ではなく「見逃した」）。
-    const floor = [488 / 545, 170 / 182, 311 / 351, 397 / 526];
+    const floor = [488 / 545, 170 / 182, 351 / 351, 397 / 526];
     FaceBaseline.forEach((b, i) => {
       expect(b.readable / b.total).toBeGreaterThanOrEqual(floor[i]! - 1e-12);
     });

@@ -91,7 +91,7 @@ export interface FaceStageCount { readable: number; total: number }
 export const FaceBaseline: readonly FaceStageCount[] = [
   { readable: 488, total: 545 },
   { readable: 170, total: 182 },
-  { readable: 311, total: 351 },
+  { readable: 351, total: 351 }, // 311 → 351: gameMain.ts の wallEntrantPosition を Unity 空間へ揃えた（振り向きの左右の取り違え）
   { readable: 397, total: 526 },
 ];
 
