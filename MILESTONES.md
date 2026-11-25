@@ -68,16 +68,15 @@
 
 ## M4: 姿勢と見た目の照合
 
-**担当**: rig-port（生ボーン接続、ベース姿勢、拘束・打撃の姿勢）、visual-port（pinball カメラ・bearhug 残差）、lead（見た目の判断）
+**担当**: rig-port（姿勢の角度照合、ベース姿勢、拘束・打撃の姿勢）、visual-port（pinball カメラ・bearhug 残差）、lead（見た目の判断）
 **到達条件**:
-- JointSkeletonBuilder が spike の VRM から Rest 回転と蝶番軸を Capture し、`measureJoints` の 12 関節すべてが Non-null
-  - 2026-11-25 訂正: spike は `src/gameMain.ts:337` で `v.humanoid.getNormalizedBoneNode(...)` を使っており、**正規化ボーン**（生ボーン `J_Bip_*` ではない）。REPORT.md の「生ボーンでの姿勢は未実施」と一致する
-  - したがって判定は「正規化ボーンを `JointSkeleton` へ渡して `isValid` / `hasRestRotations` / `hasHinges` が true」で行う。生ボーン名で拾うと第1回で必ず false になり「やらない」に誤判定するため
-  - 真の生ボーン姿勢が必要になった場合は別作業として切り出す
+- **第1回で達成**（`0da4e4d`）: spike の `src/rig/jointProbe.ts` に `buildJointSkeleton` / `measureJoints` が既に実装済みで、外部からの持ち込みは不要だった。wave 側 `src/rig/**` の持ち込みは中止
+  - `tests/rig/liveRigJointSkeleton.test.ts` で、実モデル T ポーズ（`tests/fixtures/mio-humanoid.json`）から作った `ProceduralRig` に対して3条件（骨揃い / hasRestRotations / 蝶番軸）がすべて true、肘左右・膝左右の蝶番軸が非ゼロ・単位長、`measureJoints` が 16 件以上を返すことを固定
+  - spike は `src/gameMain.ts:337` で `v.humanoid.getNormalizedBoneNode(...)` を使っており**正規化ボーン**（生ボーン `J_Bip_*` ではない）。真の生ボーン姿勢が必要になった場合は別作業として切り出す
+- **第2回以降**: 実リグ由来の骨格で測れた各関節角度を Unity の実測レンジと突き合わせ、差分がある関節だけをリスト化する（修正はまだしない）
 - Idle / Walk / Guard / Down / GetUp の角度が Unity の実測レンジ内
 - belly / face / wallpin の compare.png で上体の折れと手首・足元の形が Unity と同等
 - 顔可視率が三人がかり 75% 以上・拘束・膝 84% 以上を維持
-- 生ボーンを「やらない」と決める場合は、その判断と理由が REPORT の最終状態に明記されていること（この場合は到達とみなす）
 
 **理由**: 正規化ボーンのままだと、角度の設定値が合っていても実リグの Rest 回転と蝶番軸が違い、どのポーズを直しても角度が合わない。M3 の compare.png が揃ってから、差分の見えた箇所に絞って手を入れる。
 
