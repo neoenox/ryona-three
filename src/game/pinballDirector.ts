@@ -1,11 +1,11 @@
 // Feel/PinballDirector.cs の移植（挟み撃ちの突き飛ばし）。
 // 式・定数は C# を逐語で写す。Unity の InputReader / ThirdPersonCamera / 音は入力で受け取る。
 import * as THREE from 'three';
-import { GrappleKind } from '../core';
+import { AttackLibrary, GrappleKind } from '../core';
 import { PinballRules, PinballTiming } from '../core/rules';
 import { EnemyPhase, type EnemyBrain } from './enemyBrain';
 import type { PlayerGrapple } from './playerGrapple';
-import { BlowHitDeadlineSeconds, BlowFoldSeconds, HandOffWaitSeconds, RearResetSeconds, FinishWindupScale, FinishHitDeadlineSeconds, stepInGoal, sandwichHandOffKind } from './pinballFinish';
+import { BlowHitDeadlineSeconds, BlowFoldSeconds, HandOffWaitSeconds, RearResetSeconds, FinishWindupScale, FinishHitDeadlineSeconds, stepInGoal, stepInBlend, sandwichHandOffKind, FinishFallbackDamage, FinishFallbackPartDamage, FinishFallbackHeldBelly } from './pinballFinish';
 
 export const CatchLeadSeconds = 0.63;   // 0.13 + 0.33 + 0.17
 /** 受け止めの窓から受け渡しまでの間（C# RunRounds の WaitForSeconds(CatchLeadSeconds + 0.12f) の 0.12）。 */
@@ -19,6 +19,26 @@ export const AfterGrappleGraceSeconds = 1.5;
 export const OpeningTimeoutSeconds = 2.5;
 export const OpeningStandOff = 1.0;
 export const SandwichBlows = 4;
+/** C# StepIn の const float stepSeconds = 0.25f（:502）。 */
+export const StepInSeconds = 0.25;
+
+/** C# の StepIn の 1 回分（from/to を固定して SmoothStep で補間する）。 */
+interface StepInState {
+  who: EnemyBrain;
+  from: THREE.Vector3;
+  fromYaw: number;
+  to: THREE.Vector3;
+  toYaw: number;
+  elapsed: number;
+}
+
+/** 最短経路で yaw を補間する（C# の Quaternion.Slerp 相当）。 */
+function blendYaw(from: number, to: number, s: number): number {
+  let d = (to - from) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  else if (d < -Math.PI) d += Math.PI * 2;
+  return from + d * s;
+}
 
 /** 外部依存（Unity の InputReader / Camera / Registry）。 */
 export interface PinballEnv {
@@ -69,6 +89,10 @@ export class PinballDirector {
   private roundRestUntil = 0;
   /** ピンポンを掛けている相手（解除でピンポン中フラグを戻すため保持する。C# の _grapple）。 */
   private grappled: PlayerGrapple<any> | null = null;
+  /** 進行中の StepIn（C# の :491-516 の for ループ相当）。 */
+  private stepInState: StepInState | null = null;
+  /** この StepIn が終わったら締めの構えへ入る（C# の FinishPunch の yield return StepIn）。 */
+  private finishStepIn = false;
 
   constructor(private readonly env: PinballEnv) {
     this.rules = PinballRules.default;
@@ -129,7 +153,14 @@ export class PinballDirector {
       // 演出の途中で例外が出ても、ピンポン中フラグを残さない（背後に掴まれたまま固まるのを防ぐ）。
       try {
         // 挟み撃ち・締めの進行
-        if (this.inSandwich) { this.tickSandwich(grapple); return; }
+        if (this.inSandwich) { this.tickSandwich(grapple, dt); return; }
+        // 締めの StepIn（C# FinishPunch の yield return StepIn）。dt は scaled（HitStop 中は 0 で止まる）。
+        if (this.stepInState && this.finishStepIn) {
+          if (!this.tickStepIn(dt)) return;
+          this.finishStepIn = false;
+          this.armFinishPunch(grapple);
+          return;
+        }
         if (this.finishPending && this.now >= this.finishDeadline) { this.finishFallback(grapple); return; }
         // 起点の胸突きが当たらないまま待ち続けない
         if (this.round === 0 && !this.roundsRunning && this.now >= this.openingDeadline) {
@@ -292,6 +323,9 @@ export class PinballDirector {
   onSandwichHit(attacker: EnemyBrain | null): void {
     if (!this.active || attacker !== this.sandwichHitter) return;
     this.sandwichHitter = null;
+    // C# :452-455 は命中した瞬間に待ちを抜ける（外したときだけ 1.4 秒待つ）。
+    // 次フレームの tickSandwich が this.now >= sandwichNextAt で即座に次へ進むようにする。
+    if (this.sandwichStep === 1) this.sandwichNextAt = this.now;
     this.env.log?.(`[Pinball] sandwich blow landed by ${attacker?.name}`);
   }
 
@@ -303,22 +337,61 @@ export class PinballDirector {
     this.cancel();
   }
 
+  /**
+   * C# の StepIn（:491-516）。位置と向きを固定の from/to で SmoothStep 補間する。
+   * dt は scaled を受け取る（HitStop 中は 0 で止まる）。
+   */
+  private startStepIn(who: EnemyBrain, sideHint: number, finish = false): void {
+    const her = this.env.playerPos();
+    const goal = stepInGoal(her.x, her.z, who.pos.x, who.pos.y, sideHint);
+    this.stepInState = {
+      who,
+      from: new THREE.Vector3(who.pos.x, who.pos.y, who.pos.z),
+      fromYaw: who.yaw,
+      to: new THREE.Vector3(goal.pos.x, goal.pos.y, goal.pos.z),
+      toYaw: goal.yaw,
+      elapsed: 0,
+    };
+    this.finishStepIn = finish;
+    who.cancelBystanderWindup(0);
+  }
+
+  /** StepIn を 1 フレーム進める。完了したら true（C# の for を抜けて SetPositionAndRotation(to, face) まで実行）。 */
+  private tickStepIn(dt: number): boolean {
+    const s = this.stepInState;
+    if (!s) return true;
+    s.elapsed += Math.max(0, dt);
+    const sBlend = stepInBlend(s.elapsed);
+    s.who.place(s.from.clone().lerp(s.to, sBlend), blendYaw(s.fromYaw, s.toYaw, sBlend));
+    if (s.elapsed >= StepInSeconds) {
+      s.who.place(s.to.clone(), s.toYaw);
+      this.stepInState = null;
+      return true;
+    }
+    return false;
+  }
+
   /** 挟み撃ちの進行（C# の Sandwich コルーチンを毎フレーム版にしたもの）。 */
-  private tickSandwich(grapple: PlayerGrapple<any>): void {
+  private tickSandwich(grapple: PlayerGrapple<any>, dt: number): void {
+    // StepIn の最中は命中待ちの deadline を進めない（C# の yield return StepIn のあとで deadline を置く）。
+    const justFinishedStepIn = this.stepInState !== null && !this.finishStepIn;
+    if (justFinishedStepIn && !this.tickStepIn(dt)) return;
     if (this.now < this.sandwichNextAt) return;
     const holder = grapple.captor;
     if (!holder || !this.front || !this.rear || !this.front.isAlive || !this.rear.isAlive) {
       this.inSandwich = false;
+      this.stepInState = null;
       return;
     }
     const hitter = holder === this.rear ? this.front : this.rear;
-    if (this.sandwichStep === 0) {
-      // 掴んでいない方が詰めて構える（攻撃権は強制取得）
+    if (this.sandwichStep === 0 && !justFinishedStepIn) {
+      // 掴んでいない方が 0.25 秒かけて詰めてから構える（攻撃権は強制取得）
       const sideHint = hitter === this.front ? 1 : -1;
-      const her = this.env.playerPos();
-      const goal = stepInGoal(her.x, her.z, hitter.pos.x, hitter.pos.y, sideHint);
-      hitter.place(new THREE.Vector3(goal.pos.x, goal.pos.y, goal.pos.z), goal.yaw);
-      hitter.cancelBystanderWindup(0);
+      this.startStepIn(hitter, sideHint);
+      return;
+    }
+    if (this.sandwichStep === 0) {
+      // StepIn 完了後に構えさせる（C# の yield return StepIn の続き）。
       if (hitter.tryStartPinballPunch(0.8, true)) {
         this.sandwichHitter = hitter;
         this.sandwichNextAt = this.now + BlowHitDeadlineSeconds;
@@ -361,22 +434,36 @@ export class PinballDirector {
     }
   }
 
-  /** 締めの一発を前の敵に構えさせる。 */
+  /** 締めの一発を前の敵に構えさせる。C# FinishPunch と同じく StepIn を 0.25 秒かけてから構える。 */
   private beginFinish(grapple: PlayerGrapple<any>): void {
     if (!this.front || !this.front.isAlive) { this.finishFallback(grapple); return; }
-    const her = this.env.playerPos();
-    const goal = stepInGoal(her.x, her.z, this.front.pos.x, this.front.pos.y, 1);
-    this.front.place(new THREE.Vector3(goal.pos.x, goal.pos.y, goal.pos.z), goal.yaw);
-    this.front.cancelBystanderWindup(0);
+    this.startStepIn(this.front, 1, true);
+  }
+
+  /** StepIn 完了後に締めの構えを取る（C# の FinishPunch の StepIn のあと）。 */
+  private armFinishPunch(grapple: PlayerGrapple<any>): void {
+    if (!this.front || !this.front.isAlive) { this.finishFallback(grapple); return; }
     if (!this.front.tryStartPinballPunch(FinishWindupScale, true)) { this.finishFallback(grapple); return; }
     this.finishPending = true;
     this.finishDeadline = this.now + FinishHitDeadlineSeconds;
     this.env.log?.(`[Pinball] finish punch windup ${this.front.name}`);
   }
 
-  /** 締めが当たらなかった保険（ダメージだけ与えて倒す）。 */
+  /** 締めが当たらなかった保険（ダメージだけ与えて倒す。C# :568-583）。 */
   private finishFallback(grapple: PlayerGrapple<any>): void {
     this.finishPending = false;
+    // C# は AttackLibrary.Heavy() に id/damage/partDamage を入れ、腹 26 を渡してから倒す。
+    // spike では DamageResolver / CombatState 経由の PlayerStats.receiveHit が同じ経路。
+    const front = this.front;
+    if (front?.player) {
+      const attack = AttackLibrary.heavy();
+      attack.id = 'pinball_finish';
+      attack.damage = FinishFallbackDamage;
+      attack.partDamage = FinishFallbackPartDamage;
+      front.player.receiveHit(front.state, attack,
+        { position: { x: front.position.x, y: front.position.y, z: front.position.z }, brain: front },
+        FinishFallbackHeldBelly, false);
+    }
     grapple.release();
     this.env.log?.('[Pinball] finish fallback → prone down');
     this.env.onFinish?.();
@@ -413,6 +500,8 @@ export class PinballDirector {
     this.sandwichBlow = 0;
     this.finishPending = false;
     this.inSandwich = false;
+    this.stepInState = null;
+    this.finishStepIn = false;
     // 正常終了・キャンセル・例外のどこから来ても通す（C# の Cancel → SetPinball(false)）。
     // もがきの抑制は消さない: スパイクは pinballActive の早期 return でもがきを止めているので、
     // ここで clearStruggleSuppression を呼ぶと壁拘束が立てた抑制まで巻き戻ってしまう。

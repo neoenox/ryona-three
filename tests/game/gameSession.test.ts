@@ -7,6 +7,7 @@ import { EnemyPhase } from '../../src/game/enemyBrain';
 import { StartX } from '../../src/game/encounterDirector';
 import { WallStage } from '../../src/game/grappleSession';
 import { WallFaceZ } from '../../src/game/gameSession';
+import { GrappleKind } from '../../src/core';
 
 // 数千フレームぶんの AI を回すので、全件を並列で回す負荷の中でも 5 秒の既定では足りない（実測 7.4 秒で時間切れ）。
 vi.setConfig({ testTimeout: 60000 });
@@ -127,6 +128,26 @@ describe('GameSession 結合', () => {
     s.combat.hitLanded.emit({} as never);
     run(s, 0.05, { unscaledDeltaTime: DT });
     expect(s.cameraRig.effectDistanceScale).toBeLessThan(1);
+  });
+
+  it('ベアハッグ中は寄りを毎フレーム保つ（GameSession → BearHugCamera → ThirdPersonCamera.holdFocus の結線）', () => {
+    const s = make(['-godmode']);
+    s.stats.setGodMode(true);
+    const e = s.enemies[0];
+    e.resetForMotionPreview();
+    e.place(s.body.position.clone().setX(s.body.position.x + 0.54), -Math.PI / 2);
+    expect(e.forceStartBearHug()).toBe(true);
+    s.update(DT, { unscaledDeltaTime: DT });
+    expect(s.grapple.isGrappled).toBe(true);
+    expect(s.grapple.kind).toBe(GrappleKind.BearHug);
+    // Unity の BearHugPose.LateUpdate と同じ 0.25（締め付け 0 のとき）・0.30m・彼女の正面 +0.16m。
+    // 距離の実効値には ThirdPersonCamera の BearHugDistanceScale(1.32) も掛かるが、倍率そのものは 0.25。
+    expect(s.cameraRig.effectDistanceScale).toBeCloseTo(0.25, 3);
+    expect(s.cameraRig.effectPivotOffset).toBeCloseTo(0.30, 3);
+    expect(s.cameraRig.currentX).toBeCloseTo(s.body.position.x + 0.16, 3);
+    // 抱えたまま数フレーム進めても、0.5 秒で戻らず寄りが続く（毎フレーム押し直している）。
+    run(s, 0.3, { unscaledDeltaTime: DT });
+    expect(s.cameraRig.effectDistanceScale).toBeCloseTo(0.25, 3);
   });
 
   it('壁拘束が最後まで進む: 膝 5 発 → 二人目の登場（二人がかり）→ 三人がかり → 投げ捨て（膝の完了を WallDirector へ伝える結線）', () => {

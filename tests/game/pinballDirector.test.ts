@@ -1,7 +1,7 @@
 // Feel/PinballDirector.cs の移植のテスト。期待値は C# の定数・式から出した。
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
-import { CombatConstants as C, GrappleKind } from '../../src/core';
+import { AttackLibrary, BodyPart, CombatConstants as C, CombatState, DamageResolver, GrappleKind } from '../../src/core';
 import { PinballTiming } from '../../src/core/rules';
 import { EnemyPhase, type EnemyBrain } from '../../src/game/enemyBrain';
 import {
@@ -20,8 +20,10 @@ function fakeEnemy(name: string, x: number, over: Record<string, unknown> = {}):
   return {
     name, pos: v3(x, 0, 0), position: v3(x, 0, 0), phase: EnemyPhase.Chase,
     isAlive: true, isActiveAndEnabled: true, isRising: false, isHolding: false, isEvading: false,
+    state: new CombatState(),
     tagPunchSecondsToStrike: 0.2,
-    lockForHandOff() {}, cancelBystanderWindup() {}, place(p: THREE.Vector3) { (this as any).pos.copy(p); },
+    lockForHandOff() {}, cancelBystanderWindup() {},
+    place(p: THREE.Vector3, yaw?: number) { (this as any).pos.copy(p); if (yaw !== undefined) (this as any).yaw = yaw; },
     /** 構えさせた打撃の windupScale（挟み撃ちは 0.8、締めは 1.25、胸突きは 0）。 */
     punches: [] as number[],
     tryStartPinballPunch(scale = 0) { (this as any).punches.push(scale); return true; },
@@ -40,8 +42,20 @@ function setup(opts: { chance?: number; frontOver?: Record<string, unknown>; rea
   const body = { position: v3(0, 0, 0), yaw: 0, faceTowards() {} };
   const g = new PlayerGrapple<any>(stats, body, { AnkleStandoff: 0.85, AnkleLimitSeconds: 1.6, AnkleMashInputs: 8 });
   g.hooks.wristPenalty = () => 'none';
-  const front = fakeEnemy('front', 1.4, opts.frontOver);
-  const rear = fakeEnemy('rear', -1.4, opts.rearOver);
+  // 締めの保険ダメージは front.player.receiveHit（DamageResolver / CombatState 経由）で入る。
+  const playerState = new CombatState();
+  const hits: { damage: number; partDamage: number; heldBelly: number; id: string }[] = [];
+  const fakePlayer = {
+    state: playerState,
+    position: v3(0, 0, 0),
+    receiveHit(_attacker: CombatState, attack: any, _info: unknown, heldBelly = 0) {
+      const r = DamageResolver.resolve(new CombatState(), attack, playerState);
+      hits.push({ damage: r.damage, partDamage: attack.partDamage, heldBelly, id: attack.id });
+      return r;
+    },
+  };
+  const front = fakeEnemy('front', 1.4, { player: fakePlayer, ...opts.frontOver });
+  const rear = fakeEnemy('rear', -1.4, { player: fakePlayer, ...opts.rearOver });
   let roll = 0;
   let escaped = 0, finished = 0;
   const logs: string[] = [];
@@ -59,7 +73,7 @@ function setup(opts: { chance?: number; frontOver?: Record<string, unknown>; rea
   /** 1 フレーム。彼女の拘束とディレクタを同じ時計で進める（実機の毎フレームと同じ）。 */
   const stepOne = (dt = DT) => { now += dt; g.update(dt, now); d.update(dt, g, 0, 4); };
   return {
-    d, g, front, rear, logs,
+    d, g, front, rear, logs, playerState, hits,
     setRoll: (v: number) => { roll = v; },
     advance: (dt: number) => { now += dt; },
     now: () => now,
@@ -237,7 +251,8 @@ describe('挟み撃ち', () => {
     expect(s.d.sandwichLandedCount).toBe(SandwichBlows);
 
     // 4 発目を打ち終えると挟み撃ちが終わり、締めの構えに入る。
-    s.step(0.4);
+    // 4 発目のあと、後ろへ戻す 0.9 秒と締めの StepIn 0.25 秒を待つ。
+    s.step(1.3);
     expect(s.d.isInSandwich).toBe(false);
     expect(s.logs.some(l => l.startsWith('[Pinball] finish punch windup'))).toBe(true);
 
@@ -320,5 +335,88 @@ describe('後始末（pinballActive を必ず戻す。C# の Cancel → SetPinba
     expect(s.g.session.pinballActive).toBe(false);
     s.step(0.5);
     expect(s.g.session.limitRemaining).toBeCloseTo(C.WallPauseSeconds - 0.5, 2);
+  });
+});
+
+describe('Unity との残差分（挟み撃ち / StepIn / 締めの保険）', () => {
+  /** 挟み撃ちの 1 発目が構えられるまで進める（StepIn 0.25 秒を含む）。 */
+  function toFirstBlow(s: ReturnType<typeof setup>): number {
+    const t0 = startAndHit(s);
+    s.stepTo(t0 + 4.10);
+    s.step(0.30); // StepIn(0.25) + 構え
+    return s.now();
+  }
+
+  test('命中した瞬間に次の一発へ進む（1.4 秒待たない。C# :452-455）', () => {
+    const s = setup();
+    const tHitWindow = toFirstBlow(s);
+    expect(blowsOf(s.front).length + blowsOf(s.rear).length).toBe(1);
+
+    // 構えた直後に命中させる。Unity はここで待ちを抜けて折れ(0.30)→受け渡し(0.75)へ進む。
+    s.d.onSandwichHit(s.front);
+    s.d.onSandwichHit(s.rear);
+    s.step(0.05);
+    // 1.4 秒経っていないのに 2 発目の構えが始まっている（StepIn 0.25 + Fold 0.30 + HandOff 0.75）。
+    s.step(1.30);
+    expect(blowsOf(s.front).length + blowsOf(s.rear).length).toBeGreaterThanOrEqual(2);
+    expect(s.now() - tHitWindow).toBeLessThan(1.4);
+  });
+
+  test('外したときは 1.4 秒待つ（C# :452-455 の deadline を維持）', () => {
+    const s = setup();
+    toFirstBlow(s);
+    const before = blowsOf(s.front).length + blowsOf(s.rear).length;
+    // 命中させずに 1.0 秒待っても次の一発は始まらない。
+    s.step(1.0);
+    expect(blowsOf(s.front).length + blowsOf(s.rear).length).toBe(before);
+  });
+
+  test('StepIn は 0.25 秒かけて位置と向きを補間する（C# :491-516）', () => {
+    const s = setup();
+    const t0 = startAndHit(s);
+    // 挟み撃ちの頭まで通常どおり進め、hitter（後ろの敵）を彼女から離して補間を観測する。
+    s.stepTo(t0 + 4.05);
+    // 最初の hitter は front（holder が rear）。彼を彼女から離して補間を観測する。
+    s.front.pos.x = 3.0;
+    s.front.yaw = Math.PI;
+    const fromX = s.front.pos.x;
+    const fromYaw = s.front.yaw;
+    s.step(0.12); // StepIn の途中
+    const midX = s.front.pos.x;
+    const midYaw = s.front.yaw;
+    expect(midX).toBeLessThan(fromX);
+    expect(midX).toBeLessThan(3.0);
+    expect(midX).toBeGreaterThan(1.0); // 目標は +1.0（OpeningStandOff）
+    expect(midYaw).not.toBeCloseTo(fromYaw, 3);
+    expect(midYaw).not.toBeCloseTo(-Math.PI / 2, 3); // 目標向きにもまだ達していない
+    s.step(0.20); // 合計 0.32 > 0.25 で完了
+    expect(s.front.pos.x).toBeCloseTo(1.0, 4);
+    expect(s.front.yaw).toBeCloseTo(-Math.PI / 2, 4);
+  });
+
+  test('finishFallback で HP と部位・腹ダメージが減る（C# :568-583）', () => {
+    const s = setup();
+    const t0 = startAndHit(s);
+    const hpBefore = s.playerState.hp;
+    const bellyBefore = s.playerState.body.get(BodyPart.Torso);
+    // 挟み撃ち 4 発を命中させて早送りし、締めの構えまで進める。
+    for (let i = 0; i < 4000 && s.d.sandwichLandedCount < SandwichBlows; i++) {
+      s.stepOne();
+      s.d.onSandwichHit(s.front);
+      s.d.onSandwichHit(s.rear);
+    }
+    s.step(1.3); // 後ろへ戻す 0.9 + 締めの StepIn 0.25
+    expect(s.logs.some(l => l.startsWith('[Pinball] finish punch windup'))).toBe(true);
+    // わざと当てずに deadline（1.6 秒）を過ぎさせる。
+    s.step(2.0);
+    expect(s.getFinished()).toBe(1);
+    expect(s.logs.some(l => l.startsWith('[Pinball] finish fallback'))).toBe(true);
+    expect(s.hits.some(h => h.id === 'pinball_finish')).toBe(true);
+    expect(s.playerState.hp).toBeLessThan(hpBefore);
+    expect(s.playerState.body.get(BodyPart.Torso)).toBeGreaterThan(bellyBefore);
+    const finishHit = s.hits.find(h => h.id === 'pinball_finish')!;
+    expect(finishHit.damage).toBeCloseTo(12, 5);
+    expect(finishHit.partDamage).toBe(26);
+    expect(finishHit.heldBelly).toBe(26);
   });
 });
