@@ -18,7 +18,8 @@ import { PlayerMotor } from './playerMotor';
 import { PlayerStats } from './playerStats';
 import { MountCamera, type MountCameraDeps } from './feel/mountCamera';
 import { WallPinCamera } from './feel/wallPinCamera';
-import { progress as mountProgress, fear as mountFear } from './feel/groundMount';
+import { progress as mountProgress, fear as mountFear, blocksGetUp } from './feel/groundMount';
+import { blocksGetUp as haulBlocksGetUp, EscapeInputs as HaulEscapeInputs } from './feel/groundHaul';
 import { WallDirector, type WallPinSite } from './wallDirector';
 import { WallStage } from './grappleSession';
 import { ThirdPersonCamera, type CameraTarget, type CameraWorld, type CameraFrame } from './thirdPersonCamera';
@@ -733,11 +734,38 @@ export class GameSession {
         requiredInputs: g.requiredInputs, inputCount: g.inputCount, isStruggleSuppressed: g.isStruggleSuppressed,
         isWallTransition: g.session.isWallTransition, wallPhase: g.session.stage, frontEscapeRemaining: g.frontEscapeRemaining,
         isPreparingPinHandOff: g.isPreparingPinHandOff, isWallGangActive: g.session.gangActive, wallGangHits: g.session.gangHits,
-        wallGangTotal: g.session.gangTotal, isWallSplitActive: g.session.isSplitActive, wallSplitHits: 0, wallPauseRemaining: 0,
-        isWallSequenceActive: false, hasTimeLimit: g.hasTimeLimit, remaining: g.remaining,
+        wallGangTotal: g.session.gangTotal, isWallSplitActive: g.session.isSplitActive,
+        // 壁 2 人がかりの 6 発カウント（wallDirector が s.splitHits++ で更新する）。
+        wallSplitHits: g.session.splitHits,
+        // 猶予の残り秒（wallPauseActive の間だけ limitRemaining を返す）。
+        wallPauseRemaining: this.wall.wallPauseRemaining,
+        // WallSequenceActive。時間切れの解放を止めている間だけ true。
+        isWallSequenceActive: g.session.wallSequenceActive,
+        hasTimeLimit: g.hasTimeLimit, remaining: g.remaining,
       },
-      mount: null,
-      bellyPunch: null,
+      // 馬乗りと引き起こし。escapeProgress は「もがきの進み具合」で、
+      // コントローラが持つ struggles を必要入力数（馬乗り 6・引き起こし 8）で割った値。
+      mount: this.mount.active ? {
+        blocksGetUp: blocksGetUp(this.mount.s),
+        stage: this.mount.s.stage,
+        escapeProgress: Math.max(0, Math.min(1, this.mount.s.struggles / 6)),
+        haul: this.haul.active ? {
+          blocksGetUp: haulBlocksGetUp(this.haul.s),
+          escapeProgress: Math.max(0, Math.min(1, this.haul.s.struggles / HaulEscapeInputs)),
+        } : null,
+      } : null,
+      bellyPunch: {
+        isCameraActive: this.heldPunch.isCameraActive,
+        isThrowIncoming: this.heldPunch.currentPhase === HeldPunchPhase.WaitingThrow,
+        isFinisherActive: this.heldPunch.currentPhase === HeldPunchPhase.Finisher ||
+          this.heldPunch.currentPhase === HeldPunchPhase.FinisherDodge,
+        isFaceSequence: this.heldPunch.comboZone === PunchZone.Face,
+        isPerforming: this.heldPunch.isPerforming,
+        isFaceCombo: this.heldPunch.comboZone === PunchZone.Face,
+        comboHitsLanded: this.heldPunch.comboHitsLanded,
+        comboHitsTotal: this.heldPunch.comboHitsTotal,
+        nextThrowRemaining: this.heldPunch.nextThrowRemaining,
+      },
       encounter: {
         kills: e.kills, alive: e.alive, wave: e.wave, cleared: e.cleared, arenaMovingNext: e.arenaMovingNext, nextWaveRemaining: e.nextWaveRemaining,
         stageCleared: e.stageCleared, clearTimeSeconds: e.clearTimeSeconds, bestClearSeconds: e.bestClearSeconds,
@@ -751,3 +779,4 @@ export class GameSession {
 }
 
 export type { CombatState, AttackData };
+
