@@ -1,0 +1,101 @@
+# マイルストーン（2026-11-25 チーム会議で確定）
+
+対象: `C:\gemini-desktop\ryona-three-spike`（HEAD `f8cbe70`）
+現状: 84 ファイル / 1297 テスト通過、`tsc --noEmit` エラーなし、`?game` で起動・操作確認済み。
+
+「完了」という言葉は使わない。各マイルストーンの到達は、残る成果物と数値で確認する。
+根拠一覧: `Verify/unported.md`。
+
+方針:
+
+- 公式ラインは spike。`ryona-action` 側の wave 作業（254 テスト）は試作として残す。
+- 各マイルストーンで触るディレクトリを分け、並行できるようにする。
+- 到達判定は「テストが通った」だけにせず、画像・CSV・ログの存在を条件に含める。
+
+---
+
+## M0: 数値の読み方を固定する
+
+**担当**: verifier
+**到達条件**:
+- `Verify/qa/strip-haulprone-333-349.png` と `Verify/qa/strip-bearhug-171-177.png` が残る
+- 2 枚について「カメラカット / 被弾フラッシュ / ポーズの差」のどれかを 1 行で分類した `Verify/qa/reading-notes.md` がある
+- 乱数シードを固定し、同じ場面を 2 回撮って `capture.json` の先頭 stage が一致する証跡がある
+- bearhug の ratio 19.7 倍を「悪化」と読まない理由が reading-notes.md に書かれている（平均 0.33 が背景差で下がっているため）
+
+**理由**: 前回「完了」や「原因」の訂正があった。数値の読み方を固定しないまま 19 枚の compare.png を作ると、同じ誤読を 19 回繰り返す。2 場面の strip を開くだけで済む。
+
+---
+
+## M1: 記録と結線を直す
+
+**担当**: game-port（REPORT の修正文を lead へ渡す）、visual-port（CameraDirector の結線）、lead（REPORT.md の更新）
+**到達条件**:
+- `Verify/unported.md` の「REPORT の古い『未』」4 項目（KeepHeadsApart / GrabHand / PullAnchor、OverheadHoldPose / WallAssistPose、MountAttack.End の再マウント待ち、GroundHaulUp.Finish）が、ファイル:行番号付きで現状に修正されている
+- `CameraDirector.update(unscaledDt)` が `gameSession` の毎フレームから呼ばれ、死亡時に `deathFramingActive=true` と `pushDistance(1.25)` / `pushPivot(-0.85)` が入るテストが通る
+- 生ボーンを「やらない」と決めるなら REPORT の最終状態に明記。やるなら M4 に回す
+
+**理由**: 古い「未」が残ると「直った項目を未として扱う」誤りが再発する。CameraDirector の結線は 1 行 + テストで、死亡演出だけが例外になる状態を解消できる。両方とも小さく、M0 と並行できる。
+
+---
+
+## M2: HUD と自動ゲート
+
+**担当**: game-port（HUD 配線・判定ロジック）、visual-port（faceReading の自動ログ）
+**到達条件**:
+- `gameSession.ts:732-736` のハードコード（`wallSplitHits:0` / `wallPauseRemaining:0` / `isWallSequenceActive:false` / `mount:null` / `bellyPunch:null`）が実値を返す
+- 実プレイで二人がかり 6 発のカウントが HUD に出る
+- `faceReading()` が `gameMain.ts` の frame() から毎フレーム呼ばれ、壁拘束 4 段階の RequiredRatio `[0.75, 0.75, 0.90, 0.75]` をテストで固定
+- 3 段の readable が現状の実測（拘束・膝 83〜89% / 二人がかり 100% / 三人がかり 77〜79%）を外れたらテストが落ちる
+
+**理由**: M1 で数値が信用できるようになったら、それを自動で監視する。HUD の欠落は実プレイの確認を妨げるので先に直す。
+
+---
+
+## M3: 19 場面の撮影と並置
+
+**担当**: verifier
+**到達条件**:
+- `Verify/preview` に 19 場面ぶんの `f_*.png` と `capture.json`（既存 7 ＋ 新規 12）がある
+- 各ディレクトリにフレーム数と末尾 t を書いた `inventory.json` がある
+- `compare.png` が 19 枚（19 場面 × 1）
+- `Verify/compare.csv` に列「場面 / spike avg,peak,ratio / Unity avg,peak,ratio / 要因ラベル（背景 / カメラ / 段階 / 乱数）」が埋まる
+- 乱数固定の証跡（seed 値と 2 回撮影の capture.json 先頭 stage 一致）が残る
+
+**理由**: 比較材料を揃える。M0 で読み方を決めているので、並置した結果を誤読しない。未撮影 12 場面: wristlock / wristpull / wristpullcounter / wallpin / frontpin / wallsplit / belly / face / facemount / ankle / haul / mount。
+
+---
+
+## M4: 姿勢と見た目の照合
+
+**担当**: rig-port（生ボーン接続、ベース姿勢、拘束・打撃の姿勢）、visual-port（pinball カメラ・bearhug 残差）、lead（見た目の判断）
+**到達条件**:
+- JointSkeletonBuilder が実 VRM の `J_Bip_*` から Rest 回転と蝶番軸を Capture し、`measureJoints` の 12 関節すべてが Non-null
+- Idle / Walk / Guard / Down / GetUp の角度が Unity の実測レンジ内
+- belly / face / wallpin の compare.png で上体の折れと手首・足元の形が Unity と同等
+- 顔可視率が三人がかり 75% 以上・拘束・膝 84% 以上を維持
+- 生ボーンを「やらない」と決める場合は、その判断と理由が REPORT の最終状態に明記されていること（この場合は到達とみなす）
+
+**理由**: 正規化ボーンのままだと、角度の設定値が合っていても実リグの Rest 回転と蝶番軸が違い、どのポーズを直しても角度が合わない。M3 の compare.png が揃ってから、差分の見えた箇所に絞って手を入れる。
+
+---
+
+## M5: 残差の確定
+
+**担当**: game-port（pinball・引き渡しの再計算）、verifier（顔可視率 CSV 保全と再計算）、lead（判断）
+**到達条件**:
+- `Verify/face-visibility.csv` に列「場面 / 段階 / Unity% / spike% / 根拠フレーム / 再計算値」が入り、再計算との差が ±1% 以内
+- `Verify/unported.md` の C 項目 4 件（haulprone 35%、mountprone カメラ往復、pinball 時間・後ろの敵・カメラ、顔パン readable 37/57）に「Unity 値 / spike 値 / 判定（一致・差・未検証）」の 3 列が埋まる
+- 直さないものは「差として残す」理由が CSV と要約に添付されている
+- pinball の所要時間は「Unity 約 14 秒・spike 5.6 秒。ヒットストップの扱いが違い直接比較不可」と明記して良いかを lead が决定する
+
+**理由**: 原因特定に Unity 側の追加測定が要るものが含まれ、外部依存があるので最後に置く。
+
+---
+
+## 会議で出た判断事項
+
+- REPORT.md に古い「未」が残る 4 項目 → M1 で lead が更新する
+- 生ボーン接続をやらない選択肢 → 認める。M4 の到達条件に明記済み
+- pinball の所要時間は比較不可の可能性 → M5 で lead が判断する
+- 見た目（背景・ライティング・敵形状・HUD）の統一は、M3 の compare.png で差を確定してから別途スコープを切る。現状は motion_audit の平均が背景差で下がっているため、数値だけで良し悪しを決めない
