@@ -15,10 +15,13 @@
 //     spike の HUD は現状 canvas の下に隠れて写らない（index.html の重なり順）。
 //   - 出力: Verify/preview/<場面>-<timestamp>/f_00.png ... と capture.json（各コマの状態）。
 //
-// 注意: 乱数（Math.random）は固定しない。AI の判断が絡む場面は実行ごとに少し変わる。
-//       比較は「同じフレーム番号で同じ段階か」を見るために使い、画素の完全一致は期待しない。
+// 乱数: --seed N を付けると Math.random を xorshift32（Verify/qa/capture-seeded.mjs と同じ）に差し替える。
+//       付けないと固定しない（AI の判断が絡む場面は実行ごとに少し変わる）。
+// 記録: 各ディレクトリに inventory.json（フレーム数・末尾の t・seed・撮影前後の HEAD と git status --porcelain）。
+//       撮影中に src/ か tests/ が変わったら inventory.json の frozen が false になる（その撮影は撮り直す）。
 
 import fs from 'node:fs';
+import { execSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
@@ -44,6 +47,7 @@ function parseArgs(argv) {
     else if (a === '--out') args.out = path.resolve(argv[++i]);
     else if (a === '--url') args.url = argv[++i];
     else if (a === '--motion-frames') args.motionFrames = Number(argv[++i]);
+    else if (a === '--seed') args.seed = Number(argv[++i]) >>> 0;
     else if (a === '--help' || a === '-h') args.help = true;
     else if (a.startsWith('-')) throw new Error(`知らないオプション: ${a}`);
     else args._.push(a);
@@ -69,8 +73,14 @@ function listScenarios() {
 }
 
 /** ページの最初のスクリプトより前に、固定ステップ用の口と、場面づくりの小さな道具を入れる。 */
-const INIT_SCRIPT = () => {
+const INIT_SCRIPT = (seed) => {
   window.__manualFrames = true;
+  if (seed !== null && seed !== undefined) {
+    let x = seed >>> 0;
+    if (x === 0) x = 0x2f6e2b1;
+    Math.random = () => { x ^= x << 13; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x / 0x100000000; };
+    window.__seedValue = seed >>> 0;
+  }
   window.__cap = {
     placeFront(e, s, d) {
       const spot = s.body.position.clone();
@@ -93,12 +103,12 @@ const INIT_SCRIPT = () => {
   };
 };
 
-async function openPage(browser, baseUrl, scenario) {
+async function openPage(browser, baseUrl, scenario, seed = null) {
   const page = await browser.newPage({ viewport: { width: WIDTH, height: HEIGHT }, deviceScaleFactor: 1 });
   const pageErrors = [];
   page.on('pageerror', (e) => { pageErrors.push(e.message); console.log(`! pageerror (${scenario}): ${e.message}`); });
   page.on('console', (m) => { if (m.type() === 'error') console.log(`! console.error (${scenario}): ${m.text()}`); });
-  await page.addInitScript(INIT_SCRIPT);
+  await page.addInitScript(INIT_SCRIPT, seed);
   await page.goto(`${baseUrl}/?${scenario.query}`, { waitUntil: 'load' });
   await page.waitForFunction(() => !!window.__game?.faceReading, null, { timeout: 60000 });
   // VRM のリグが組まれるまで待つ（引き起こし・馬乗りはリグが要る）。
@@ -143,7 +153,7 @@ async function captureOne(browser, baseUrl, key, args) {
   const frames = args.frames ?? scenario.frames;
   const every = args.every ?? scenario.every ?? 1;
   const startedAt = new Date().toISOString();
-  const { page, pageErrors } = await openPage(browser, baseUrl, scenario);
+  const { page, pageErrors } = await openPage(browser, baseUrl, scenario, args.seed ?? null);
   let setupResult = null;
   try {
     if (scenario.setup) setupResult = await page.evaluate(scenario.setup, scenario.setupArgs ?? {});
@@ -176,7 +186,9 @@ async function captureOne(browser, baseUrl, key, args) {
       frames: rows,
       compareConditions: 'Verify/compare-conditions.md',
     };
+    meta.seed = args.seed ?? null;
     fs.writeFileSync(path.join(outDir, 'capture.json'), JSON.stringify(meta, null, 2));
+    writeInventory(outDir, key, rows, args);
     console.log(`${key}: ${outDir}`);
     console.log(`  保存 ${saved} 枚（${frames} コマ、1 コマ ${STEP.toFixed(4)} 秒、every=${every}）`);
     return { key, outDir, saved, meta };
@@ -198,7 +210,7 @@ async function captureMotionSeq(browser, baseUrl, scenario, args) {
   for (const m of MOTIONSEQ) {
     const sub = SCENARIOS[m.scenario];
     if (!sub) throw new Error(`motionseq の場面が無い: ${m.scenario}`);
-    const { page, pageErrors } = await openPage(browser, baseUrl, sub);
+    const { page, pageErrors } = await openPage(browser, baseUrl, sub, args.seed ?? null);
     try {
       const setupResult = sub.setup ? await page.evaluate(sub.setup, sub.setupArgs ?? {}) : null;
       const startSaved = saved;
@@ -235,16 +247,42 @@ async function captureMotionSeq(browser, baseUrl, scenario, args) {
     frames: rows,
     compareConditions: 'Verify/compare-conditions.md',
   };
+  meta.seed = args.seed ?? null;
   fs.writeFileSync(path.join(outDir, 'capture.json'), JSON.stringify(meta, null, 2));
+  writeInventory(outDir, 'motionseq', rows, args);
   console.log(`motionseq: ${outDir}`);
   console.log(`  保存 ${saved} 枚（${MOTIONSEQ.length} 場面 × ${motionFrames} コマ、every=${every}）`);
   return { key: 'motionseq', outDir, saved, meta };
 }
 
+function gitState() {
+  const run = (c) => { try { return execSync(`git ${c}`, { cwd: ROOT, encoding: 'utf8' }).trim(); } catch { return null; } };
+  return { head: run('rev-parse --short HEAD'), status: run('status --porcelain') };
+}
+
+/** フレーム数・末尾の t・乱数・撮影前後の HEAD と作業ツリーを残す。src/ と tests/ の変化だけを「凍結が破れた」とみなす。 */
+function writeInventory(outDir, key, rows, args) {
+  const after = gitState();
+  const before = args.gitBefore;
+  const srcLines = (st) => (st ?? '').split('\n').filter((l) => /\s(src|tests)\//.test(l)).join('\n');
+  const inv = {
+    scenario: key, framesSaved: rows.length,
+    firstT: rows[0]?.t ?? null, lastT: rows[rows.length - 1]?.t ?? null,
+    seed: args.seed ?? null,
+    headBefore: before.head, headAfter: after.head,
+    statusBefore: before.status, statusAfter: after.status,
+    frozen: before.head === after.head && srcLines(before.status) === srcLines(after.status),
+    command: `node tools/capture.mjs ${process.argv.slice(2).join(' ')}`,
+  };
+  fs.writeFileSync(path.join(outDir, 'inventory.json'), JSON.stringify(inv, null, 2));
+  if (!inv.frozen) console.log(`! ${key}: 撮影中に HEAD か src/tests が変わった。撮り直すこと`);
+}
+
 async function main() {
   const args = parseArgs(process.argv.slice(2));
+  args.gitBefore = gitState();
   if (args.help || (!args._.length && !args.list)) {
-    console.log('使い方: node tools/capture.mjs <場面> [--frames N] [--every N] [--out DIR] [--url URL]');
+    console.log('使い方: node tools/capture.mjs <場面...> [--seed N] [--frames N] [--every N] [--out DIR] [--url URL]');
     console.log('        node tools/capture.mjs --list');
     return;
   }
