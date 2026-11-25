@@ -1,0 +1,110 @@
+# 引き継ぎプロンプト（Claude 向け）
+
+以下をそのままコピーして使える形で書く。
+
+---
+
+## 作業対象
+
+`C:\gemini-desktop\ryona-three-spike`（Git 管理下、HEAD `56f87ac`、作業ツリーに未コミット 0 件）
+
+Unity 版（`C:\gemini-desktop\ryona-action\MioPrototype`）を three.js + TypeScript へ移植している。Unity 側は読むだけで、変更しない。
+
+## 現状
+
+- `npx tsc --noEmit` エラーなし
+- `npx vitest run` **87 ファイル / 1313 テストすべて通過**
+- `npm run dev` で起動する。**クエリなしでゲームモード**（`?demo` を付けると壁1場面のモーション確認モード）
+- 操作: A/D 移動、J 弱、K 強、L 崩し、Space もがき、R 復帰、Esc 一時停止
+
+## 直近のコミット
+
+```
+56f87ac M2: 顔の可視率を壁の4段へ集計する（Unity の定義どおり）
+ee3d066 M2: HUD のハードコード 5 箇所を実値化する
+51b34a4 docs: M4 第1回の結果を反映（jointProbe は既存、持ち込み中止）
+0da4e4d M4 第1回: 実リグ相当の骨格で jointProbe の3条件を固定する
+c8cad74 M1: CameraDirector.update を GameSession に結線し、顔可視率を毎フレーム記録する
+```
+
+## 必ず読むドキュメント（作業前に）
+
+| ファイル | 内容 |
+|---|---|
+| `MILESTONES.md` | M0〜M5 のマイルストーンと到達条件。**「完了」と書かない方針** |
+| `WORKING-METHODS.md` | 進め方。**共有ファイルは lead が一括**、撮影中は src/tests 凍結、1作業1コミット、粒度を小さく |
+| `Verify/unported.md` | 未移植・未接続・未検証の一覧（A/B/C の3分類） |
+| `Verify/compare-conditions.md` | Unity 基準との比較条件（解像度 960x540、PNG、フレーム対応） |
+| `REPORT.md` | 移植の全記録（1,600 行超）。**古い「未」が残っている箇所がある** |
+| `Verify/face-visibility.csv` | 顔可視率の実測（v3、Held のみ／Held 前／全体を分離） |
+| `Verify/core-diff.md` | core の照合結果（**不一致 0 件**） |
+| `Verify/logic-diff.md` | logic の照合結果（14 件の差、spike 側のバグは修正済み） |
+
+## 直近の重要事実
+
+### 1. 顔可視率の実測（verifier の最終計測）
+
+Unity と同じく **`stage === 8`（Held）のフレームだけ**を数えた値。4200 フレーム（70 秒相当）、`gangActive` は frame 1358 で初めて立つ。
+
+| 段 (RequiredRatio) | readable 率 | 判定 | turned | hidden |
+|---|---|---|---|---|
+| 拘束・膝 (0.75) | **0.8954** (488/545) | 達 | 0 | 57 (A:57) |
+| 猶予 (0.75) | **0.9341** (170/182) | 達 | 0 | 12 (A:12) |
+| 二人がかり (0.90) | **0.8860** (311/351) | **未達 −0.0140** | 40 | 0 |
+| 3 人がかり (0.75) | **0.7567** (398/526) | 達（わずか） | 86 | 42 (A:21 C:24) |
+
+- 4 段すべて `total > 0`
+- Held 前（Grab〜Restrain）は 2596 フレームで readable 0.0258。**参考行に分離済み、集計に混ぜない**
+- 失敗の原因が段で変わる: 拘束・膝と猶予は **hidden（遮蔽、blocker=A 拘束役）**、二人がかりと 3 人がかりは **turned（顔の向き 60° 超）**
+
+### 2. 既に直したもの
+
+- `CameraDirector.update()` の結線（死亡時の 1.25 引き / -0.85 見下ろしが動く）
+- `gameMain.frame()` で `faceReading()` を毎フレーム `faceLog` に記録（`window.__game.faceLog`）
+- HUD のハードコード 5 箇所を実値化（`wallSplitHits` / `wallPauseRemaining` / `isWallSequenceActive` / `mount` / `bellyPunch`）
+- `src/game/faceRatio.ts`: Unity の段階判別式（`WallPinRuntimeTests.cs:1084-1087`）をそのまま移植
+- pinball のバグ6件: `pinballActive` が戻らない / 挟み撃ち 2 発→4 発 / ラウンド 1.53→1.65 秒 / 命中待ち / StepIn 補間 / finishFallback ダメージ
+- `src/rig/jointProbe.ts` に `buildJointSkeleton` / `measureJoints` が**既にある**と判明（wave 側から持ち込む必要なし）
+
+### 3. 未解決の論点
+
+- **二人がかりが 0.8860 対 0.90 で未達**。Held 内でも残る実差。turned 40 が主因
+- **3 人がかりは 0.7567 で下限 0.75 をわずかに上回るだけ**。turned 86 が主因
+- 拘束・膝の hidden 57（遮蔽 A）は別問題
+
+## 次にやるべきこと（推奨順）
+
+1. **`measure-phases-v2.mjs` の数値を M2 のテストとして固定する**
+   - 現状値 0.8954 / 0.9341 / 0.8860 / 0.7567 をテストに書く
+   - ただし二人がかりは下限を下回るので、**「現状値より悪化したら落ちる」形の回帰テスト**にするか、下限を下げるかを判断する必要がある。安易に下限を下げない（測っていない段を達したとみなすことになる）
+2. **M4: 二人がかりの turned 40 と 3 人がかりの turned 86 を直す**
+   - rig-port の分析: `src/rig/wallHoldPoses.ts` の `solveWallAssist`（192-201）は既に対策済みだが、`wallSplitGuard`（95-103）が彼女の顔の高さ 1.00m＋前 0.56m＋横 0.30m へ空き手を構えにいくため、この構え手が顔の前に出る可能性
+   - `wallSplitGuard:97` の高さ 1.00 を**1 点だけ**下げる／横へ逃がして再計測する（同時に複数触らない。効いたか切り分けられなくなる）
+   - 再計測は `node Verify/qa/measure-phases-v2.mjs` 相当で、Held のみ・4200 フレーム
+3. **M4 第2回: 実リグの角度を Unity の実測レンジと突き合わせて差分をリスト化**（rig-port の担当。まだ未実施）
+4. **M3: 19 場面の撮影と compare.png**（verifier。`tools/capture.mjs` と `tools/motion_audit.mjs` がある）
+5. **game-port の M1 REPORT 修正文の残り**（`REPORT.md` に古い「未」が 4 箇所残っている）
+
+## 守るべきこと
+
+- **「完了」と書かない**。到達条件は成果物と数値で示す
+- 報告の型: 「やったこと / 根拠（ファイル:行 または 数値）/ 未達 / 次に必要なこと」
+- 数値には**それを出したコマンドかスクリプト**を添える。再現できない数値は使わない
+- 撮影の前後で `HEAD` と `git status --porcelain` を記録する
+- `tests/game/gameSession.test.ts` などの共有ファイルを触る前に申告する
+- 数値を鵜呑みにしない。このセッションで「原因の取り違え」「計測の絞り込み違いで見かけの未達」が何度も起きた。**実データで裏を取る**
+
+## 実行環境の注意
+
+- Playwright の chromium は `C:\Users\neoen\AppData\Local\ms-playwright\chromium-1255`（`chromium_headless_shell-1255` も可）。`npx playwright install` は不要
+- `tools/capture.mjs` は `--seed` を持たない。乱数固定は `Verify/qa/capture-seeded.mjs`（`addInitScript` で `Math.random` を xorshift32 に差し替え）を使う。seed=12345 で PNG が 120/120 バイト一致した実績あり
+- 開発サーバは `npm run dev`。すでに port 5175 で動いている場合がある
+- Windows の `Get-Content | Set-Content` は改行が変わるので、復元するときは `git checkout` を使う
+
+## ユーザーの指定（必ず守る）
+
+- 応答は日本語
+- 見た目・モーションの変更を報告するときは、実際に起動して撮った連番キャプチャのフレーム番号を出し、番号ごとに何が起きているかを並べる。撮っていない画を「こうなっている」と書かない。根拠は撮った画とログの数値
+- 難解な課題で同じやり方を何度も失敗するなら、モデル切り替えを提案する
+- エージェントチームのメンバーは、タスクごとに増減させる。使い終わったら片付ける
+- カメラは「彼女（プレイヤー）の顔が映る」ことを既定の要件にする。顔が切れる・隠れる画は演出として成立していないものとして扱う
