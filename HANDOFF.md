@@ -68,9 +68,18 @@ Unity と同じく **`stage === 8`（Held）のフレームだけ**を数えた�
 
 ### 3. 未解決の論点
 
-- **二人がかりが 0.8860 対 0.90 で未達**。Held 内でも残る実差。turned 40 が主因
-- **3 人がかりは 0.7567 で下限 0.75 をわずかに上回るだけ**。turned 86 が主因
+- ~~二人がかりが 0.8860 対 0.90 で未達~~ → `7cc1774` で 1.0000（351/351）。原因は `wallSplitGuard` ではなく、`gameMain.ts` の `wallEntrantPosition` が Unity 空間へ変換されておらず、振り向きが ±42° に張り付いて拘束役の側を向いていたこと
+- **3 人がかりは 0.7567（398/526）**。Unity の実測（`MioPrototype/Logs` の `[FaceVisible]` 6 回）が 74〜81% なので、Unity と同等の範囲。移植の差としての未達ではない。turned は顔パンの山と一致
+- 顔パンの押し方向（`gameMain.ts` の `playFacePunch`）は **意図的に Unity と左右逆のまま**（ユーザー判断 2026-11-25）。Unity どおりにすると 3 人がかりの顔パンの山で後頭部が映る。差分は `Verify/qa/facepush-toU.patch`
+- `face` 場面（羽交い締め → 顔パン）は setup 成功でも 900 フレームで顔パンが 0 発・readable 0。原因未調査
+- `?game&nowallpin` の計測は壁と全段同じ値で、レーンを測れていない疑い
 - 拘束・膝の hidden 57（遮蔽 A）は別問題
+
+### 4. 顔可視率の回帰ゲート（`e426058`）
+
+- `node tools/face-gate.mjs`（約 70 秒）: 4 段を実測し、`src/game/faceRatio.ts` の `FaceBaseline` から 0.005 を超えて下がれば終了コード 1。下限未達は表示のみ
+- 起動直後から rAF を止め、VRM の骨が揃ってから進めるので、同じ HEAD なら毎回一致する（`measure-phases-v2.mjs` は開始が揺れる）
+- 原因調べは `Verify/qa/probe-turned.mjs <名前> <query> <from> <to> [shots]`（ゲートと同じフレーム番号で、頭・カメラ・敵の画面位置を出す）
 
 ## 次にやるべきこと（推奨順）
 

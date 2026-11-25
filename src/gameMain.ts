@@ -361,6 +361,10 @@ void vrmSlot.load(v => {
   session.heldAnim = {
     playThrowLead: () => anim.playHeldThrowLead(), endThrowLead: () => anim.endHeldThrowLead(), clearGroggy: () => anim.clearHeldGroggy(),
     playBellyPunch: (seconds, fatigue, impact, hold, finalHit, keepGroggy) => anim.playHeldBellyPunch(seconds, fatigue, impact, hold, finalHit, keepGroggy),
+    // 意図的に Unity と違う（2026-11-25 の判断）: push はゲームの座標のまま渡し、toU で Unity 空間へ揃えない。
+    // 揃えると首の振れが Unity どおり（左右反転）になるが、壁 3 人がかりの顔パンの山で後頭部がカメラを向く
+    // （#1401 / #1407、向き 74° → 76°）。readable は 398 → 397/526 で横ばいなので、顔が映る今の向きを残す。
+    // 揃える差分: Verify/qa/facepush-toU.patch。背後拘束・レーンの顔パンも同じ経路を通る（影響は未計測）。
     playFacePunch: (seconds, push, strength, fatigue, finalHit, keepGroggy) => anim.playHeldFacePunch(seconds, push, strength, fatigue, finalHit, keepGroggy),
     setFinisherHoist: on => anim.setFinisherHoist(on), setFinisherBuckle: (seconds, depth) => anim.setFinisherBuckle(seconds, depth),
   };
