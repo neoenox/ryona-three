@@ -19,6 +19,8 @@
 const setupBackGrab = (args) => {
   const s = window.__game.session;
   const e = s.enemies[0];
+  // Unity の GrappleTestDriver は最初の指示まで 1.5 秒待つ（_timer = 1.5f）。その間にほかの敵が歩いて寄る。保存しない 90 コマを先に進める。
+  for (let i = 0; i < 90; i++) window.__game.step(1 / 60);
   e.resetForMotionPreview();
   window.__cap.placeBack(e, s, 0.34); // CombatConstants.BackGrabStandoff
   // ほかの敵は固定しない。殴り役は腹パンの演出が拘束役以外から選ぶので、固定すると（isHandOffLocked で除外）
@@ -32,6 +34,8 @@ const setupBackGrab = (args) => {
 const setupFrontPin = () => {
   const s = window.__game.session;
   const e = s.enemies[0];
+  // Unity の GrappleTestDriver は最初の指示まで 1.5 秒待つ（_timer = 1.5f）。その間にほかの敵が歩いて寄る。保存しない 90 コマを先に進める。
+  for (let i = 0; i < 90; i++) window.__game.step(1 / 60);
   e.resetForMotionPreview();
   window.__cap.placeFront(e, s, 0.60); // CombatConstants.GrabStandoff
   // ほかの敵は固定しない（Unity の GrappleTestDriver も固定しない。固定すると二人目・殴り役・引き起こしの加勢が来ない）。
@@ -43,6 +47,8 @@ const setupFrontPin = () => {
 const setupWallPin = () => {
   const s = window.__game.session;
   const e = s.enemies[0];
+  // Unity の GrappleTestDriver は最初の指示まで 1.5 秒待つ（_timer = 1.5f）。その間にほかの敵が歩いて寄る。保存しない 90 コマを先に進める。
+  for (let i = 0; i < 90; i++) window.__game.step(1 / 60);
   e.resetForMotionPreview();
   window.__cap.placeFront(e, s, 0.90);
   // ほかの敵は固定しない（Unity の GrappleTestDriver も固定しない。固定すると二人目・殴り役・引き起こしの加勢が来ない）。
@@ -65,6 +71,8 @@ const setupBearHug = () => {
 const setupAnkle = () => {
   const s = window.__game.session;
   const e = s.enemies[0];
+  // Unity の GrappleTestDriver は最初の指示まで 1.5 秒待つ（_timer = 1.5f）。その間にほかの敵が歩いて寄る。保存しない 90 コマを先に進める。
+  for (let i = 0; i < 90; i++) window.__game.step(1 / 60);
   e.resetForMotionPreview();
   window.__cap.placeBack(e, s, 0.72);
   // ほかの敵は固定しない（Unity の GrappleTestDriver も固定しない。固定すると二人目・殴り役・引き起こしの加勢が来ない）。
