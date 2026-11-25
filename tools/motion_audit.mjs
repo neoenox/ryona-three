@@ -9,6 +9,8 @@
 //   node tools/motion_audit.mjs --compare <before> <after>
 //   node tools/motion_audit.mjs <dir> --strip 110 117 [-o seq.png]
 //   node tools/motion_audit.mjs --list
+//   --every N: 番号が N の倍数のコマだけを読む。spike（1/60 秒）を Unity（0.05 秒）と比べるときは --every 3。
+//              付けないと隣り合うコマの差が小さく出て、Unity の avg / peak と比べられない。
 //
 // 終了コード: 0 = 問題なし / 1 = しきい値超え・比較で悪化・読み込み失敗。
 // 画像ライブラリは使わない（PNG の展開は node:zlib）。Pillow の BILINEAR に合わせて、
@@ -182,13 +184,15 @@ function loadGray160(file) {
 // ---------------------------------------------------------------- 連番の探索
 
 const FRAME_RE = /^f_(\d+)\.png$/i;
+/** --every N: f_ の番号が N の倍数のコマだけを読む（spike の 1/60 秒を Unity の 0.05 秒に合わせるときは 3）。 */
+let EVERY = 1;
 
 function frameFiles(dir) {
   const files = fs.readdirSync(dir)
     .filter((n) => FRAME_RE.test(n))
     .map((n) => ({ name: n, index: Number(n.match(FRAME_RE)[1]), path: path.join(dir, n) }))
     .sort((a, b) => a.index - b.index);
-  return files;
+  return EVERY > 1 ? files.filter((f) => f.index % EVERY === 0) : files;
 }
 
 function diffValues(dir) {
@@ -426,6 +430,7 @@ function main() {
     else if (a === '-o' || a === '--out') args.out = argv[++i];
     else if (a === '--list') args.list = true;
     else if (a === '--json') args.json = argv[++i];
+    else if (a === '--every') EVERY = Math.max(1, Number(argv[++i]));
     else if (a === '--help' || a === '-h') args.help = true;
     else if (a.startsWith('-')) { console.error(`知らないオプション: ${a}`); process.exitCode = 1; return; }
     else args.dirs.push(a);
