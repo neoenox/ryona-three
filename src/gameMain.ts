@@ -21,6 +21,7 @@ import { TitleGate, shouldShowTitle, bestTimeLabel } from './game/titleGate';
 import { EnemyRole } from './core';
 import type { HudView, Rgba } from './game/matchHud';
 import { OcclusionFade, type FadeRenderer } from './game/feel/occlusionFade';
+import { WristLockVisual } from './game/feel/wristLockVisual';
 import { Shape, measure as measureFace, screenFaceSize, lensClearance, type BodyProxy, type BlockingFigure } from './game/feel/faceVisibility';
 import { makeProbe } from './game/feel/mountCamera';
 import { applyBreathing } from './rig/idlePose';
@@ -39,7 +40,7 @@ import { ContactShadow, createContactShadowMesh } from './game/feel/contactShado
 import { VrmCharacterSlot } from './game/vrmCharacterSlot';
 
 const opts = LaunchOptions.current;
-const FOV = 32;
+const FOV = 40; // Unity の Prototype.unity のメインカメラの field of view（壁拘束の間も毎フレーム 40.0 を記録）
 const CAM_DISTANCE = 6.4;
 
 // ---------------------------------------------------------------- シーン
@@ -105,6 +106,9 @@ const contactShadow = new ContactShadow();
 const shadowMesh = createContactShadowMesh();
 shadowMesh.visible = false;
 scene.add(shadowMesh);
+// 手首ロックの輪（両手首をつなぐ光る輪）。
+const wristVisual = new WristLockVisual();
+scene.add(wristVisual.group);
 
 // ---------------------------------------------------------------- カメラ（ベルト: X だけ追う）
 const halfWidthAt = (_z: number) => CAM_DISTANCE * Math.tan((FOV * Math.PI) / 360) * camera.aspect;
@@ -252,6 +256,11 @@ const wallOverrides: Record<string, () => unknown> = {
   hasWallFace: () => session.wall.hasWallFace,
   wallPinNormal: () => session.wall.wallPinNormal,
   wallFaceZ: () => session.wall.wallFaceZ,
+  // Unity の PlayerGrapple.IsWallTransition（壁で Held 以外の間）。これが無いと、壁の座り込み・投げ捨て（poseWallTransition）の姿勢が使われず、汎用の押さえつけの姿勢になる。
+  isWallTransition: () => session.grapple.session.isWallTransition,
+  // 彼女の姿勢が読む、拘束役の「受け止め」（引き渡しで受け取るとき）と、壁の二人目が入ってくる位置（顔をそちらへ向ける）。
+  captorCatch: () => { const c = session.grapple.captor as unknown as { isCatching: boolean; catchImpact: number } | null; return c ? { isCatching: c.isCatching, catchImpact: c.catchImpact } : null; },
+  wallEntrantPosition: () => { const e = session.wall.wallEntrant as unknown as { position: THREE.Vector3 } | null; return e ? e.position : null; },
   wallPhase: () => session.grapple.session.stage,
   wallPhaseProgress: () => session.grapple.session.stageProgress,
   wallSlideWeight: () => session.grapple.session.wallSlideWeight,
@@ -262,7 +271,9 @@ const wallOverrides: Record<string, () => unknown> = {
   wallGangWeight: () => session.grapple.session.gangWeight,
   wallTossLower: () => session.grapple.session.wallTossLower,
   wallTossSide: () => session.wall.wallTossSide,
-  wallRestraintWeight: () => armHold,
+  // Unity の PlayerGrapple.WallRestraintWeight は GrappleSession.WallRestraintWeight（Restrain の進行 → Held で 1）そのまま。
+  // 握りの重み（Regrip から 1）を渡すと、座り込みの間（Regrip）から腕が頭上へ上がってしまう。
+  wallRestraintWeight: () => session.grapple.session.wallRestraintWeight,
   wallAdhereWeight: () => adhereWeight,
   wallEntranceLook: () => session.wall.wallEntranceLook,
   wallEntranceSurprise: () => session.wall.wallEntranceSurprise,
@@ -541,6 +552,11 @@ function frame() {
       face?.update(dt);
       vrm.update(dt);
       faceSink?.flush();
+      // 手首ロックの輪（骨の位置が決まったあとに掛ける）。
+      if (playerRig?.Ready && playerRig.LHand && playerRig.RHand) {
+        const pose = (t: { node: THREE.Object3D }) => ({ position: t.node.getWorldPosition(new THREE.Vector3()), quaternion: t.node.getWorldQuaternion(new THREE.Quaternion()) });
+        wristVisual.update(session.wristLock.isLocked, true, pose(playerRig.LHand), pose(playerRig.RHand));
+      } else wristVisual.update(false, false, { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() }, { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() });
 
       // 接地影（Unity の ContactShadow）。骨は Unity 空間なので x を反転して描画する。
       if (playerRig?.Ready) {
@@ -612,4 +628,4 @@ function faceReading() {
   const probe = makeProbe(cp, cp.clone().add(new THREE.Vector3(0, 0, 1).applyQuaternion(cq)), camera.fov, 0.05);
   return { ...measureFace(probe, headPose(), blockers), size: screenFaceSize(probe, headPose()), lens: lensClearance(cp, blockers) };
 }
-(window as unknown as Record<string, unknown>).__game = { step: (dt = 1 / 60) => { manualDt = dt; try { frame(); } finally { manualDt = null; } }, faceReading, blockers, session, camera, scene, figures, get rig() { return playerRig; }, get sfx() { return sfx; }, hitStop, get vrm() { return vrm; }, timeHost };
+(window as unknown as Record<string, unknown>).__game = { step: (dt = 1 / 60) => { manualDt = dt; try { frame(); } finally { manualDt = null; } }, faceReading, blockers, session, camera, scene, figures, get rig() { return playerRig; }, get animator() { return animator; }, get sfx() { return sfx; }, hitStop, get vrm() { return vrm; }, timeHost };

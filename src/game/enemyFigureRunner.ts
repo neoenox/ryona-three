@@ -328,6 +328,9 @@ export class EnemyFigureRunner {
       return;
     }
     // 壁の手首固定（OverheadHoldPose）= 拘束役、壁の二人目・三人目（WallAssistPose）= アシスト。両腕で彼女の手首・前腕を掴み、腹を打つ。
+    // Unity は PinHoldPose（膝の合わせ。腰を動かす）→ OverheadHoldPose（腕）の順（EnemyFigure が PinHoldPose を先に AddComponent する）。
+    // 腕は腰が動いたあとの肩で狙わないと、膝のあいだ手が彼女の手首から離れる。拘束役は、膝の合わせのあとに呼ぶ。
+    const wallArms = (): boolean => {
     if (hold && hold.isGrappled && hold.isWallPin) {
       const ws = hold.session;
       const at = (v: THREE.Vector3 | null | undefined) => (v ? ({ position: v } as unknown as THREE.Object3D) : null);
@@ -355,9 +358,12 @@ export class EnemyFigureRunner {
           wallGangWeight: ws.gangWeight, third: ws.third,
           splitPunchAgeOf: age, splitFaceOf: face, splitWindupOf: windup,
         }, brain, brain.pos, env.herPos, env.herForward, input.herRight, torso);
-        return; // 通常の背後拘束の腕（stepBackHold）で上書きしない
+        return true; // 通常の背後拘束の腕（stepBackHold）で上書きしない
       }
     }
+    return false;
+    };
+    if (hold?.captor !== brain && wallArms()) return;
     // 壁の二体がかりの膝入れ・蹴り（WallKneeStrikePose）: 内側の脚の付け根を回し、膝（蹴りは足首）が腹の点を向くようにする。
     const wallQuery = env.wall ?? brain.world.wall;
     if (hold && hold.isGrappled && hold.isWallPin && wallQuery) {
@@ -386,8 +392,10 @@ export class EnemyFigureRunner {
         solvePinHold(this.joints, false, rig.lUpperArm, rig.lLowerArm, rig.lHand ?? null, hold.grabContactWeight, lift, myRight, myForward, myUp);
         solvePinHold(this.joints, true, rig.rUpperArm, rig.rLowerArm, rig.rHand ?? null, hold.grabContactWeight, lift, myRight, myForward, myUp);
       }
+      wallArms(); // 拘束役の腕は、膝の合わせで腰が動いたあとに当てる
       return;
     }
+    if (hold?.captor === brain) wallArms(); // 押さえつけの分岐に入らなかった拘束役
     if (input.grappleKind !== null && input.grappleKind !== GrappleKind.Back && !brain.isPushing && !brain.isCatching) return;
     const m = this.holder.matrixWorld;
     const right = new THREE.Vector3(1, 0, 0).transformDirection(m);

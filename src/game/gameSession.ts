@@ -33,6 +33,9 @@ import { LanePinCamera } from './feel/lanePinCamera';
 import { GrappleKind } from '../core';
 import { Coroutines } from './coroutines';
 import { GrappleHandOff } from './grappleHandOff';
+import { PlayerWristLock } from './playerWristLock';
+import { PinballDirector } from './pinballDirector';
+import { WristPullDirector } from './wristPullDirector';
 import { PunchZone } from './playerStats';
 
 /** そのフレームの入力（InputReader の結果）。 */
@@ -118,6 +121,12 @@ export class GameSession {
   readonly haul: GroundHaulController;
   /** 背後拘束中の腹パン演出（Unity の HeldBellyPunchDirector）。 */
   readonly heldPunch: HeldBellyPunchDirector;
+  /** 手首ロック（PlayerWristLock）・挟み撃ち（PinballDirector）・手首ロック連動の引き寄せ（WristPullDirector）。 */
+  readonly wristLock: PlayerWristLock;
+  readonly pinball: PinballDirector;
+  readonly wristPull: WristPullDirector;
+  private readonly pinballTest: boolean;
+  private pinballHoldFrameUntil = -Infinity;
   /** 彼女の体（Unity 空間）。motor から毎フレーム写す。 */
   readonly body = { position: new THREE.Vector3(StartX, 0, 0), yaw: Math.PI / 2, forward: new THREE.Vector3(1, 0, 0), faceTowards: (_d: THREE.Vector3) => {} };
 
@@ -185,6 +194,20 @@ export class GameSession {
     this.body.faceTowards = d => { if (d.lengthSq() > 1e-6) this.body.yaw = Math.atan2(d.x, d.z); };
     this.grapple = new PlayerGrapple<EnemyBrain>(this.stats, this.body, { AnkleStandoff: 0.85, AnkleLimitSeconds: 1.6, AnkleMashInputs: 8 });
 
+    // 手首ロック。掴まれたとき輪を外して「必要入力数の倍率」を残す（PlayerGrapple.Hold.cs）。
+    this.wristLock = new PlayerWristLock({
+      time: () => this.time,
+      isDead: () => this.stats.isDead,
+      isDown: () => this.stats.isDown,
+      isGrappled: () => this.grapple.isGrappled,
+      log,
+      // 割ったとき、近くの輪を付けた敵へ怯みだけの一撃を返す（AttackLibrary.Light + flinch 12、ダメージ 0）。
+      counterHit: a => { const hit = AttackLibrary.light(); hit.damage = 0; hit.flinch = 12; (a as EnemyBrain).takeHit(this.stats.state, hit); },
+      distanceTo: a => (a as EnemyBrain).pos.distanceTo(this.body.position),
+    });
+    this.wristLock.forceTest = launch.has('wristlocktest');
+    this.grapple.hooks.wristPenalty = () => this.wristLock.grabPenalty();
+
     // 押さえつけが時間切れで解放された（Failed）: HUD に 1.5 秒だけ出す。
     this.grapple.failed.on(() => this.hud.onGrappleReleased(this.grapple.kind));
 
@@ -220,6 +243,11 @@ export class GameSession {
       wall: this.wall,
       // 馬乗りが占有している敵・引き起こし中の全員は、通常の AI（追跡・横回り・攻撃）を止める（Unity の GroundMountAttack.Owns）。
       // 他の敵が横を歩き回ると、跨っている敵の位置が上書きされたり、抱え上げている二人の横をすり抜けたりする。
+      wristLock: {
+        get chance() { return RyonaConfig.instance.WristLock.Chance; },
+        get force() { return launch.has('wristlocktest'); },
+        tryAttach: (e: EnemyBrain) => self.wristLock.tryAttach(e),
+      },
       groundMountOwns: e => this.mount.attacker === (e as unknown) || this.haul.active,
       beginWallPin: (captor, spot, yaw, normal, faceZ, site) => this.wall.beginWallPin(captor, spot, yaw, normal, faceZ, site),
       target: this.body,
@@ -252,8 +280,13 @@ export class GameSession {
       this.enemies.push(b);
     }
 
+    // 検証用の入口（-pinballtest / -wristlocktest）は、2 秒の配置・付与の前に敵が先に掴むと撮れない。配置までの間だけ敵を固定する
+    // （Unity は読み込み時間の分だけ敵の到着が遅れ、この競合が起きにくい。ここは差を埋めるための検証用の措置）。
+    if (launch.has('pinballtest') || launch.has('wristlocktest')) for (const e of this.enemies) e.lockForHandOff(2.1);
+
     this.combat = new PlayerCombat({
       stats: this.stats, body: this.body, input: this.input, enemies: () => this.enemies, motor: this.motor, grapple: this.grapple, log,
+      wristLock: this.wristLock,
       // 骨格（拳の位置）が無い間は、体の前 0.6m・高さ 1.2m を拳の代わりにする（VRM が付いたら anim.rig の手の位置に替わる）。
       attackOrigin: () => this.body.position.clone().addScaledVector(this.body.forward, 0.6).setY(this.body.position.y + 1.2),
       anim: { ComboStep: -1, cancelAim() {}, aimAt() {} },
@@ -271,7 +304,7 @@ export class GameSession {
     this.cameraRig = new ThirdPersonCamera(this.body as CameraTarget, camWorld);
     this.wallCamera = new WallPinCamera({
       camera: this.cameraRig, head: () => this.wallHead?.() ?? null,
-      fov: () => this.cameraRig.world.fov?.get() ?? 32, aspect: () => this.aspect(),
+      fov: () => this.cameraRig.world.fov?.get() ?? 40, aspect: () => this.aspect(),
     });
     this.cameraRig.gateMaxX = this.camera.gateMaxX;
     this.cameraRig.gateMinX = this.camera.gateMinX;
@@ -320,6 +353,18 @@ export class GameSession {
       herRoot: () => ({ x: this.body.position.x, z: this.body.position.z, forwardX: Math.sin(this.body.yaw), forwardZ: Math.cos(this.body.yaw) }),
       onBegin: () => {},
       onEnd: () => {},
+      // 引き起こしが終わったら、起き上がらせて拘束へ直接つなぐ（C# の Finish: EndDownByHaul → Begin(Back / Pin) → TakeOverHold）。
+      onFinish: (enemy: unknown, prone: boolean) => {
+        const brain = enemy as EnemyBrain;
+        this.stats.endDownByHaul();
+        if (!this.grapple.isGrappled && brain.isAlive) {
+          const kind = prone ? GrappleKind.Pin : GrappleKind.Back;
+          if (this.grapple.begin(brain, kind)) {
+            this.grapple.haulHandoffSource = true;
+            brain.takeOverHold(Infinity);
+          }
+        }
+      },
     };
     this.mount = new GroundMountController(this.stats, mountEnv);
     this.haul = new GroundHaulController(this.stats, haulEnv);
@@ -343,6 +388,9 @@ export class GameSession {
       random: this.random,
       tryChain: () => {
         const handOff = new GrappleHandOff({ enemies: () => selfPunch.enemies, random: this.random });
+        // 検証用: -handoffkind=pin / back で引き渡しの種類を固定する（Unity の GrappleHandOff と同じ）。
+        const forcedKind = launch.value('handoffkind')?.trim().toLowerCase();
+        if (forcedKind === 'pin' || forcedKind === 'back') handOff.forceKind = forcedKind;
         if (!handOff.decideAfterCombo(this.grapple.captor as EnemyBrain, this.grapple)) return false;
         return handOff.tryChain(this.grapple);
       },
@@ -372,6 +420,56 @@ export class GameSession {
       holdCamera: () => {},
       onFinisherImpact: zone => { log?.(`[HeldPunch] finisher hit ${zone}`); },
     });
+    // 挟み撃ち（PinballDirector）と手首ロック連動の引き寄せ（WristPullDirector）。
+    const pinballCfg = RyonaConfig.instance.Pinball;
+    this.pinballTest = launch.has('pinballtest');
+    this.pinball = new PinballDirector({
+      enemies: () => this.enemies,
+      playerPos: () => this.body.position,
+      time: () => this.time,
+      random: this.random,
+      otherSequenceBusy: () => this.grapple.isGrappled || this.grapple.isHandingOff || this.stats.isDown || this.stats.isDead
+        || (this.mount.attacker !== null && this.mount.attacker !== undefined),
+      heldPunchActive: () => this.heldPunch.currentPhase !== HeldPunchPhase.Idle,
+      log,
+      // 受け止め成功: 拘束を解き、前後の敵を怯ませる（C# の Escape）。
+      onEscape: () => {
+        this.grapple.release();
+        const light = AttackLibrary.light();
+        light.damage = 0; light.flinch = 14;
+        const f = this.pinball.frontEnemy, r = this.pinball.rearEnemy;
+        f?.takeHit(this.stats.state, light);
+        r?.takeHit(this.stats.state, light);
+        this.pinball.cancel();
+      },
+      // 締めの一発（または保険）: 拘束を解いてうつ伏せに倒し、少しのあいだ倒れる彼女を寄りで見せる（C# の FinishOnHit / FinishFallback）。
+      onFinish: () => {
+        const front = this.pinball.frontEnemy;
+        this.grapple.release();
+        this.stats.forceDown({ seconds: CombatConstants.DownDuration, reason: 'pinball-finish', attacker: front as never, launchDistance: 0, launchHeight: 0, forward: true });
+        this.pinballHoldFrameUntil = this.time + 1.2;
+        this.pinball.cancel();
+      },
+    });
+    this.pinball.delayFirstStart(4);
+    this.stats.hitReceived.on(result => {
+      if (result.damage <= 0) return;
+      const attacker = this.stats.lastAttackerBrain as EnemyBrain | null;
+      this.pinball.onSandwichHit(attacker);
+      this.pinball.onFinishHit(attacker);
+      this.pinball.onOpeningHit(attacker);
+    });
+    this.wristPull = new WristPullDirector({
+      enemies: () => this.enemies,
+      herPos: () => this.body.position,
+      herForward: () => this.body.forward,
+      time: () => this.time,
+      attackPressed: () => this.input.light || this.input.heavy || this.input.brk,
+      log,
+    });
+    this.wristPull.test = launch.has('wristpulltest');
+    this.wristPull.testCounter = launch.has('wristpullcounter');
+
     this.grapple.started.on(() => this.heldPunch.onGrappleStarted(this.grapple));
     this.grapple.heldThrowLanded.on(attacker => this.heldPunch.onHeldThrowLanded(attacker as unknown as EnemyBrain));
     this.grapple.released.on(() => this.heldPunch.onGrappleEnded());
@@ -451,7 +549,14 @@ export class GameSession {
     this.input.light = !!input.light;
     this.input.heavy = !!input.heavy;
     this.input.brk = !!input.brk;
+    // 手首ロック・挟み撃ち・引き寄せ（C# の Update 順: PlayerWristLock / PinballDirector / WristPullDirector）。
+    this.wristLock.update(dt, this.enemies);
+    this.updatePinball(dt);
+    // 挟み撃ちの開始で掴まれたとき、掴みが動かした彼女の位置をモーターへ書き戻す（次のフレームで古い位置に戻されないように）。
+    if (this.grapple.isGrappled) { const b = this.body.position; this.motor.position.x = b.x; this.motor.position.y = b.y; this.motor.position.z = b.z; }
+    this.wristPull.update(dt, this.grapple, this.wristLock.isLocked, this.stats.isDown, this.stats.isDead);
     this.combat.update(dt, this.time);
+    this.motor.moveScale = this.wristLock.moveScale;
     this.motor.update(dt, { moveX: input.moveX ?? 0 });
     this.syncBody();
 
@@ -563,6 +668,22 @@ export class GameSession {
     return best;
   }
 
+  /** 挟み撃ちの毎フレーム（PinballDirector.Update）。 */
+  private updatePinball(dt: number): void {
+    const cfg = RyonaConfig.instance.Pinball;
+    const p = this.pinball;
+    // 締めのあと少しの間は、倒れる彼女を寄りで見せる。
+    if (!p.isActive && this.time < this.pinballHoldFrameUntil) this.cameraRig.holdFocus(0.55, 0, this.body.position.x, 0.3);
+    if (p.isActive) {
+      const f = p.frontEnemy, r = p.rearEnemy;
+      if (f && r) this.cameraRig.holdFocus(0.46, 0, (f.pos.x + r.pos.x) * 0.5, 0.3);
+      // 受け止めの入力（逃げる）。挟み撃ちの最中は効かない（逃げ場がない）。
+      if (!p.isInSandwich && (this.input.light || this.input.heavy || this.input.brk)) p.brace(this.time);
+    }
+    if (this.pinballTest) { p.updateTest(this.grapple, cfg.CooldownSeconds, this.stats.isDown); return; }
+    p.update(dt, this.grapple, cfg.Chance, cfg.CooldownSeconds);
+  }
+
   private hudSnapshot(): HudSnapshot {
     const s = this.stats;
     const enemy = this.nearestEnemy();
@@ -590,7 +711,7 @@ export class GameSession {
       },
       screenLocked: this.lock.isLocked,
       lockRoom: this.lock.isLocked ? this.motor.forwardLimitX - this.motor.position.x : null,
-      wrist: null,
+      wrist: { isLocked: this.wristLock.isLocked, inputs: this.wristLock.inputs, inputsToBreak: this.wristLock.inputsToBreak, remaining: this.wristLock.remaining },
       unscaledTime: this.time,
     };
   }

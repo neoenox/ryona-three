@@ -45,6 +45,8 @@ export interface HaulEnv {
   /** 掴みを開始したときの通知（EnemyBrain の Grapple へ渡す）。 */
   onBegin?(enemy: HaulAttacker): void;
   onEnd?(escaped: boolean): void;
+  /** 引き起こしが最後まで終わった（C# の Finish）。仰向けは背後拘束、うつ伏せは前方拘束（押さえつけ）へ直接つなぐ。 */
+  onFinish?(enemy: HaulAttacker, prone: boolean): void;
   log?(message: string): void;
 }
 
@@ -255,8 +257,16 @@ export class GroundHaulController {
       case HaulBeat.Grab: this.beginStage(HaulBeat.Haul, HaulSeconds); break;
       case HaulBeat.Haul: this.beginStage(HaulBeat.Release, ReleaseSeconds); break;
       case HaulBeat.Release: this.beginStage(HaulBeat.Settle, SettleSeconds); break;
-      case HaulBeat.Settle: this.end(false); break;
+      case HaulBeat.Settle: this.finish(); break;
     }
+  }
+
+  /** 引き起こしが終わって、拘束へつなぐ（C# の GroundHaulUp.Finish）。 */
+  private finish(): void {
+    const enemy = this.attacker;
+    const prone = this.env.downIsForward?.() ?? false;
+    this.end(false);
+    if (enemy) this.env.onFinish?.(enemy, prone);
   }
 
   update(dt: number): void {

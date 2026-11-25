@@ -206,6 +206,23 @@ describe('GameSession 結合', () => {
     expect(both).toBe(false);
   });
 
+  it('引き起こしが終わると、起き上がらせて背後拘束へつなぐ（以前は終わるだけで、彼女は倒れたまま引き起こしが繰り返された）', () => {
+    const s = make();
+    s.stats.setGodMode(true);
+    s.onRigReady = () => true;
+    s.haul.shouldHaul = () => true;
+    s.stats.forceDown({ seconds: 60, reason: 'test', forward: false });
+    let finished = false;
+    for (let i = 0; i < 60 * 20 && !finished; i++) {
+      s.update(DT, {});
+      const e = s.enemies[0];
+      if (!s.haul.active && !s.grapple.isGrappled && i < 60) e.place(new THREE.Vector3(s.stats.position.x + 1.5, 0, s.stats.position.z), -Math.PI / 2);
+      if (s.grapple.isGrappled && s.grapple.kind === 0 && s.grapple.haulHandoffSource) finished = true;
+    }
+    expect(finished).toBe(true);
+    expect(s.stats.isDown).toBe(false);
+  });
+
   it('倒された彼女は R で全回復する（HUD の restoreRequested → stats.restoreAll）', () => {
     const s = make();
     s.stats.state.healHp(0);
@@ -215,5 +232,54 @@ describe('GameSession 結合', () => {
     if (!s.stats.isDead) return; // 致死ダメージ API が無い構成では、ここで終える
     s.update(DT, { restart: true });
     expect(s.stats.isDead).toBe(false);
+  });
+});
+
+describe('GameSession 手首ロック・挟み撃ち・引き寄せの配線', () => {
+  it('-wristlocktest: 2 秒で道具役に輪が付き、移動が 0.7 倍になり、HUD に出る。8 回の入力で割れる', () => {
+    const s = make(['-wristlocktest']);
+    run(s, 2.2);
+    expect(s.wristLock.isLocked).toBe(true);
+    expect(s.hudView.wristVisible).toBe(true);
+    expect(s.hudView.wristText).toContain('0/8');
+    expect(s.motor.moveScale).toBeCloseTo(0.7);
+    for (let i = 0; i < 8; i++) { s.update(DT, { light: true }); s.update(DT, {}); }
+    expect(s.wristLock.isLocked).toBe(false);
+    expect(s.motor.moveScale).toBe(1);
+  });
+
+  it('輪が付いている間は攻撃の入力が割る入力になる（攻撃は出ない）', () => {
+    const s = make(['-wristlocktest']);
+    run(s, 2.2);
+    expect(s.wristLock.isLocked).toBe(true);
+    s.update(DT, { light: true });
+    expect(s.wristLock.inputs).toBe(1);
+    expect(s.combat.isAttacking).toBe(false);
+  });
+
+  it('-wristlocktest -wristpulltest: 輪が付くと正面の敵が引き寄せに来て、掴まれると輪が外れて必要入力数が 1.3 倍になる', () => {
+    const s = make(['-wristlocktest', '-wristpulltest']);
+    run(s, 2.2);
+    expect(s.wristLock.isLocked).toBe(true);
+    let sawPuller = false;
+    for (let i = 0; i < 60 * 4 && !s.grapple.isGrappled; i++) { s.update(DT, {}); if (s.wristPull.currentPuller) sawPuller = true; }
+    expect(sawPuller).toBe(true);
+    expect(s.grapple.isGrappled).toBe(true);
+    expect(s.wristLock.isLocked).toBe(false);
+    expect(s.wristLock.hasGrabPenalty).toBe(true);
+    expect(s.grapple.requiredInputs).toBeGreaterThan(0);
+  });
+
+  it('-wristpullcounter: 掴む瞬間の手前で自動の頭突きが入り、引き寄せが押し返される', () => {
+    const s = make(['-wristlocktest', '-wristpulltest', '-wristpullcounter']);
+    run(s, 8);
+    expect(s.wristPull.counterCount).toBeGreaterThan(0);
+  });
+
+  it('-pinballtest: 2 秒で前後 1.4m に並べて始まり、起点の胸突きが当たって往復へ進む', () => {
+    const s = make(['-pinballtest']);
+    run(s, 4.5);
+    expect(s.pinball.isTestArranged).toBe(true);
+    expect(s.pinball.currentRound).toBeGreaterThanOrEqual(1);
   });
 });

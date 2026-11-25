@@ -64,8 +64,47 @@ export class PinballDirector {
   get currentRound(): number { return this.round; }
   get nextCatchAt(): number { return this.catchAt; }
   get blockedByOtherSequence(): boolean { return this.isOtherSequenceBusy(); }
+  /** 前後の 2 体（カメラが二人の中間を映すのに使う）。 */
+  get frontEnemy(): EnemyBrain | null { return this.front; }
+  get rearEnemy(): EnemyBrain | null { return this.rear; }
   get isInSandwich(): boolean { return this.inSandwich; }
   get sandwichLandedCount(): number { return this.sandwichLanded; }
+
+  /** 最初の開始を seconds 秒あとにする（C# の Start: _nextAllowed = Time.time + 4）。 */
+  delayFirstStart(seconds: number): void { this.nextAllowed = this.env.time() + seconds; }
+
+  private testArranged = false;
+  get isTestArranged(): boolean { return this.testArranged; }
+
+  /**
+   * 検証用（-pinballtest）: 敵が前後に揃うのを待たず、自分で並べて必ず始める。
+   * 開始直後に敵がまだ湧いていないこともあるので、成功するまで再試行する（C# の Update の該当部分）。
+   */
+  updateTest(grapple: PlayerGrapple<any>, cooldownSeconds: number, down: boolean): void {
+    this.now = this.env.time();
+    if (this.active) { this.update(0, grapple, 0, cooldownSeconds); return; }
+    if (this.testArranged || this.now < 2 || grapple.isGrappled || down) return;
+    const pair = this.arrangeTestPair();
+    if (pair) { this.testArranged = true; this.startPinball(pair.front, pair.rear, grapple, cooldownSeconds); }
+  }
+
+  /** 先頭 2 体を彼女の前 1.4m・後ろ 1.4m に置く。残りは遠ざけて固定する。 */
+  private arrangeTestPair(): { front: EnemyBrain; rear: EnemyBrain } | null {
+    const list = this.env.enemies().filter(e => e && e.isActiveAndEnabled && e.isAlive);
+    if (list.length < 2) return null;
+    const p = this.env.playerPos();
+    const front = list[0], rear = list[1];
+    front.cancelBystanderWindup(0);
+    rear.cancelBystanderWindup(0);
+    front.place(new THREE.Vector3(p.x + 1.4, 0, p.z), -Math.PI / 2);
+    rear.place(new THREE.Vector3(p.x - 1.4, 0, p.z), Math.PI / 2);
+    for (let i = 2; i < list.length; i++) {
+      list[i].place(new THREE.Vector3(p.x + 8 + i, 0, p.z), list[i].yaw);
+      list[i].lockForHandOff(12);
+    }
+    this.env.log?.(`[Pinball] test arranged front=${front.name} rear=${rear.name}`);
+    return { front, rear };
+  }
 
   /** 確率判定付きの自動開始（Update の該当部分）。 */
   update(dt: number, grapple: PlayerGrapple<any>, chance: number, cooldownSeconds: number): void {
