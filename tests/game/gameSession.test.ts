@@ -256,6 +256,13 @@ describe('GameSession 結合', () => {
   });
 });
 
+describe('GameSession -nowallpin の配線', () => {
+  it('-nowallpin を付けたときだけ、敵の world.noWallPin が立つ（壁探しを飛ばす）', () => {
+    expect(make(['-nowallpin']).enemies.every((e) => e.world.noWallPin === true)).toBe(true);
+    expect(make().enemies.every((e) => !e.world.noWallPin)).toBe(true);
+  });
+});
+
 describe('GameSession 手首ロック・挟み撃ち・引き寄せの配線', () => {
   it('-wristlocktest: 2 秒で道具役に輪が付き、移動が 0.7 倍になり、HUD に出る。8 回の入力で割れる', () => {
     const s = make(['-wristlocktest']);

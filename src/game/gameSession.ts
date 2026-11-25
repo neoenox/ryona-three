@@ -254,6 +254,8 @@ export class GameSession {
         tryAttach: (e: EnemyBrain) => self.wristLock.tryAttach(e),
       },
       groundMountOwns: e => this.mount.attacker === (e as unknown) || this.haul.active,
+      // -nowallpin（?nowallpin）: 壁を無視してレーンの正面拘束を出す。読む側（enemyBrain.ts の壁探し）はあったが、渡す口が無かった。
+      noWallPin: launch.has('nowallpin'),
       beginWallPin: (captor, spot, yaw, normal, faceZ, site) => this.wall.beginWallPin(captor, spot, yaw, normal, faceZ, site),
       target: this.body,
       player: this.stats,
