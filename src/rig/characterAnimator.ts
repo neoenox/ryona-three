@@ -1,0 +1,2140 @@
+// CharacterAnimator（Unity: RyonaGame/Runtime/Rig の CharacterAnimator.*.cs）の移植。手続き的モーションの本体。
+// アニメーションクリップを使わず、ボーンを直接動かす。すべて ProceduralRig の「向き指定」と 2 ボーン IK だけで組む。
+//
+// 移植済み（この段）: 状態機械（Idle / Walk / Stagger / Down / Attack / Guard / GetUp / Grabbed の遷移と LateUpdate）、
+//   立ち（PoseIdle）・ガード（PoseGuard）・歩き（PoseWalk）、姿勢をリグへ流し込む ApplyPoseToRig（脚の IK・かかと・倒れ・
+//   うつ伏せの腕・押し返し）、腕の向きの変換（ArmDirection）、壁の反り（ApplyWallBrace）、顔の弾き（ApplyFaceFlick）、
+//   向き直り・オートエイム、被弾・怯み・復帰・振りほどきへの反応。
+// 未移植（次の段）: PoseStagger / PoseDown / PoseGetUp / PoseAttack / PoseGrabbed（これらの状態は暫定で立ち姿を使う。
+//   `usedFallbackPose` に状態が残る）、HeldPunch（腹パン・顔パンの折れ・グロッキー・顔トドメの崩れ）、Hauled / MountRoll（引きずり・馬乗り）、
+//   OverheadArms（壁の腕の本体。onSolveOverheadArms で差し込む）、UpdateDreadLook（拘束中の視線）。
+//
+// 外へ読みに行く相手は、読むものだけのインターフェース（GrappleView / MotorView / CombatView）にした。
+import * as THREE from 'three';
+import { AttackData, AttackKind, GrappleKind, HitResult, StaggerTier } from '../core';
+import { PlayerStats, PunchZone } from '../game/playerStats';
+import { Signal } from '../game/signal';
+import {
+  Mathf, add, angleAxis, angleBetween, cross, euler as euler3, lerpV, lookRotation, mul, normalized, qInv, qMul, quatAngle,
+  rotate, rotateTowards, slerpV, sub, v3, Vec,
+} from '../unity/math';
+import { UTransform } from '../unity/transform';
+import { PoseValues, ArmIdleFore, ArmIdleUpper, DownFallSeconds, ShoveSeconds, Stance, mirrorX, zeroPose } from './poseValues';
+import { ProceduralRig } from './proceduralRig';
+import { HeldPunchState, PunchDirectorView } from './heldPunch';
+import { GrabbedHost, poseFinisherBuckle, poseGrabbed } from './poseGrabbed';
+import type { WallStage } from '../game/grappleSession';
+import { solveOverheadArms } from './overheadArms';
+import { MountView, applyGroundMountReaction } from './mountRoll';
+import { HaulView, applyHaulDaze, poseHauled, proneHauledArmDirections } from './hauled';
+
+export enum AnimState {
+  Idle = 0,
+  Walk = 1,
+  Stagger = 2,
+  Down = 3,
+  Attack = 4,
+  Guard = 5,
+  GetUp = 6,
+  /** 敵に掴まれてもがいている。移動も攻撃もできない。 */
+  Grabbed = 7,
+}
+
+/** 掴みの状態（Unity の PlayerGrapple）。姿勢が読むものだけ。 */
+export interface GrappleView {
+  readonly isGrappled: boolean;
+  readonly isHandingOff: boolean;
+  readonly kind: GrappleKind;
+  /** 突き飛ばされた瞬間の脈（0..1）。 */
+  readonly pushPulse: number;
+  /** 壁押さえつけの見た目の重み（壁から戻るあいだも抜けきるまで残る）。 */
+  readonly wallPinWeight: number;
+  readonly isWallTransition: boolean;
+  readonly wallSplitWeight: number;
+  readonly wallGangWeight: number;
+  /** 拘束している敵（被弾が拘束役自身のものかを見分ける）。 */
+  readonly captor: unknown | null;
+  readonly escaped?: Signal;
+  readonly released?: Signal;
+
+  // --- PoseGrabbed が読む値（省略すると 0 / なし）---
+  /** 引き起こしから直接入った拘束か（腕を下ろしたまま固定する）。 */
+  readonly haulHandoff?: boolean;
+  /** 突き飛ばされた向き（ワールド）。 */
+  readonly pushDirection?: THREE.Vector3;
+  /** 受け止める側の状態（受け止められたら膝を折る）。 */
+  readonly captorCatch?: { isCatching: boolean; catchImpact: number } | null;
+  readonly recoveryPoseWeight?: number;
+  readonly recoveryStep?: number;
+  readonly handOffTurn?: number;
+  readonly recoveryTravel?: number;
+  readonly recoveryDistance?: number;
+  readonly recoveryLift?: number;
+  /** もがきの脈（0..1）。 */
+  readonly strugglePulse?: number;
+  readonly frontEscapePoseWeight?: number;
+  readonly frontEscapeEffort?: number;
+  /** 掴まれてからの経過秒。 */
+  readonly heldSeconds?: number;
+  readonly wallPhase?: WallStage;
+  readonly wallPhaseProgress?: number;
+  readonly wallTossSide?: number;
+  readonly wallSlideWeight?: number;
+  readonly wallRestraintWeight?: number;
+  readonly liftPulse?: number;
+  readonly squeezePulse?: number;
+  readonly pullPulse?: number;
+  readonly progress?: number;
+  readonly hasTimeLimit?: boolean;
+  readonly remaining?: number;
+  readonly kneePulse?: number;
+  readonly wallEntranceLook?: number;
+  readonly wallEntranceSurprise?: number;
+  readonly wallEntrantPosition?: THREE.Vector3 | null;
+  readonly isWallPin?: boolean;
+  readonly kneeResetLift?: number;
+  readonly kneeExhaustion?: number;
+  readonly wallSplitPunchLeft?: boolean;
+  readonly wallSplitFace?: boolean;
+
+  // --- OverheadArms（壁の腕 IK）が読む値 ---
+  /** 手首が壁へ貼り付く度合い（0..1）。 */
+  readonly wallAdhereWeight?: number;
+  /** 二体目が右腕を取る度合い（左は wallSplitWeight）。 */
+  readonly wallSplitWeightR?: number;
+  readonly hasWallFace?: boolean;
+  /** 壁の表面の法線（部屋側。Unity 空間）。 */
+  readonly wallPinNormal?: THREE.Vector3;
+  /** 壁の面の Z。 */
+  readonly wallFaceZ?: number;
+  /** 投げ捨ての引き上げで壁から下ろされる度合い（0..1）。 */
+  readonly wallTossLower?: number;
+}
+
+/** 移動（Unity の PlayerMotor）。 */
+export interface MotorView {
+  /** 踏み込みで root が前へ出た量（足を後ろへ残すのに使う）。 */
+  readonly lungeTravel: number;
+  /** 向き（ワールド、Unity 空間）。 */
+  readonly forward: THREE.Vector3;
+  readonly isAirborne: boolean;
+  readonly beltFacing: boolean;
+  readonly laneFacingSign: number;
+}
+
+/** 攻撃（Unity の PlayerCombat）。 */
+export interface CombatView {
+  readonly isAttacking: boolean;
+  /** いまの攻撃（発生・持続・硬直と種類。姿勢の速さと形を決める）。 */
+  readonly currentAttack?: AttackData | null;
+  /** 狙っている相手までの距離（近いとき拳の止まる位置を手前へ寄せる）。 */
+  readonly aimDistance?: number;
+  readonly attackStarted?: Signal<AttackData>;
+}
+
+export interface AnimatorDeps {
+  rig: ProceduralRig;
+  /** アニメータの付いた Transform（Unity の transform。VRM 側）。 */
+  model: UTransform;
+  /** プレイヤーの根（Unity の transform.root。向き直りで回す）。省略すると model と同じ。 */
+  body?: UTransform;
+  stats?: PlayerStats<any> | null;
+  motor?: MotorView | null;
+  combat?: CombatView | null;
+  grapple?: GrappleView | null;
+  /** カメラの位置（Unity 空間）。顔を殴られたとき、顔をカメラ側へ背けるのに使う。 */
+  cameraPosition?: () => THREE.Vector3 | null;
+  /** 引きずり起こし（GroundHaulUp）。彼女の姿勢を作っている間だけ値を返す。 */
+  haul?: () => HaulView | null;
+  /** 馬乗り（GroundMountAttack）。起き上がりを止めている間だけ値を返す（Unity: MountBlocksGetUp）。 */
+  mount?: () => MountView | null;
+  log?: (message: string) => void;
+}
+
+/** 1 フレームの時間（Unity の Time.*）。 */
+export interface AnimatorFrame {
+  time: number;
+  deltaTime: number;
+  unscaledTime?: number;
+  unscaledDeltaTime?: number;
+  /** ヒットストップ中か（timeScale = 0 でも、当たり・ダウンの姿勢だけは進める）。 */
+  hitStopActive?: boolean;
+  frameCount?: number;
+}
+
+export class CharacterAnimator implements GrabbedHost {
+  // ---------------------------------------------------------------- 調整値
+  StrideLength = 0.42;
+  StepHeight = 0.075;
+  ArmSwing = 0.85;
+  /** 状態が切り替わったとき、前の姿勢から寄せる秒数。 */
+  IdleBlendSeconds = 0.16;
+  AttackBlendSeconds = 0.06;
+  DownBlendSeconds = 0.10;
+  /** ガードを出してから構え終わるまで。 */
+  GuardBlendSeconds = 0.09;
+  /** ガード中に殴られたとき、押し返される演出の長さ。 */
+  GuardRecoilSeconds = 0.18;
+  /** 倒れてから立ち上がり終わるまでの秒数。 */
+  GetUpSeconds = 0.80;
+
+  /** 検証用: 歩く向きを固定する（(0,1) = 前進、(1,0) = 右への横歩き）。null なら実際の移動から作る。 */
+  static WalkDirectionOverride: THREE.Vector2 | null = null;
+
+  /** 歩行で足が接地した瞬間（0 = 左、1 = 右）。足音をアニメーションに合わせる。 */
+  readonly footstep = new Signal<number>();
+
+  // ---------------------------------------------------------------- 外とのつなぎ
+  readonly rig: ProceduralRig;
+  readonly model: UTransform;
+  readonly body: UTransform;
+  stats: PlayerStats<any> | null;
+  motor: MotorView | null;
+  combat: CombatView | null;
+  grapple: GrappleView | null;
+  cameraPosition: () => THREE.Vector3 | null;
+  log: ((message: string) => void) | null;
+  /** 引きずり起こし。null を返す間は通常のダウン姿勢。 */
+  haul: () => HaulView | null;
+  mount: () => MountView | null;
+  /** 相手の腕を掴み返さず腕を下ろしている残り秒（Time.time の期限）。 */
+  private _haulDazeUntil = -1;
+
+  /** 壁の腕の本体（OverheadArms）を差し込む。拘束の壁押さえつけで呼ばれる。 */
+  onSolveOverheadArms: (() => void) | null = null;
+  /** 壁押さえつけで腕を IK で置く条件（Unity: Grapple.IsWallPin && WallRestraintWeight > 0）。 */
+  isWallOverheadActive: () => boolean = () => false;
+
+  /** 未移植の状態で暫定の立ち姿を使ったとき、その状態が入る（直近のフレーム）。 */
+  usedFallbackPose: AnimState | null = null;
+
+  // ---------------------------------------------------------------- 状態
+  private _state = AnimState.Idle;
+  private _stateTime = 0;
+  private _stateDuration = 0;
+  private _blend = 1;
+  private _blendSeconds = 0.16;
+  private _bound = false;
+  private _pendingQuickGetUp = 0;
+  private _hitStateNeedsBlend = false;
+
+  private time = 0;
+  deltaTime = 0;
+  private unscaledTime = 0;
+  private frameCount = 0;
+
+  // 歩き
+  private _walkPhase = 0;
+  private _walkDir = new THREE.Vector2(0, 1);
+  private _planarSpeed = 0;
+  private _lastPosition: THREE.Vector3;
+  private _lastWalkU = -1;
+
+  // 立ち・ガード・突き放し
+  private _guardRecoil = 0;
+  private _shoveTime = 0;
+  private _tired = 0;
+  private _tiredHold = false;
+
+  // 被弾
+  private _tier: StaggerTier = StaggerTier.None;
+  private _stunPlayed = false;
+  private _hurtSide = 0;
+  private _faceFlickAt = -10;
+  private _faceFlickLogged = false;
+  private _hasFaceYaw = false;
+  private _faceYaw = new THREE.Quaternion();
+
+  // ソフトオートエイム
+  private _hasAim = false;
+  private _aimStart = new THREE.Quaternion();
+  private _aimYaw = new THREE.Quaternion();
+  private _aimTime = 0;
+
+  // ダウン
+  private _downFallSeconds = DownFallSeconds;
+  private _downLaunched = false;
+  private _downForward = false;
+  private _groundRolled = false;
+  private _downEndLay = -92;
+  private _airBlend = 0;
+  private _downLandedAt = -1;
+  private _downLandRaised = false;
+  /** 体が床に着いた瞬間。引数は着地の強さ（0..1）。 */
+  readonly bodyLanded = new Signal<number>();
+
+  // 腕の向きの変換
+  private _leftOut = v3(-1, 0, 0);
+  private _rightOut = v3(1, 0, 0);
+  private _axesReady = false;
+  private _armFollowYaw = 0;
+  private _armFollowPitch = 0;
+  private _armFollowRoll = 0;
+
+  // 姿勢を組んだ後の頭の位置（次のフレームで「敵の顔を見る」角度を測るのに使う）
+  private _posedHeadPosition = v3();
+  private _hasPosedHead = false;
+
+  // 掴みの種類が変わった瞬間の検出
+  private _lastGrappleKind: GrappleKind | null = null;
+  private _wasHandingOff = false;
+
+  /** 拘束中に殴られたときの折れ・首の振れ・グロッキー（HeldPunch）。 */
+  readonly held = new HeldPunchState();
+  /** もがきの脈（0〜1）をプレビューで直接入れる。0 未満で無効（実際の掴みを見る）。 */
+  strugglePulseOverride = -1;
+
+  // 顔トドメ回避中: 拘束が解けても膝が崩れかかる姿勢を保つ。
+  private _buckleRemaining = 0;
+  private _buckleTotal = 0;
+  private _buckleDepth = 0;
+
+  // 検証用
+  DebugArmLUpper = v3();
+  DebugArmLFore = v3();
+  DebugArmRUpper = v3();
+  DebugArmRFore = v3();
+  DebugTorsoPitch = 0;
+  /** 検証用: 直近の ApplyPose の足首ピッチ（かかとを上げる角度）。 */
+  DebugFootPitchL = 0;
+  DebugFootPitchR = 0;
+  DebugHeadPitch = 0;
+  DebugTorsoYaw = 0;
+  DebugHeadYaw = 0;
+  /** プレビュー専用: 被弾の場所（設定すると Stats より優先する）。 */
+  PreviewHitZone: PunchZone | null = null;
+
+  private readonly unsubscribers: (() => void)[] = [];
+
+  constructor(deps: AnimatorDeps) {
+    this.rig = deps.rig;
+    this.model = deps.model;
+    this.body = deps.body ?? deps.model;
+    this.stats = deps.stats ?? null;
+    this.motor = deps.motor ?? null;
+    this.combat = deps.combat ?? null;
+    this.grapple = deps.grapple ?? null;
+    this.cameraPosition = deps.cameraPosition ?? (() => null);
+    this.log = deps.log ?? null;
+    this.haul = deps.haul ?? (() => null);
+    this.mount = deps.mount ?? (() => null);
+    // 頭上拘束の腕 IK（壁押さえつけで、手首の重みが上がっている間）。差し替えたいときは外から上書きする。
+    this.onSolveOverheadArms = () => solveOverheadArms(this);
+    this.isWallOverheadActive = () => !!this.grapple?.isWallPin && (this.grapple.wallRestraintWeight ?? 0) > 0;
+    this._lastPosition = this.model.position;
+    this.bind();
+    // 読み込み直後の 1 フレームだけ T ポーズが見えるのを防ぐ
+    this.applyPose();
+  }
+
+  dispose(): void {
+    for (const u of this.unsubscribers) u();
+    this.unsubscribers.length = 0;
+    this._bound = false;
+  }
+
+  private bind(): void {
+    if (this._bound || !this.stats) return;
+    const u = this.unsubscribers;
+    u.push(this.stats.staggered.on(r => this.onStaggered(r)));
+    u.push(this.stats.hitReceived.on(r => this.onHitReceived(r)));
+    u.push(this.stats.revived.on(() => this.onRevived()));
+    // 起き上がりの再生（このアニメータ）があるあいだは、PlayerStats は自分で起き上がりを始めず、こちらの beginGetUp を待つ
+    // （Unity: animator != null && isActiveAndEnabled && Rig.Ready）。
+    this.stats.hasGetUpAnimator = () => this.rig.Ready;
+    if (this.grapple?.escaped) u.push(this.grapple.escaped.on(() => { this._shoveTime = ShoveSeconds; }));
+    if (this.grapple?.released) u.push(this.grapple.released.on(() => { this._shoveTime = ShoveSeconds; }));
+    if (this.combat?.attackStarted) u.push(this.combat.attackStarted.on(() => this.onAttackStarted()));
+    this._bound = true;
+  }
+
+  // ---------------------------------------------------------------- 読み取り
+  get current(): AnimState { return this._state; }
+  get stateTime(): number { return this._stateTime; }
+  get stateDuration(): number { return this._stateDuration; }
+  /** 実際の移動速度（足音の強さに使う）。 */
+  get planarSpeed(): number { return this._planarSpeed; }
+  get isBuckling(): boolean { return this._buckleRemaining > 0; }
+  get currentHitZone(): PunchZone | null { return this.PreviewHitZone ?? this.stats?.lastHitZone ?? null; }
+  get walkPhase(): number { return this._walkPhase; }
+  /** Time.time */
+  get now(): number { return this.time; }
+  get position(): THREE.Vector3 { return this.model.position; }
+  localDirection(world: THREE.Vector3): THREE.Vector3 { return this.model.inverseTransformDirection(world); }
+  localPoint(world: THREE.Vector3): THREE.Vector3 { return this.model.inverseTransformPoint(world); }
+  /** 腹パンの連打を指揮する側（敵の腹パン・顔パンのコンボ）。 */
+  set punchDirector(v: PunchDirectorView | null) { this.held.punchDirector = v; }
+  get punchDirector(): PunchDirectorView | null { return this.held.punchDirector; }
+
+  // --- 拘束中の被弾（HeldPunch）---
+  /** 拘束中に顔面を殴られた反応。dirWorld は拳が頭を押す向き（ワールド）。省くとカメラ側へ背ける。 */
+  playHeldFacePunch(seconds: number, dirWorld: THREE.Vector3 | null = null, strength = 1, fatigue = 0, finalHit = false, keepGroggy = false): void {
+    let local: THREE.Vector3 | null = null;
+    if (dirWorld) { local = this.model.inverseTransformDirection(dirWorld); local.y = 0; }
+    this.held.playFacePunch(seconds, this.frameCount, local, strength, fatigue, finalHit, keepGroggy);
+  }
+  playHeldBellyPunch(seconds: number, fatigue = 0, impact = 1, holdSeconds = 0, finalHit = false, keepGroggy = false): void {
+    this.held.playBellyPunch(seconds, fatigue, impact, holdSeconds, finalHit, keepGroggy);
+  }
+  playHeldThrowLead(): void { this.held.playThrowLead(); }
+  endHeldThrowLead(): void { this.held.endThrowLead(); }
+  clearHeldGroggy(): void { this.held.clearGroggy(); }
+  /** 引きずり起こしで彼女の姿勢を作っている最中か。 */
+  get hauledNow(): boolean { return this._state === AnimState.Down && !!this.haul()?.posesHer; }
+  beginHaulDaze(seconds: number): void { this._haulDazeUntil = this.time + Math.max(0.1, seconds); }
+
+  setFinisherHoist(active: boolean): void { this.held.setFinisherHoist(active); }
+
+  /**
+   * 通常の被弾を拘束中に受けたときの反応（PlayHeldRegularHit）。顔なら首の振れ、それ以外は腹の折れ。
+   * attacker は殴った敵（顔を殴られたときの押す向きに使う）。
+   */
+  playHeldRegularHit(result: HitResult, attacker?: { position: THREE.Vector3; forward: THREE.Vector3; right: THREE.Vector3; usesLeftPunch?: boolean } | null): void {
+    const zone = this.currentHitZone ?? PunchZone.Body;
+    const [duration, impact] = result.stagger === StaggerTier.Large ? [0.62, 1.25]
+      : result.stagger === StaggerTier.Medium ? [0.54, 1.08] : [0.46, 0.92];
+    const groggy = this.held.RearHoldGroggy > 0.2;
+    if (zone === PunchZone.Face) {
+      let push: THREE.Vector3;
+      if (attacker && attacker.usesLeftPunch !== undefined) push = attacker.forward.clone().multiplyScalar(0.60).addScaledVector(attacker.right, attacker.usesLeftPunch ? 0.65 : -0.65);
+      else if (attacker) push = sub(this.model.position, attacker.position);
+      else push = this.model.transformDirection(v3(0, 0, -1));
+      push.y = 0;
+      this.playHeldFacePunch(duration, push, impact, groggy ? 1 : 0.4, false, groggy);
+    } else {
+      this.playHeldBellyPunch(duration, groggy ? 0.85 : 0.35, impact, 0.14, false, groggy);
+    }
+  }
+
+  /** 顔トドメ回避の崩れかかりを開始する（秒・沈み深さ m）。 */
+  setFinisherBuckle(seconds: number, depth: number): void {
+    this._buckleTotal = Math.max(0.05, seconds);
+    this._buckleRemaining = this._buckleTotal;
+    this._buckleDepth = Math.max(0, depth);
+  }
+  /** 崩れ姿勢を打ち切る（命中・中断時）。 */
+  clearFinisherBuckle(): void { this._buckleRemaining = 0; }
+
+  private get walkDir(): THREE.Vector2 { return CharacterAnimator.WalkDirectionOverride ?? this._walkDir; }
+
+  /** 1 歩の長さ。速度に比例させることで「歩幅」と「実際に進む距離」が一致し、足が地面を滑らなくなる。 */
+  private get stepLength(): number { return Mathf.clamp(this._planarSpeed * this.StrideLength, 0.30, 1.10); }
+
+  /** 位置を瞬間移動したあとに呼ぶ（移動量から作る実際の速さ・歩く向きが跳ねないように、基準の位置を取り直す）。 */
+  teleported(): void { this._lastPosition = this.model.position; }
+
+  /** ダウンの最短時間を待たずに立ち上がりへ移る（次のフレームの更新で）。引きずり起こしを振りほどいたときに使う。 */
+  beginQuickGetUp(seconds: number): void { this._pendingQuickGetUp = Math.max(0.2, seconds); }
+
+  /** 被弾イベントが状態を直接替えた事実だけを渡す（LateUpdate の遷移検出が素通りしないように）。 */
+  private markHitStateChanged(): void { this._hitStateNeedsBlend = true; }
+
+  // ---------------------------------------------------------------- 状態
+  private setState(state: AnimState, duration: number): void {
+    this._state = state;
+    this._stateTime = 0;
+    this._stateDuration = duration;
+
+    if (state === AnimState.Down) {
+      this._groundRolled = false;
+      this._downLandedAt = -1;
+      this._downLandRaised = false;
+      // 吹き飛ばされて倒れるときは、倒れきる時刻を着地に合わせる（空中で「その場で崩れる」速さで倒れると足が滑って見える）。
+      this._downForward = this.stats?.downIsForward ?? false;
+      this._downLaunched = !this._downForward && !!this.motor && this.motor.isAirborne;
+
+      // 吹き飛ばされるときは速く倒す（0.52 秒かけると「ゆっくり傾いていく板」に見える）。前へ崩れるときは少し長め。
+      this._downFallSeconds = this._downForward
+        ? DownFallSeconds * 0.79
+        : (this._downLaunched ? DownFallSeconds * 0.34 : DownFallSeconds);
+
+      this._airBlend = this._downLaunched ? 1 : 0;
+      this.log?.(`[Anim] Down launched=${this._downLaunched} forward=${this._downForward} fall=${this._downFallSeconds.toFixed(2)}s airborne=${!!this.motor?.isAirborne}`);
+      this._downEndLay = this._downForward ? 92 : -92;
+    }
+  }
+
+  finishGroundRoll(): void {
+    this.rig.snapshotPose();
+    this._blend = 0;
+    this._blendSeconds = 0.15;
+    this._downForward = false;
+    this._groundRolled = true;
+    this._downLaunched = false;
+    this._airBlend = 0;
+    this._downEndLay = -92;
+  }
+
+  /** 攻撃の出始めに体を相手へ向ける（ソフトオートエイム）。振り向く角度は maxDegrees で制限する（真後ろまでは回らない）。 */
+  cancelAim(): void {
+    this._hasAim = false;
+    this._hasFaceYaw = false;
+  }
+
+  aimAt(worldPoint: THREE.Vector3, maxDegrees: number): void {
+    const d = sub(worldPoint, this.model.position);
+    d.y = 0;
+    if (d.lengthSq() < 0.0004) return;
+
+    const want = lookRotation(d.normalize(), Vec.up());
+    const body = this.body;
+    this._aimStart = body.rotation;
+    this._aimYaw = rotateTowards(body.rotation, want, Math.max(0, maxDegrees));
+    this._aimTime = 0;
+    const turn = quatAngle(this._aimStart, this._aimYaw);
+    this._hasAim = turn > 2;
+    if (this._hasAim) this.log?.(`[Aim] turn=${turn.toFixed(0)} angle=${angleBetween(this.model.forward, d).toFixed(0)}`);
+  }
+
+  // ---------------------------------------------------------------- 被弾・拘束への反応
+  private onAttackStarted(): void {
+    if (this._state === AnimState.Attack) {
+      this.rig.snapshotPose();
+      this._blend = 0;
+      this._blendSeconds = this.AttackBlendSeconds;
+      this.setState(AnimState.Attack, 0);
+    }
+  }
+
+  private onRevived(): void {
+    // HP 0 の倒れ姿勢を切り上げ、次のフレームで通常の起き上がりに入る。
+    if (this._state === AnimState.Down) this._stateDuration = 0;
+  }
+
+  /** ガード中に殴られたら、腕ごと押し戻される。姿勢が変わらないと「受け止めた」感触が出ないため、姿勢側で少しだけ動かす。 */
+  private onHitReceived(_result: HitResult): void {
+    if (this._state === AnimState.Guard) {
+      this._guardRecoil = Math.max(this._guardRecoil, this.GuardRecoilSeconds);
+    }
+    // 拘束中の被弾（PlayHeldRegularHit: 腹・顔パンの折れ）は HeldPunch と一緒に次の段で移す。
+  }
+
+  private onStaggered(result: HitResult): void {
+    // 拘束中もダメージは受けるが、倒れるまでは拘束姿勢を維持する。
+    if (this.grapple?.isGrappled && this.stats && !this.stats.isDead) return;
+    this._tier = result.stagger;
+    this._stunPlayed = true;
+    this.captureFaceYaw();
+    this.captureHurtSide();
+
+    if (this.currentHitZone === PunchZone.Face && this._hurtSide !== 2) {
+      this._faceFlickAt = this.unscaledTime;
+      this._faceFlickLogged = false;
+    }
+
+    // ひるみの蓄積はダウン（倒れる）。倒れている時間は「ダウンの合計 − 起き上がり」で、合計が DownDuration と揃う。
+    if (this.stats && this.stats.isDown) {
+      if (this._state !== AnimState.Down && (this._state !== AnimState.GetUp || !this.stats.isGettingUp)) {
+        this.setState(AnimState.Down, Math.max(0.4, this.stats.downRemaining - this.GetUpSeconds));
+        this.markHitStateChanged();
+      }
+      return;
+    }
+
+    this.setState(AnimState.Stagger, Math.max(0.12, result.stunSeconds));
+    this.markHitStateChanged();
+  }
+
+  /** どこから殴られたかを覚えておく（0 = 正面、±1 = 左右、2 = 背後）。 */
+  private captureHurtSide(): void {
+    this._hurtSide = 0;
+    const src = this.stats?.lastAttacker;
+    if (!src) return;
+    const d = sub(v3(src.position.x, src.position.y, src.position.z), this.model.position);
+    d.y = 0;
+    if (d.lengthSq() < 0.0001) return;
+    const local = this.model.inverseTransformDirection(d.normalize());
+    // 後方 40° 以内は「背中から」とみなす
+    if (local.z < -0.75) this._hurtSide = 2;
+    else if (Math.abs(local.x) > 0.35) this._hurtSide = local.x > 0 ? 1 : -1;
+  }
+
+  /** 殴ってきた相手の方向を覚えておく。攻撃はキャラクターの forward へ出るので、見た目だけでなく体（root）ごと回す。 */
+  private captureFaceYaw(): void {
+    this._hasFaceYaw = false;
+    const src = this.stats?.lastAttacker;
+    if (!src) return;
+    let d = sub(v3(src.position.x, src.position.y, src.position.z), this.model.position);
+    d.y = 0;
+    if (d.lengthSq() < 0.0001) return;
+    if (this.motor?.beltFacing) d = v3(Math.abs(d.x) > 0.01 ? Math.sign(d.x) : this.motor.laneFacingSign, 0, 0);
+    this._faceYaw = lookRotation(d.normalize(), Vec.up());
+    this._hasFaceYaw = true;
+    this.log?.(`[Turn] hit angle=${angleBetween(this.model.forward, d).toFixed(0)}`);
+  }
+
+  /** 顔を殴られたあとの首の動き。カメラのほうへ顔が弾かれて（0.05 秒）、しばらく横を向いたまま耐え、ゆっくり正面へ戻る（約 0.95 秒）。 */
+  private applyFaceFlick(pose: PoseValues): void {
+    // ヒットストップ中も首は弾ける（timeScale に止められない）。
+    const t = this.unscaledTime - this._faceFlickAt;
+    if (t < 0 || t > 0.95) return;
+
+    const env = Mathf.smoothStep(0, 1, t / 0.05) * (1 - Mathf.smoothStep(0, 1, (t - 0.45) / 0.50));
+    const toCamera = this.cameraYawToMe();
+
+    pose.HeadYaw = Mathf.lerp(pose.HeadYaw, Stance.HeadYaw + toCamera * 0.95, env);
+    pose.HeadRoll += -Math.sign(toCamera === 0 ? 1 : toCamera) * 10 * env;
+    pose.HeadPitch -= 6 * env;
+    if (!this._faceFlickLogged && t >= 0.10) this._faceFlickLogged = true;
+  }
+
+  /** カメラがどちら側にいるか（度）。正面 0、右 +、左 −。顔を「手前（カメラ側）へ背ける」向きを出すのに使う。 */
+  cameraYawToMe(limit = 80): number {
+    const cam = this.cameraPosition();
+    if (!cam) return 0;
+    const to = sub(cam, this.model.position);
+    to.y = 0;
+    if (to.lengthSq() <= 1e-4) return 0;
+    const local = this.model.inverseTransformDirection(to.normalize());
+    return Mathf.clamp(Math.atan2(local.x, local.z) * (180 / Math.PI), -limit, limit);
+  }
+
+  // ---------------------------------------------------------------- 毎フレーム（Unity の LateUpdate）
+  lateUpdate(frame: AnimatorFrame): void {
+    if (!this.rig.Ready) return;
+    this.time = frame.time;
+    this.deltaTime = frame.deltaTime;
+    this.unscaledTime = frame.unscaledTime ?? frame.time;
+    this.frameCount = frame.frameCount ?? this.frameCount + 1;
+    if (!this._bound) this.bind();
+
+    let dt = frame.deltaTime;
+
+    // ヒットストップ（timeScale = 0）中でも、当たり・ダウンの姿勢だけは進める。止めている間に「当たる前の姿勢」のまま
+    // 固まると、衝撃が 1 拍遅れて見える。（ポーズ画面の timeScale = 0 は「止める」場所なので進めない）
+    if (dt <= 0 && frame.hitStopActive && (this._state === AnimState.Stagger || this._state === AnimState.Down))
+      dt = frame.unscaledDeltaTime ?? 0;
+
+    this._stateTime += dt;
+    if (this._guardRecoil > 0) this._guardRecoil = Math.max(0, this._guardRecoil - dt);
+    if (this._shoveTime > 0) this._shoveTime = Math.max(0, this._shoveTime - dt);
+    // 腹パンと顔パンの反動。ヒットストップ中は dt = 0 なので、当たった瞬間の姿勢で止まる。
+    if (this._buckleRemaining > 0) this._buckleRemaining = Math.max(0, this._buckleRemaining - dt);
+    {
+      const g = this.grapple;
+      const backHold = !!g && g.isGrappled && !g.isHandingOff && g.kind === GrappleKind.Back;
+      this.held.isBackHold = () => backHold;
+      this.held.tick(dt, {
+        frameCount: this.frameCount,
+        backHold,
+        released: !g || !g.isGrappled || g.isHandingOff,
+        buckling: this._buckleRemaining > 0,
+      });
+      this.held.tickThrowLead(dt, !!g && g.isGrappled);
+      // 殴りに来る敵の顔へ向く首の角度（体のローカル）。最初に気づいた瞬間に 1 度だけ測る。
+      this.held.tickDread(dt, backHold, point => {
+        const from = this._hasPosedHead ? this._posedHeadPosition : this.rig.Head!.position;
+        return this.model.inverseTransformDirection(sub(point, from));
+      });
+    }
+
+    this.updatePlanarMotion(dt);
+
+    const before = this._state;
+    // 被弾イベントが状態を直接替えた場合も、遷移としてスナップショットを取る。
+    const hitStateChanged = this._hitStateNeedsBlend;
+    this._hitStateNeedsBlend = false;
+    const grapple = this.grapple;
+    const stats = this.stats;
+    const held = !!grapple && grapple.isGrappled && (!stats || !stats.isDead);
+
+    if (held) {
+      // 掴まれる前に始まった被弾の振り向きや攻撃の照準を拘束へ持ち越さない。
+      this._hasFaceYaw = false;
+      this._hasAim = false;
+      if (this._state !== AnimState.Grabbed) {
+        this._faceFlickAt = -10;
+        this.setState(AnimState.Grabbed, 0);
+      }
+    }
+
+    if (this._stunPlayed && stats && !stats.isStunned) this._stunPlayed = false;
+
+    // 被弾イベント以外から倒れる経路（掴みが解けて崩れる等）でもダウンに入る。
+    if (stats && stats.state.isDown && !stats.isDead && this._state !== AnimState.Down
+      && (this._state !== AnimState.GetUp || !stats.isGettingUp) && !grapple?.isGrappled) {
+      this.setState(AnimState.Down, Math.max(0.4, stats.downRemaining - this.GetUpSeconds));
+    }
+
+    // 引きずり起こしを振りほどいた: ダウンの最短時間を待たずに立ち上がりへ入る。
+    let quickGetUp = false;
+    if (this._pendingQuickGetUp > 0) {
+      const seconds = this._pendingQuickGetUp;
+      this._pendingQuickGetUp = 0;
+      if (this._state === AnimState.Down && stats && stats.isDown && !stats.isDead) {
+        this.setState(AnimState.GetUp, seconds);
+        stats.beginGetUp(seconds);
+        quickGetUp = true;
+      }
+    }
+
+    this.advanceState(frame);
+
+    // 状態が変わった瞬間に前の姿勢を控え、そこから寄せる（カクつき防止）
+    if (this._state !== before || hitStateChanged) {
+      this.rig.snapshotPose();
+      this._blend = 0;
+      this._blendSeconds = this.blendSecondsFor(before, quickGetUp);
+    }
+
+    // 引き渡しで拘束の種類（Back / Pin / BearHug）が変わると、姿勢が一瞬で切り替わって見える。0.14 秒かけて寄せる。
+    if (this._state === AnimState.Grabbed && grapple) {
+      if (this._wasHandingOff !== grapple.isHandingOff || (this._lastGrappleKind !== null && this._lastGrappleKind !== grapple.kind)) {
+        this.rig.snapshotPose();
+        this._blend = 0;
+        this._blendSeconds = 0.14;
+      }
+      this._lastGrappleKind = grapple.kind;
+      this._wasHandingOff = grapple.isHandingOff;
+    } else {
+      this._lastGrappleKind = null;
+      this._wasHandingOff = false;
+    }
+
+    if (this._state === AnimState.Walk) {
+      // 横歩きは歩幅が短い。歩幅と 1 周期を同じだけ詰めるので、接地は滑らない。
+      const walkStride = Mathf.lerp(this.stepLength, this.stepLength * 0.45, Math.abs(this.walkDir.x));
+      this._walkPhase += dt * ((Math.PI * Math.max(this._planarSpeed, 0.15)) / walkStride);
+    }
+
+    this.turnTowardsAttacker(dt);
+    this.autoAim(dt);
+
+    this.applyPose(dt);
+
+    // 突き飛ばされた瞬間: 姿勢を組んだ後に足す（上体が前へ・腕が後ろへ・顔は起こす）。ApplyPose より前に書くと上書きされる。
+    if (grapple && !grapple.isHandingOff && grapple.pushPulse > 0 && this.rig.Ready) {
+      const p = Mathf.clamp01(grapple.pushPulse);
+      const r = this.rig;
+      r.Chest!.localRotation = qMul(r.Chest!.localRotation, euler3(20 * p, 0, 0));
+      r.Head!.localRotation = qMul(r.Head!.localRotation, euler3(-16 * p, 0, 0));
+      r.LUpperArm!.localRotation = qMul(r.LUpperArm!.localRotation, euler3(45 * p, 0, 0));
+      r.RUpperArm!.localRotation = qMul(r.RUpperArm!.localRotation, euler3(45 * p, 0, 0));
+    }
+  }
+
+  /** 実際の移動速度と体から見た進行方向。足を地面に固定する（滑らせない）ために使う。 */
+  private updatePlanarMotion(dt: number): void {
+    const pos = this.model.position;
+    const move = sub(pos, this._lastPosition);
+    this._lastPosition = pos;
+    if (dt <= 1e-4) return;
+
+    const instant = Math.hypot(move.x, move.z) / dt;
+    // 係数を直接掛けるとフレームレートで平滑の強さが変わり、歩行周期そのものが変わる。経過時間から係数を作る。
+    this._planarSpeed = Mathf.lerp(this._planarSpeed, instant, 1 - Math.exp(-18 * dt));
+
+    const override = CharacterAnimator.WalkDirectionOverride;
+    const flat = v3(move.x, 0, move.z);
+    if (override) {
+      this._walkDir.copy(override);
+    } else if (flat.lengthSq() > 1e-8) {
+      // 向きは体の回転で変わるので、世界の移動量を体のローカルへ直してから混ぜる。
+      const local = this.model.inverseTransformDirection(flat);
+      const wanted = new THREE.Vector2(local.x, local.z).normalize();
+      const blended = this._walkDir.clone().lerp(wanted, 1 - Math.exp(-12 * dt));
+      if (blended.lengthSq() > 1e-6) this._walkDir.copy(blended.normalize());
+    }
+  }
+
+  /** 状態ごとの遷移（Unity の switch (_state)）。 */
+  private advanceState(frame: AnimatorFrame): void {
+    const stats = this.stats;
+    const grapple = this.grapple;
+    switch (this._state) {
+      case AnimState.Stagger:
+        if (this._stateTime >= this._stateDuration) this._state = AnimState.Idle;
+        break;
+
+      case AnimState.Down:
+        // 倒れ終えても、操作が来るまでは床に留まる。HP 0 からの復帰もここを通る。
+        if (frame.deltaTime > 0 && this._stateTime >= this._stateDuration &&
+          (!stats || (!stats.isDead && (!stats.isDown || stats.getUpRequested)))) {
+          const getUp = Math.max(0.2, this.GetUpSeconds);
+          this.setState(AnimState.GetUp, getUp);
+          stats?.beginGetUp(getUp);
+          this.log?.(`[Anim] ダウン終了 → 立ち上がり ${this.GetUpSeconds.toFixed(2)}s`);
+          stats?.addStun(getUp);
+        }
+        break;
+
+      case AnimState.GetUp:
+        if (this._stateTime >= this._stateDuration) {
+          this.log?.('[Anim] 立ち上がり完了 → 構え');
+          this._state = AnimState.Idle;
+        }
+        break;
+
+      case AnimState.Attack:
+        if (!this.combat || !this.combat.isAttacking) this._state = AnimState.Idle;
+        break;
+
+      case AnimState.Grabbed:
+        if (this.isBuckling) break;
+        if (!grapple || !grapple.isGrappled) {
+          if (stats?.isDead) this.setState(AnimState.Down, 999);
+          else if (stats?.isStunned) this.setState(AnimState.Stagger, Math.max(0.1, stats.stunRemaining));
+          else this._state = AnimState.Idle;
+        }
+        break;
+
+      default:
+        if (stats?.isDead) {
+          this.setState(AnimState.Down, 999);
+        } else if (this.combat?.isAttacking) {
+          this.setState(AnimState.Attack, 0);
+        } else if (stats && stats.isStunned && !this._stunPlayed) {
+          // イベントを取りこぼしても怯み姿勢は出す
+          this.setState(AnimState.Stagger, Math.max(0.1, stats.stunRemaining));
+        } else {
+          this._state = stats?.isMoving ? AnimState.Walk : AnimState.Idle;
+        }
+        break;
+    }
+  }
+
+  private blendSecondsFor(before: AnimState, quickGetUp: boolean): number {
+    switch (this._state) {
+      case AnimState.Attack: return this.AttackBlendSeconds;
+      case AnimState.Stagger: return 0.04;
+      case AnimState.Down: return this.DownBlendSeconds;
+      case AnimState.GetUp: return quickGetUp ? 0.30 : 0.05;
+      case AnimState.Guard: return this.GuardBlendSeconds;
+      // 引きずり起こしから羽交い締めへは、吊られた姿勢からゆっくり寄せる。
+      case AnimState.Grabbed: return before === AnimState.Down ? 0.25 : 0.08;
+      // 怯みから戻るときは長めに寄せる（短いと食らった形から立ち姿へ 1 コマで戻って見える）。
+      case AnimState.Idle: return before === AnimState.Stagger ? 0.30 : this.IdleBlendSeconds;
+      default: return this.IdleBlendSeconds;
+    }
+  }
+
+  /** 殴ってきた相手の方を向き直る。反ってから遅れて回る。脚の IK は world 座標で解くので、向きを変えるのは applyPose より前。 */
+  private turnTowardsAttacker(dt: number): void {
+    if (!this._hasFaceYaw) return;
+    const body = this.body;
+    if (this._state === AnimState.Stagger) {
+      const turn = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.04, 0.14, this._stateTime));
+      if (turn > 0.001) {
+        if (this.motor?.beltFacing) body.rotation = this._faceYaw.clone();
+        else body.rotation = rotateTowards(body.rotation, this._faceYaw, 1100 * turn * Math.max(0, dt));
+      }
+    } else {
+      // 怯みが終わったら終了（毎ヒットでログが埋まらないよう結果だけ記録）
+      const f = body.forward;
+      f.y = 0;
+      this.log?.(`[Turn] rest angle=${angleBetween(f, rotate(this._faceYaw, Vec.forward())).toFixed(0)}`);
+      this._hasFaceYaw = false;
+    }
+  }
+
+  /** 攻撃の出始めに相手へ向く（ソフトオートエイム）。判定は「発生の瞬間」の向きで決まるので、0.07 秒で向き終える。 */
+  private autoAim(dt: number): void {
+    if (!this._hasAim) return;
+    if (this._state !== AnimState.Attack) { this._hasAim = false; return; }
+
+    const aimSeconds = 0.07;
+    this._aimTime += Math.max(0, dt);
+    const total = quatAngle(this._aimStart, this._aimYaw);
+    const k = Mathf.smoothStep(0, 1, Mathf.clamp01(this._aimTime / aimSeconds));
+    this.body.rotation = rotateTowards(this.body.rotation, this._aimYaw, (total / aimSeconds) * k * Math.max(0, dt));
+
+    // 時間だけで打ち切ると、大きく振り向くとき（70°）に 3 割しか回らず、拳が相手の横を向いたまま当たらない。目標角に着くまで続ける。
+    if (quatAngle(this.body.rotation, this._aimYaw) <= 2 || this._aimTime >= aimSeconds * 1.8) this._hasAim = false;
+  }
+
+  // ---------------------------------------------------------------- 腕の向き
+  /** 「腕を外へ開く向き」を骨の実際の位置から求める。モデルによって左右が +X のことも −X のこともあるので決め打ちにしない。 */
+  private cacheArmAxes(): void {
+    const r = this.rig;
+    if (!r.Hips || !r.LUpperArm || !r.RUpperArm) return;
+    // ワールドの向きで覚えると、被弾で体が回ったときに「外へ」が付いてこない。キャラクターのローカルに直して覚える。
+    this._leftOut = horizontal(this.model.inverseTransformDirection(sub(r.LUpperArm.position, r.Hips.position)), Vec.left());
+    this._rightOut = horizontal(this.model.inverseTransformDirection(sub(r.RUpperArm.position, r.Hips.position)), Vec.right());
+    this._axesReady = true;
+  }
+
+  /** 仕様 (開き, 高さ, 前後) を、このモデルの実際の向きに変換する。x は必ず「外へ」の大きさとして扱う。 */
+  private armDirection(left: boolean, spec: THREE.Vector3): THREE.Vector3 {
+    if (!this._axesReady) this.cacheArmAxes();
+    const side = this.model.transformDirection(left ? this._leftOut : this._rightOut);
+    let forward = this.model.forward;
+    forward.y = 0;
+    forward = forward.lengthSq() < 1e-6 ? Vec.forward() : forward.normalize();
+
+    let dir = add(add(mul(side, Math.abs(spec.x)), mul(Vec.up(), spec.y)), mul(forward, spec.z));
+
+    // 腕は肩の面に付いている。体幹がねじれる・傾くと肩も一緒に回るので、腕の狙いも同じだけ回す。
+    // BendTorso は Spine に yaw/pitch/roll を、Chest にその 0.4 倍を掛けるので、肩の面は合わせて 1.4 倍回っている。
+    const shoulderShare = 1.4;
+    // 攻撃だけ追従を弱める（攻撃の腕は踏み込みで拳を相手へ出す形として、すでに体のひねり込みで作ってある）。
+    const share = this._state === AnimState.Attack ? 0.35 : 1;
+    const torso = qMul(
+      angleAxis(this._armFollowYaw * shoulderShare * share, Vec.up()),
+      angleAxis(this._armFollowPitch * shoulderShare * share, Vec.right()),
+      angleAxis(this._armFollowRoll * shoulderShare * share, Vec.forward()));
+
+    // BendTorso と同じく、軸はキャラクターの向きを基準に取る。
+    const basis = this.model.rotation;
+    dir = rotate(qMul(basis, torso, qInv(basis)), dir);
+    return dir;
+  }
+
+  // ---------------------------------------------------------------- 姿勢の組み立て
+  /** 今の状態の姿勢を組み立ててリグへ流し込む（毎フレーム）。 */
+  applyPose(dt = -1): void {
+    if (dt < 0) dt = this.deltaTime;
+    if (!this.rig.Ready) return;
+    const blendDt = dt;
+
+    this.rig.resetPose();
+
+    // 歩行以外では位相の追跡を切る（次に歩き出した 1 歩目を鳴らし直す）
+    if (this._state !== AnimState.Walk) this._lastWalkU = -1;
+
+    this.usedFallbackPose = null;
+    let pose: PoseValues;
+    switch (this._state) {
+      case AnimState.Idle: pose = this.poseIdle(); break;
+      case AnimState.Guard: pose = this.poseGuard(); break;
+      case AnimState.Walk: pose = this.poseWalk(); break;
+      case AnimState.Stagger: pose = this.poseStagger(); break;
+      case AnimState.Grabbed: pose = poseGrabbed(this); break;
+      case AnimState.Down: { const haul = this.haul(); pose = this._state === AnimState.Down && haul?.posesHer ? poseHauled(this, haul) : this.poseDown(); break; }
+      case AnimState.GetUp: pose = this.poseGetUp(); break;
+      case AnimState.Attack: pose = this.poseAttack(); break;
+      default:
+        this.usedFallbackPose = this._state;
+        pose = this.poseIdle();
+        break;
+    }
+    // 顔トドメ回避中は拘束が解けていても崩れかかりを保つ。
+    if (this.isBuckling) pose = poseFinisherBuckle(this, this._buckleRemaining, this._buckleTotal, this._buckleDepth);
+
+    if (this._state === AnimState.Grabbed && (this.time < this._haulDazeUntil || this.grapple?.haulHandoff)) applyHaulDaze(pose);
+
+    // 壁から戻るあいだは掴みが解けて Idle などへ移っている。壁の反りは重みで抜く。倒れ姿勢には掛けない。
+    if (this._state !== AnimState.Grabbed && this._state !== AnimState.Down && this._state !== AnimState.GetUp && this.grapple)
+      this.applyWallBrace(pose, this.grapple.wallPinWeight);
+
+    this.applyPoseToRig(pose, blendDt);
+  }
+
+  /** どの状態でも共通の初期値（立ち姿勢と構えの腕）。 */
+  poseDefaults(): PoseValues {
+    const p = zeroPose();
+    p.FootL = this.rig.RestFootL.clone();
+    p.FootR = this.rig.RestFootR.clone();
+    p.ArmLUpper = ArmIdleUpper.clone();
+    p.ArmLFore = ArmIdleFore.clone();
+    p.ArmRUpper = mirrorX(ArmIdleUpper);
+    p.ArmRFore = mirrorX(ArmIdleFore);
+    p.Grip = 0.30;
+    return p;
+  }
+
+  /** 壁押さえつけの姿勢（背中を壁に付けて上体を反らせる）。状態ではなく weight だけで効かせる（壁から戻るあいだも抜けきるまで残す）。 */
+  applyWallBrace(pose: PoseValues, weight: number): void {
+    if (weight <= 0.001) return;
+    const w = Mathf.smoothStep(0, 1, weight);
+
+    // 引き起こした高さで両手首を固定する。
+    pose.HipsOffset.y = Mathf.lerp(pose.HipsOffset.y, -0.12, w);
+    // 壁へ貼り付くので、腰ごと壁側へ寄せる。反りを残すと肩甲骨と後頭部だけが壁から離れて「背中が浮いた」画になる。
+    pose.HipsOffset.z = Mathf.lerp(pose.HipsOffset.z, -0.07, w);
+    // 反りは小さく。反らせすぎると頭が壁へ入る。
+    pose.TorsoPitch = Mathf.lerp(pose.TorsoPitch, -3, w);
+    pose.HeadPitch = Mathf.lerp(pose.HeadPitch, 9, w);
+    pose.HeadRoll += 3 * w;
+    // 足は相手側（前）へ踏ん張る。押し込まれるほど前へ残る。
+    pose.FootL.add(v3(0, 0, 0.06 * w));
+    pose.FootR.add(v3(0, 0, 0.04 * w));
+    pose.FootPitchL += 10 * w;
+    pose.FootPitchR += 6 * w;
+  }
+
+  /** 立ち（ファイティングスタンス）。呼吸と体重移動だけを足す。 */
+  poseIdle(): PoseValues {
+    const pose = this.poseDefaults();
+    // ファイティングスタンス。左足を半歩前、右足を後ろに引いた半身。呼吸・体重移動・膝の細かい上下だけを足して、止まって見えないようにする。
+    const t = this.time;
+    const shift = Math.sin(t * 0.62);
+    const bounce = Math.sin(t * 3.4) * 0.004;
+
+    // スタミナ廃止に伴い、自動で疲労姿勢になることはない。_tired は Editor の撮り比べ（PreviewTired）専用に残している。
+    if (!this._tiredHold) this._tired = Mathf.moveTowards(this._tired, 0, this.deltaTime * 0.8);
+
+    const breathAmp = 1 + 2.2 * this._tired;
+    const breathRate = 1.7 + 1.3 * this._tired;
+    const slowBreath = Math.sin(t * breathRate);
+
+    // 呼吸の位相を部位ごとにずらす。全身が同じ位相で膨らむと「袋が膨らんでいる」ように見える。胸が先、腰と頭が遅れて付いてくる。
+    const breathHips = Math.sin(t * breathRate - 0.30);
+    const breathHead = Math.sin(t * breathRate - 0.85);
+
+    // 腰は沈める（膝を曲げる）。腰だけ後ろへ引くと「お尻を突き出した」画になるので、前後はほぼ真下に置き、沈み込みだけで「構えている」を作る。
+    pose.HipsOffset.y = Stance.HipsY + breathHips * 0.006 * breathAmp + bounce - 0.02 * this._tired;
+    pose.HipsOffset.x = shift * 0.010;
+    pose.HipsOffset.z = Stance.HipsZ;
+
+    pose.TorsoPitch = Stance.TorsoPitch + slowBreath * 0.7 * breathAmp + 5 * this._tired;
+    pose.TorsoYaw = Stance.TorsoYaw + shift * 2.0; // 半身（左肩が前）
+    pose.TorsoRoll = shift * 1.0;
+    pose.HeadYaw = Stance.HeadYaw - shift * 2.0; // 半身の分だけ顔を正面へ戻す
+    pose.HeadPitch = Stance.HeadPitch + breathHead * 0.5 * breathAmp + 4 * this._tired;
+
+    // 前の手（左）は顎の高さから前へ差し出し、後の手（右）は頬の横に引く。疲れてくると腕が下がり、拳も開き気味になる。
+    const droop = 0.55 * this._tired;
+    pose.ArmLUpper = lerpV(Stance.ArmLUpper, v3(0.30, -0.98, 0.08), droop);
+    pose.ArmLFore = lerpV(Stance.ArmLFore, v3(0.10, -0.92, 0.30), droop);
+    pose.ArmRUpper = lerpV(Stance.ArmRUpper, v3(-0.30, -0.98, 0.08), droop);
+    pose.ArmRFore = lerpV(Stance.ArmRFore, v3(0.06, -0.90, 0.34), droop);
+
+    // 呼吸で拳がわずかに上下する。腕を完全に止めると「止め絵」に見える。
+    const armBreath = slowBreath * 0.013 * breathAmp;
+    pose.ArmLUpper.add(v3(0, armBreath, 0));
+    pose.ArmLFore.add(v3(0, armBreath * 0.6, 0));
+    pose.ArmRUpper.add(v3(0, armBreath * 0.8, 0));
+    pose.ArmRFore.add(v3(0, armBreath * 0.5, 0));
+
+    // 掌が前を向くと「両手を上げた」に見えるので、前腕軸まわりにひねって掌を内側（自分の顔）へ向ける。手首も完全には止めない。
+    pose.HandRollL = Stance.HandRollL + Math.sin(t * 0.83) * 2.5;
+    pose.HandRollR = Stance.HandRollR + Math.sin(t * 0.71 + 1.7) * 2.5;
+    pose.Grip = 0.95 - 0.35 * this._tired;
+
+    // 振りほどいた直後は両手で突き放す（構えへ戻る前に 1 拍だけ入れる）。
+    if (this._shoveTime > 0) {
+      // 突き放しは「押し出して、戻る」の 2 段。残り時間をそのまま使うと始まった瞬間に最大まで飛び、戻りが等速になる。
+      const since = ShoveSeconds - this._shoveTime;
+      const pushIn = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0, 0.07, since));
+      const pushOut = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0, 0.22, this._shoveTime));
+      const s = Math.min(pushIn, pushOut);
+
+      const pushUpper = v3(0.16, -0.26, 0.95);
+      const pushFore = v3(0.04, 0.10, 0.99);
+      pose.ArmLUpper = lerpV(pose.ArmLUpper, pushUpper, s);
+      pose.ArmLFore = lerpV(pose.ArmLFore, pushFore, s);
+      pose.ArmRUpper = lerpV(pose.ArmRUpper, v3(-pushUpper.x, pushUpper.y, pushUpper.z), s);
+      pose.ArmRFore = lerpV(pose.ArmRFore, pushFore, s);
+
+      pose.TorsoPitch += 7 * s;
+      pose.HipsOffset.z -= 0.02 * s;
+      pose.Grip = Mathf.lerp(pose.Grip, 0.35, s);
+    }
+
+    // 足は左を前、右を後ろへ、肩幅より少し広く。位置だけで半身を作る。
+    pose.FootL.add(Stance.FootL);
+    pose.FootR.add(Stance.FootR);
+    return pose;
+  }
+
+  /** ガード（撮り比べ用）。 */
+  poseGuard(): PoseValues {
+    const pose = this.poseDefaults();
+    // 両腕を顔の前に構えて顎を引く。腕の指定は「外へ開く量」しか持てないので、肘は体の横に置いたまま前腕だけを立てて拳を顔の前に出す。
+    // 残り時間をそのまま使うと等速で戻り「バネ」に見えないので、減衰の最後ほどゆっくり戻す。
+    const recoil = Mathf.smoothStep(0, 1, Mathf.clamp01(this._guardRecoil / Math.max(0.01, this.GuardRecoilSeconds)));
+    const sway = Math.sin(this.time * 2.1) * 0.004;
+
+    pose.ArmLUpper = v3(0.16, -0.55, 0.62 + recoil * 0.08);
+    pose.ArmLFore = v3(0.03, 0.85 - recoil * 0.10, 0.30 - recoil * 0.14);
+    pose.ArmRUpper = pose.ArmLUpper.clone();
+    pose.ArmRFore = pose.ArmLFore.clone();
+
+    // ガードも拳を握る。握りが緩いと指が開いて「猫の手」に見える。
+    pose.Grip = 0.92;
+
+    // 殴られたら腰が引いて、腕が体にめり込む。構えは「踏ん張り」。沈みは構え（StanceHipsY）から数える
+    // （絶対値で書くとガードに入った瞬間にかえって腰が上がる）。
+    pose.HipsOffset.y = Stance.HipsY - 0.045 - recoil * 0.012 + sway;
+    pose.HipsOffset.z = Stance.HipsZ - 0.035 * recoil;
+
+    pose.TorsoPitch = 8 - recoil * 12;
+    pose.TorsoYaw = -3;
+    pose.HeadPitch = 4 + recoil * 7;
+
+    // 右脚を引いた半歩の構え。足を固定したまま腰だけ沈める。左右にも広げる（狭いと上から押されたときに耐えられない形になる）。
+    pose.FootR.add(v3(0.030, 0, -0.100));
+    pose.FootL.add(v3(-0.030, 0, 0.050));
+    return pose;
+  }
+
+  /** 歩き。足は IK に任せ、腰と上体・腕だけを振る。 */
+  poseWalk(): PoseValues {
+    const pose = this.poseDefaults();
+    const p = this._walkPhase;
+    // 横歩きは歩幅を詰める。位相の進みと同じ値を使う（ずれると接地が滑る）
+    const dir = this.walkDir;
+    const lat = Math.abs(dir.x);
+    const stepLen = Mathf.lerp(this.stepLength, this.stepLength * 0.45, lat);
+    const half = stepLen * 0.5;
+
+    // 位相 0〜0.5 が接地、0.5〜1 が遊脚。接地中は「体が進むぶん足が後ろへ流れる」ので、地面に対して止まって見える。
+    const u = Mathf.repeat(p / (2 * Math.PI), 1);
+
+    // 足音のタイミング。u = 0 で左、u = 0.5 で右が接地する。
+    this.detectFootstep(u);
+
+    const footOffset = (uu: number): THREE.Vector3 => {
+      let sweep: number;
+      let lift = 0;
+      if (uu < 0.5) {
+        // 接地。前から後ろへ一定の速さで流れる
+        sweep = half - uu * 2 * stepLen;
+      } else {
+        // 遊脚。弧を描いて前へ戻る
+        const s = (uu - 0.5) * 2;
+        sweep = -half + s * stepLen;
+        lift = Math.sin(s * Math.PI) * this.StepHeight;
+      }
+      // 進行方向へ運ぶ。横歩きでは足が横に出る（前後だけだと足が滑る）
+      return v3(dir.x * sweep, lift, dir.y * sweep);
+    };
+
+    // 構え（アイドル）の足の置き方を基準にして、そこへ歩行の踏み出しを足す。基準を外すと歩き出した瞬間に別の人になる。
+    // 横歩きは足の間隔を広げる（守りながら横へ動く形）。狭いままだと足が交差する。
+    const stanceL = add(Stance.FootL, v3(-0.035 * lat, 0, 0));
+    const stanceR = add(Stance.FootR, v3(0.035 * lat, 0, 0));
+    pose.FootL.add(stanceL).add(footOffset(u));
+    pose.FootR.add(stanceR).add(footOffset(Mathf.repeat(u + 0.5, 1)));
+
+    // 腰は構えの沈みを保ったまま、1 歩ごとに少し沈む（1 周期に 2 回）＋ 体重移動で左右に振れる
+    pose.HipsOffset.y = Stance.HipsY - Math.abs(Math.cos(p)) * 0.018;
+    pose.HipsOffset.x = Math.sin(p) * 0.012;
+    pose.HipsOffset.z = Stance.HipsZ;
+
+    pose.TorsoPitch = Stance.TorsoPitch + 0.5 * dir.y;
+    // 横歩きでは進行方向へ少し傾ける（まっすぐ立ったまま横へ滑ると「台車に乗っている」ように見える）
+    pose.TorsoRoll = -dir.x * 3;
+    pose.TorsoYaw = Stance.TorsoYaw + Math.sin(p) * 3;
+    pose.HeadYaw = Stance.HeadYaw - Math.sin(p) * 2;
+    pose.HeadPitch = Stance.HeadPitch;
+
+    // 構えを崩さない。歩いても拳は顔の前に残し、肩と肘だけ小さく揺らす。
+    const swing = Math.cos(p) * this.ArmSwing * 0.55;
+    pose.ArmLUpper = add(Stance.ArmLUpper, v3(0.02, 0, -swing * 0.40));
+    pose.ArmLFore = add(Stance.ArmLFore, v3(0, 0, -swing * 0.28));
+    pose.ArmRUpper = add(Stance.ArmRUpper, v3(-0.02, 0, swing * 0.40));
+    pose.ArmRFore = add(Stance.ArmRFore, v3(0, 0, swing * 0.28));
+
+    pose.HandRollL = Stance.HandRollL;
+    pose.HandRollR = Stance.HandRollR;
+    pose.Grip = 0.95;
+    return pose;
+  }
+
+  // ---------------------------------------------------------------- 怯み・倒れ・起き上がり
+  /** 怯みの強さごとの上体の折れ（度）。 */
+  LightBend = 22;
+  MediumBend = 42;
+  HeavyBend = 60;
+
+  /** 倒れきったときの腰の位置。立ち上がりの開始位置をここから取る（固定値で始めると、倒れた位置と立ち上がりの初動がズレて跳ねる）。 */
+  private _downEndHipsY = -0.84;
+  private _downEndHipsZ = -0.87;
+
+  /** 倒れたときの腕（仰向け。立ち姿勢のローカル方向、−Y が下）。 */
+  DownArmLUpper = v3(0.42, -0.82, 0.18);
+  DownArmLFore = v3(0.28, -0.45, 0.78);
+  DownArmRUpper = v3(-0.32, -0.86, 0.28);
+  DownArmRFore = v3(0.55, -0.20, 0.76);
+
+  private tierPick<T>(small: T, medium: T, large: T, guardBreak: T = large, none: T = small): T {
+    switch (this._tier) {
+      case StaggerTier.Small: return small;
+      case StaggerTier.Medium: return medium;
+      case StaggerTier.Large: return large;
+      case StaggerTier.GuardBreak: return guardBreak;
+      default: return none;
+    }
+  }
+
+  /** 怯み。構えから崩れ、踏ん張って戻る。 */
+  poseStagger(): PoseValues {
+    const pose = this.poseDefaults();
+    const st = this._stateTime;
+    // 構えから崩れる。0 から作ると、当たった瞬間に足がそろって立ち位置が飛ぶ。
+    // 30ms で一気に当たりの形へ入り、そこから減衰しながら戻る。減衰の途中で 1 回だけ前へ振れる（のけぞりの余韻）。
+    // 減衰と揺れは「当たってからの秒数」で決める（状態の長さで正規化すると「軽い一撃の方が激しく揺れる」という逆転が起きる）。
+    const snap = Mathf.clamp01(st / 0.03);
+
+    // 余韻の長さは当たりの強さで変える。重い一撃ほどゆっくり・低い周期で揺れて、戻りきるのは状態の終わり際。
+    const decay = this.tierPick(9.0, 5.5, 3.2, 3.0, 9.0);
+    const sway = this.tierPick(13.0, 10.0, 8.0, 7.5, 13.0);
+
+    const k = snap * 1.22 * Math.exp(-decay * st) * Math.cos(sway * st);
+
+    // 上体も腰も脚も同じ値で動かす（上体だけ生の k だと、戻りの途中で上体だけ前へ出て腰が置いていかれる）。
+    const kv = Mathf.clamp(k, -0.30, 1);
+
+    const bend = this.tierPick(this.LightBend, this.MediumBend, this.HeavyBend, this.HeavyBend, this.LightBend);
+    // 弱いヒットで腕を大きく振り回すと大げさに見えるので、強さに比例させる
+    const flail = Mathf.clamp01(bend / 46);
+
+    // 横からならその側へ、背中からなら前に折れる（どちらも「押された方向」へ崩れる）。
+    const fromBehind = this._hurtSide === 2;
+    const side = this._hurtSide === 0 ? 1 : (this._hurtSide === 2 ? 0 : -this._hurtSide);
+    // 本当に横から殴られたときの符号（0 = 正面 / 背後）。side は正面ヒットでも 1 になる（揺れに方向を与えるため）。
+    const lateralSide = this._hurtSide === 1 ? -1 : (this._hurtSide === -1 ? 1 : 0);
+
+    // 殴られた場所で崩れ方を変える。顔: 頭が弾かれて後ろへ振れる。腹: 上体が前へ折れて腹を抱える。場所が分からない（投げなど）ときは、どちらにも倒さない。
+    const bodyBlow = !fromBehind && this.currentHitZone === PunchZone.Body;
+    const faceBlow = !fromBehind && this.currentHitZone === PunchZone.Face;
+
+    // 顔ヒットは上体を大きく反らせない（のけぞりすぎると「吹き飛ばされた」画になる）。腹と背後は押された方向へ崩れるので深く倒す。
+    const torsoBack = faceBlow ? 0.16 : 0.38;
+    pose.TorsoPitch = Stance.TorsoPitch + (fromBehind ? bend * 0.80 : (bodyBlow ? bend * 0.95 : -bend * torsoBack)) * kv;
+    // 上体は真後ろへ反るだけでなく、殴られた方向へ少しねじれる（ねじれが無いと「自分で反った」ようにしか見えない）。
+    pose.TorsoYaw = Stance.TorsoYaw + 20 * kv * side;
+    // 揺れは当たった直後だけ。長く続けると震えているように見える。
+    pose.TorsoRoll = Math.sin(st * 20) * 2.4 * kv * Math.exp(-st * 9);
+
+    // 頭は殴られた所なので、上体より先に振れる（20ms）。上体が先に反ると「自分で反った」ように見える。
+    const headFollow = Mathf.clamp01(st / 0.02);
+    pose.HeadPitch = Stance.HeadPitch - bend * 0.62 * kv * headFollow * (fromBehind ? -0.7 : 1);
+    if (bodyBlow) pose.HeadPitch = Stance.HeadPitch + bend * 0.45 * kv * headFollow; // 腹を抱えて頭が落ちる
+    else if (faceBlow) pose.HeadPitch -= bend * 0.25 * kv * headFollow; // 顔を打たれて頭が跳ねる
+    pose.HeadYaw = Stance.HeadYaw + 14 * kv * headFollow * side;
+    pose.HeadRoll = 15 * kv * headFollow * side; // 横から来た一撃で首が傾く
+
+    // 効いた直後、首が小さく揺れる（頭がガクッと残る感じ）。減衰を速くしないと、いつまでも震えて「寒い」に見える。
+    const shakeT = Math.max(0, st - 0.05);
+    const shakeAmp = 9 * flail * Math.exp(-shakeT * 5);
+    pose.HeadRoll += Math.sin(shakeT * 24) * shakeAmp;
+    pose.HeadYaw += Math.cos(shakeT * 18) * shakeAmp * 0.5;
+    pose.HeadPitch += Math.sin(shakeT * 30) * shakeAmp * 0.35;
+
+    // 腰ごと後ろへ押され、同時に沈む（膝が抜ける）。顔ヒットは腰を引かずに首だけで受ける（引くと上体ごと逃げて見える）。
+    pose.HipsOffset.y = Stance.HipsY - 0.075 * kv;
+    pose.HipsOffset.z = Stance.HipsZ - (faceBlow ? 0.05 : 0.13) * kv;
+
+    // 前の足（左）は引きずられて浮き、後ろの足（右）で踏ん張る。
+    const drag = Mathf.clamp01(kv * 1.4);
+    pose.FootL.add(Stance.FootL).add(v3(0, 0.035 * Math.sin(Math.PI * drag), -0.09 * kv));
+    pose.FootR.add(Stance.FootR).add(v3(0, 0, -0.05 * kv));
+
+    // 構えが崩れる。前の手（左）は外へ弾け、後の手（右）は顔の前に残る（とっさに顔を守ろうとしている）。
+    pose.ArmLUpper = lerpV(Stance.ArmLUpper, v3(0.86, -0.34, -0.22), kv * flail);
+    pose.ArmLFore = lerpV(Stance.ArmLFore, v3(0.40, 0.42, 0.22), kv * flail);
+    pose.ArmRUpper = lerpV(Stance.ArmRUpper, v3(-0.62, -0.52, 0.06), kv * flail * 0.6);
+    pose.ArmRFore = lerpV(Stance.ArmRFore, v3(-0.24, 0.72, 0.36), kv * flail * 0.6);
+
+    // --- 殴られた場所ごとの崩れ方（上の共通の動きを上書きする）---
+    const hit = st;
+    const hold = this.tierPick(0.10, 0.18, 0.32, 0.32, 0.32);
+
+    if (faceBlow) {
+      // 顔を殴られたら、頭が先に振られ、胸と肩が遅れて付いてくる。腕は慣性で流れる。
+      // 軽い一撃で全身が縮こまると「殴られた」より「驚いた」に見えるので、腰は少しだけ引く。顔はカメラ側へ弾かれて横を向く（顔が読めるように）。
+      const toCamera = this.cameraYawToMe(75);
+      const camSign = Math.sign(toCamera === 0 ? 1 : toCamera);
+
+      // 頭: 40ms で振り切り、少し行き過ぎてから戻る。
+      const whipIn = Mathf.smoothStep(0, 1, hit / 0.04);
+      const settleOut = 1 - Mathf.smoothStep(0, 1, (hit - hold) / 0.42);
+      const overshoot = 1 + 0.18 * Math.sin(Mathf.clamp01((hit - 0.04) / 0.14) * Math.PI);
+      const turn = whipIn * settleOut;
+
+      // 胸・肩: 頭より 30ms 遅れて付いてくる（頭が先、体が後）。
+      const chest = Mathf.smoothStep(0, 1, (hit - 0.03) / 0.07) * settleOut;
+
+      pose.HeadYaw = Stance.HeadYaw + toCamera * 0.9 * turn * overshoot;
+      pose.HeadRoll = -camSign * 14 * turn;
+      pose.HeadPitch = Stance.HeadPitch - 12 * turn;
+      pose.TorsoPitch = Stance.TorsoPitch - 9 * chest;
+      pose.TorsoRoll = -camSign * 4.5 * chest;
+      pose.TorsoYaw = Stance.TorsoYaw + Mathf.clamp(14 * kv * side + toCamera * 0.22 * chest, -28, 28);
+
+      // 腰は少しだけ引いて沈む。足が先に動くと「自分で下がった」ように見える。
+      pose.HipsOffset.y = Stance.HipsY - 0.035 * chest;
+      pose.HipsOffset.z = Stance.HipsZ - 0.065 * chest;
+      pose.FootR.add(v3(0, 0, -0.07 * chest));
+
+      // 腕: 胸が回る反動で、前の手（左）は外へ流れ、後ろの手（右）は体の脇に残る。手が上がるのは、頭が戻り始めてから（庇う動き）。
+      const guard = Mathf.smoothStep(0, 1, (hit - 0.09) / 0.11) * settleOut;
+      pose.ArmLUpper = lerpV(Stance.ArmLUpper, v3(0.62, -0.76, -0.16), chest);
+      pose.ArmLFore = lerpV(Stance.ArmLFore, v3(0.32, -0.30, 0.74), chest);
+      pose.ArmRUpper = lerpV(lerpV(Stance.ArmRUpper, v3(-0.30, -0.88, 0.00), chest), v3(-0.28, -0.62, 0.40), guard);
+      pose.ArmRFore = lerpV(lerpV(Stance.ArmRFore, v3(-0.06, -0.22, 0.96), chest), v3(0.18, 0.52, 0.66), guard);
+    } else if (bodyBlow) {
+      // 腹を殴られたら、腰を引いて上体を「く」の字に折る。両腕で腹を抱えてうずくまる。
+      const fold = Mathf.smoothStep(0, 1, hit / 0.09) * (1 - Mathf.smoothStep(0, 1, (hit - hold) / 0.45));
+
+      pose.TorsoPitch = Stance.TorsoPitch + Math.min(bend * 1.25, 66) * fold;
+      pose.TorsoYaw = Stance.TorsoYaw + 12 * kv * lateralSide;
+      pose.TorsoRoll = 0;
+      pose.HeadPitch = Stance.HeadPitch - Math.min(bend * 1.15, 64) * fold;
+      pose.HeadYaw = Stance.HeadYaw;
+      pose.HeadRoll = 0;
+
+      // 膝がガクッと落ちて沈み、片足を半歩引く（お辞儀に見せない）。
+      pose.HipsOffset.y = Stance.HipsY - 0.165 * fold;
+      pose.HipsOffset.z = Stance.HipsZ - 0.145 * fold;
+      pose.FootL.add(v3(0, 0, -0.075 * fold));
+
+      // 両腕は左右対称に腹を抱え込む。
+      const bellyUpperL = v3(0.24, -0.85, 0.42);
+      const bellyForeL = v3(-0.76, 0.08, 0.64);
+      pose.ArmLUpper = lerpV(Stance.ArmLUpper, bellyUpperL, fold);
+      pose.ArmLFore = lerpV(Stance.ArmLFore, bellyForeL, fold);
+      pose.ArmRUpper = lerpV(Stance.ArmRUpper, mirrorX(bellyUpperL), fold);
+      pose.ArmRFore = lerpV(Stance.ArmRFore, mirrorX(bellyForeL), fold);
+    }
+
+    pose.HandRollL = Stance.HandRollL;
+    pose.HandRollR = Stance.HandRollR;
+    pose.Grip = 0.55;
+    return pose;
+  }
+
+  /**
+   * 吹き飛ばされている間の腕・頭。腕は上へ投げ出され、頭は後ろへ残る。着地後は、投げ出された腕が床へ叩きつけられて
+   * （行き過ぎて）から脱力した位置へ落ち着く。
+   */
+  private applyDownImpact(pose: PoseValues, since: number): void {
+    const air = this._downLaunched && this._downLandedAt < 0;
+    const scale = this._downLaunched ? 1 : 0.55;
+
+    if (air) {
+      const aw = Mathf.smoothStep(0, 1, this._stateTime / 0.07);
+      const flail = Math.sin(this._stateTime * 17);
+      pose.ArmLUpper = lerpV(pose.ArmLUpper, v3(0.98, 0.18, -0.30 + 0.12 * flail), 0.85 * aw);
+      pose.ArmLFore = lerpV(pose.ArmLFore, v3(0.55, -0.10, -0.30), 0.85 * aw);
+      pose.ArmRUpper = lerpV(pose.ArmRUpper, v3(1.00, 0.05, -0.22 - 0.12 * flail), 0.85 * aw);
+      pose.ArmRFore = lerpV(pose.ArmRFore, v3(0.60, -0.20, -0.10), 0.85 * aw);
+      pose.HeadPitch -= 16 * aw;
+      pose.TorsoPitch -= 8 * aw;
+      return;
+    }
+    if (since < 0) return;
+
+    // 着地: 跳ね返って（腰が浮き、胸が持ち上がる）、頭が遅れて揺れ、腕は床を叩いてから落ち着く。
+    const decay = Math.exp(-since * 7);
+    const bounce = Math.max(0, Math.sin(since * 15)) * Math.exp(-since * 7.5);
+    const nod = Math.sin(since * 19) * Math.exp(-since * 6.5);
+
+    pose.HipsOffset.y += 0.060 * bounce * scale;
+    pose.TorsoPitch -= 9 * bounce * scale;
+    pose.HeadPitch += 16 * nod * scale;
+
+    // 投げ出された腕が残る（carry）→ 床へ叩きつけられて行き過ぎる（slap）。
+    const carry = Math.exp(-since * 9) * scale;
+    const slap = Math.sin(Mathf.clamp01(since / 0.28) * Math.PI) * scale;
+    pose.ArmLUpper = lerpV(pose.ArmLUpper, v3(0.98, 0.18, -0.30), 0.85 * carry);
+    pose.ArmRUpper = lerpV(pose.ArmRUpper, v3(1.00, 0.05, -0.22), 0.85 * carry);
+    pose.ArmLUpper.add(mul(v3(0.20, -0.30, -0.05), slap));
+    pose.ArmRUpper.add(mul(v3(0.22, -0.28, -0.08), slap));
+    pose.ArmLFore.add(mul(v3(0.10, -0.20, -0.20), slap));
+    pose.ArmRFore.add(mul(v3(0.10, -0.18, -0.22), slap));
+
+    // 脚: 跳ねて、力なく倒れ直す。
+    pose.FootL.add(mul(v3(-0.02 * decay, 0.045 * bounce, 0.02 * decay), scale));
+    pose.FootR.add(mul(v3(0.03 * decay, 0.060 * bounce, -0.03 * decay), scale));
+  }
+
+  /** ダウン（仰向け / うつ伏せ / 死亡）。 */
+  poseDown(): PoseValues {
+    const pose = this.poseDefaults();
+    const R = this.rig;
+    // 倒れる速さは状態の長さに依存させない（ダウン 2.0s / 気絶 1.2s / 死亡 ∞ のどれでも同じ 0.95 秒で倒れきる）。
+    const rise = Mathf.clamp01(this._stateTime / Math.max(0.05, this._downFallSeconds));
+
+    // 崩れ落ちる: 最初に腰を落とし、そこから背中側へ倒れる
+    const settle = 1 - Math.pow(1 - Mathf.clamp01(rise), 2.2);
+    // 序盤で腰を落とし（0〜0.25）、少し遅れて背中が床へつく（0.20〜0.84）。
+    const fall = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.20, 0.84, rise));
+
+    // 前へ崩れる（腹を殴られた）: 膝が抜けて前へ倒れ、うつ伏せになる。
+    if (this._downForward) {
+      // 腰が落ちる（膝が抜ける）
+      const drop = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.02, 0.66, rise));
+      // 体が前へ倒れる（0 → 92° でうつ伏せ）
+      const lay = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.16, 0.78, rise));
+
+      const lieY = 0.115 - R.RestHips.y;
+      pose.HipsOffset.y = Mathf.lerp(0, lieY, drop);
+      // うつ伏せでは腰が足より前へ出る（体が前へ伸びる）。仰向けのとき腰が 0.87m 後ろへ回るのと裏返しで、出さないと脚が畳まれる。
+      pose.HipsOffset.z = Mathf.lerp(0, 0.78, lay);
+
+      pose.LayAngle = 92 * lay;
+      pose.LaySide = 5 * lay;
+
+      // 上体は腹を庇って折れ、着地してから脱力する
+      pose.TorsoPitch = Mathf.lerp(12, 2, lay);
+      pose.TorsoRoll = 4 * lay;
+      pose.HeadPitch = Mathf.lerp(10, -2, lay);
+      // 顔は横へ逃がす（伏せたまま正面を向くと前髪が顔を覆う）
+      pose.HeadYaw = Mathf.lerp(0, 52, lay);
+      pose.HeadRoll = Mathf.lerp(0, -8, lay);
+
+      // 膝から落ちる。落ちきる前に脚を伸ばして、うつ伏せで真っ直ぐにする。
+      const knees = Math.sin(Mathf.clamp01(rise / 0.72) * Math.PI);
+      pose.LegTuck = 0;
+      pose.FootL.add(v3(0, 0, -0.06 * knees));
+      pose.FootR.add(v3(0, 0, -0.04 * knees));
+
+      // 両手が腹へ寄る（腹パンの直後）→ 着地で床へ広がる
+      pose.ArmLUpper = lerpV(Stance.ArmLUpper, this.DownArmLUpper, drop);
+      pose.ArmLFore = lerpV(Stance.ArmLFore, this.DownArmLFore, drop);
+      pose.ArmRUpper = lerpV(Stance.ArmRUpper, this.DownArmRUpper, drop);
+      pose.ArmRFore = lerpV(Stance.ArmRFore, this.DownArmRFore, drop);
+
+      const hold = Math.sin(Mathf.clamp01(rise / 0.58) * Math.PI);
+      pose.ArmLUpper.add(v3(-0.30 * hold, -0.10 * hold, 0.44 * hold));
+      pose.ArmRUpper.add(v3(0.30 * hold, -0.10 * hold, 0.44 * hold));
+
+      // 参考のうつ伏せ: 片腕は頭の先へ伸ばし、もう片方は肘を張って手を顔の横へ。
+      const spread = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.55, 1, rise));
+      pose.ArmLUpper = lerpV(pose.ArmLUpper, v3(0.22, 0.95, 0.05), spread); // 左腕は頭の先へ伸ばす
+      pose.ArmLFore = lerpV(pose.ArmLFore, v3(0.10, 0.95, 0.05), spread);
+      pose.ArmRUpper = lerpV(pose.ArmRUpper, v3(-0.88, 0.30, -0.06), spread); // 右は肘を張る
+      pose.ArmRFore = lerpV(pose.ArmRFore, v3(0.62, 0.66, -0.04), spread); // 前腕を内へ、手は顔の横
+
+      pose.Grip = Mathf.lerp(0.45, 0.10, spread);
+
+      // 床に着いた「ドサッ」
+      const landF = Mathf.clamp01((lay - 0.88) / 0.12);
+      const bump = Math.sin(landF * Math.PI);
+      pose.HipsOffset.y -= 0.012 * bump;
+
+      const proneSince = this.downSinceLanding();
+      if (proneSince >= 0) {
+        const pb = Math.max(0, Math.sin(proneSince * 15)) * Math.exp(-proneSince * 8);
+        pose.HipsOffset.y += 0.025 * pb;
+        pose.HeadPitch += 8 * Math.sin(proneSince * 19) * Math.exp(-proneSince * 7);
+      }
+
+      // うつ伏せのあとの浅い息。床のクランプに呼気が食われるので、上下に振らず「0〜16mm の上昇」だけにする。
+      if (rise > 0.97) {
+        const breath = Math.sin(this._stateTime * 2.4);
+        pose.HipsOffset.y += breath * 0.008 + 0.008;
+        pose.HeadYaw += breath * 3;
+        pose.HeadPitch += breath * 2;
+      }
+
+      pose.HipsOffset.y = Math.max(pose.HipsOffset.y, 0.115 - R.RestHips.y);
+      this._downEndHipsY = pose.HipsOffset.y;
+      this._downEndHipsZ = pose.HipsOffset.z;
+      this._downEndLay = 92; // 起き上がりの開始角度
+      return pose;
+    }
+
+    // 仰向けに倒す（-90 で完全に水平）。体ごと横向きに倒すと、前髪は顔の横（床）へ落ちるので顔が見える。
+    pose.LayAngle = this._downEndLay * fall;
+    pose.LaySide = -30 * fall;
+
+    // 空中はまだ倒しきらない。着地してから水平になる（0.25 秒で寄せる）。空中で -92° まで回すと、板のように飛んでいく画になる。
+    if (this._downLaunched) {
+      const air = this.motor?.isAirborne ? 1 : 0;
+      this._airBlend = Mathf.moveTowards(this._airBlend, air, this.deltaTime * 4);
+      const tilt = Mathf.lerp(1, 0.40, this._airBlend);
+      pose.LayAngle *= tilt;
+      pose.LaySide *= tilt;
+    }
+
+    // 崩れ落ちる: 足首を支点に腰が弧を描いて後ろへ倒れる。倒れる途中は膝を少し曲げる（棒のように真っ直ぐだと「板が倒れた」ように見える）。
+    const buckle = Math.sin(Mathf.clamp01(fall) * Math.PI) * 0.09;
+    pose.FootL.add(mul(normalized(sub(R.RestHips, pose.FootL)), buckle));
+    pose.FootR.add(mul(normalized(sub(R.RestHips, pose.FootR)), buckle));
+
+    // 足は倒れ始めに地面から離れる。山なりに浮いて、倒れきる前に床へ戻る。
+    const liftL = Math.sin(Mathf.clamp01((rise - 0.05) / 0.62) * Math.PI);
+    const liftR = Math.sin(Mathf.clamp01((rise - 0.14) / 0.64) * Math.PI);
+    pose.FootL.add(v3(0, 0.10 * liftL, 0.10 * liftL));
+    pose.FootR.add(v3(0, 0.15 * liftR, 0.13 * liftR));
+
+    // 支点は倒れ始めの足元で固定する（浮いた足を支点にすると腰の軌道が途中で折れて「宙返り」に見える）。
+    const pivot = mul(add(R.RestFootL, R.RestFootR), 0.5);
+    const arcHips = add(pivot, rotate(angleAxis(pose.LayAngle, Vec.right()), sub(R.RestHips, pivot)));
+    pose.HipsOffset = sub(arcHips, R.RestHips);
+
+    // 倒れ始めに腰を真下へ落とす（膝が抜けて崩れる感じ）。倒れきる前に戻す。
+    pose.HipsOffset.y -= 0.24 * settle * (1 - fall);
+
+    // 上体は前へ潰れてから、倒れるに従って脱力する
+    pose.TorsoPitch = Mathf.lerp(20 * settle, 3, fall);
+    pose.TorsoRoll = 6 * settle;
+    pose.HeadPitch = Mathf.lerp(8 * settle, -16, fall);
+
+    // 倒れている途中は背中を反らせ、頭を一拍遅らせる（一直線のまま回ると「板が倒れる」画になる）。
+    const arch = Math.sin(Mathf.clamp01(fall) * Math.PI);
+    pose.TorsoPitch -= 15 * arch;
+    pose.HeadPitch += 13 * arch;
+    pose.TorsoYaw += 5 * arch;
+
+    // 首を横に倒す。仰向けのまま正面を向くと、重力で前髪が顔の上に落ちてくる。
+    pose.HeadYaw = Mathf.lerp(7 * settle, 15, fall);
+
+    // 左手は膝に添え、右腕は力なく垂れる。補間の出発点は「構えの腕」にする（T ポーズ由来の垂れ腕から始めると、殴られた瞬間に腕だけ別の場所へ飛ぶ）。
+    pose.ArmLUpper = lerpV(Stance.ArmLUpper, this.DownArmLUpper, settle);
+    pose.ArmLFore = lerpV(Stance.ArmLFore, this.DownArmLFore, settle);
+    pose.ArmRUpper = lerpV(Stance.ArmRUpper, this.DownArmRUpper, settle);
+    pose.ArmRFore = lerpV(Stance.ArmRFore, this.DownArmRFore, settle);
+
+    // 二次動作: 被弾で腕が前へ振られ、倒れるにつれて横へ開いて流れる。
+    const whip = Math.sin(Mathf.clamp01(rise / 0.42) * Math.PI);
+    pose.ArmLUpper.add(v3(0.10 * whip, 0.30 * whip, 0.50 * whip));
+    pose.ArmRUpper.add(v3(0.12 * whip, 0.10 * whip, 0.34 * whip));
+    pose.ArmLFore.add(v3(0, 0.16 * whip, 0.20 * whip));
+    pose.ArmRFore.add(v3(0.30 * whip, 0.45 * whip, 0.24 * whip));
+
+    // 倒れる途中で腕が横へ開く（体から離れて流れる＝力が抜けた画）
+    const splay = Math.sin(Mathf.clamp01(fall) * Math.PI);
+    pose.ArmLUpper.add(v3(0.40 * splay, 0.10 * splay, 0.12 * splay));
+    pose.ArmRUpper.add(v3(-0.40 * splay, 0.08 * splay, 0.12 * splay));
+
+    pose.Grip = 0.18;
+
+    // 吹き飛ばされている間は、体が後ろへ流れて脚が前へ残る。着地した瞬間にこの上乗せを外すので、地面に着いてから崩れる形になる。
+    if (this._downLaunched && this.motor?.isAirborne) {
+      const air = Mathf.clamp01(this._stateTime / Math.max(0.05, this._downFallSeconds));
+      pose.TorsoPitch -= 10 * (1 - air);
+      pose.HeadPitch -= 8 * (1 - air);
+      pose.LegTuck = 0;
+      pose.FootL.add(v3(0, 0.10, 0.18));
+      pose.FootR.add(v3(0, 0.06, 0.12));
+    }
+
+    // 倒れきったあと、膝を少し立てる（棒のように真っ直ぐ伸びていると「置かれた人形」に見える）。
+    pose.LegTuck = 0.34 * fall;
+
+    // 寝きったあとは片膝を立て、体を少し横へ流す。
+    const restT = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.84, 1, fall));
+    pose.FootL.add(mul(v3(0.06, 0.01, -0.46), restT)); // 左膝を立てる（足は床のまま）
+    pose.FootR.add(mul(v3(-0.04, 0.02, -0.10), restT));
+    pose.ArmRUpper.add(mul(v3(0.10, 0.06, 0.24), restT)); // 右腕が腹の上へ落ちる
+    pose.ArmRFore.add(mul(v3(0.15, 0.06, 0.24), restT));
+    pose.ArmLUpper.add(mul(v3(0.12, 0.02, -0.06), restT)); // 左腕は床へ流れる
+    pose.TorsoRoll += 8 * restT;
+
+    // 背中が床に着いた瞬間の「ドサッ」。体が床に着いた瞬間（fall = 1）に合わせる（rise 基準だと「二度落ちた」ように見える）。
+    const landT = Mathf.clamp01((fall - 0.86) / 0.14);
+    const land = Math.sin(landT * Math.PI);
+    pose.HipsOffset.y -= 0.018 * land;
+    pose.TorsoRoll += Math.sin(landT * 26) * 2.6 * land;
+    pose.HeadPitch -= 4 * land;
+
+    this.applyDownImpact(pose, this.downSinceLanding());
+
+    // 倒れきったあとは浅い息。完全に止めると「止め絵」に見える。
+    if (rise > 0.97) {
+      const breath = Math.sin(this._stateTime * 2.6);
+      pose.HipsOffset.y += breath * 0.008 + 0.008;
+      pose.HeadYaw += breath * 3;
+      pose.HeadPitch += breath * 2;
+    }
+
+    // 床下がりのクランプは最後に 1 回だけ（先に掛けると、着地の沈みと呼吸で背中が床を突き抜けたり、腰の軌道が折れたりする）。
+    pose.HipsOffset.y = Math.max(pose.HipsOffset.y, 0.11 - R.RestHips.y);
+
+    // 立ち上がりはこの位置から始める（固定値だと倒れた位置と合わない）。
+    this._downEndHipsY = pose.HipsOffset.y;
+    this._downEndHipsZ = pose.HipsOffset.z;
+    this._downEndLay = -92; // 起き上がりの開始角度（現在値を入れると 0 に潰れる）
+    return pose;
+  }
+
+  /** 起き上がり。手をつく → 片膝 → 立ち。 */
+  poseGetUp(uOverride = -1): PoseValues {
+    const pose = this.poseDefaults();
+    const R = this.rig;
+    // 倒れた姿勢から、横に転がって上体を起こし、立ち上がる。
+    const u = uOverride >= 0 ? Mathf.clamp01(uOverride)
+      : (this._stateDuration > 100 ? 1 : Mathf.clamp01(this._stateTime / Math.max(0.01, this._stateDuration)));
+
+    // うつ伏せからの起き上がりは別物: 1) 両手を頭の横について上体を押し上げる 2) 片膝をつく 3) 立ち上がる。
+    if (this._downForward) {
+      const press = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.00, 0.34, u));
+      const knee = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.30, 0.66, u));
+      const stand = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.62, 1.00, u));
+
+      // 体の角度: うつ伏せ 92 → 押し上げ 54 → 膝立ち 28 → 立つ 0
+      pose.LayAngle = Mathf.lerp(92, 54, press);
+      pose.LayAngle = Mathf.lerp(pose.LayAngle, 28, knee);
+      pose.LayAngle = Mathf.lerp(pose.LayAngle, 0, stand);
+      pose.LaySide = 5 * (1 - press);
+
+      // 腰: 前へ出たまま（0.78）→ 膝の上（0.30）→ 立ち位置（0）
+      pose.HipsOffset.z = Mathf.lerp(0.78, 0.34, knee);
+      pose.HipsOffset.z = Mathf.lerp(pose.HipsOffset.z, Stance.HipsZ, stand);
+
+      const lieY = 0.115 - R.RestHips.y;
+      const kneelY = 0.46 - R.RestHips.y;
+      const y = Mathf.lerp(lieY, kneelY, knee);
+      pose.HipsOffset.y = Mathf.lerp(y, Stance.HipsY, stand);
+
+      // 片膝（右）を前へ出す。つま先は床、膝は腰の下。
+      const kneelFoot = Mathf.lerp(0, 0.34, knee);
+      pose.FootR.add(v3(0, 0, kneelFoot));
+      pose.FootR.add(mul(v3(0, 0, -kneelFoot), stand));
+      pose.FootL.add(mul(v3(0, 0, 0.10), knee));
+      pose.FootL.add(mul(v3(0, 0, -0.10), stand));
+      pose.FootPitchR = Math.max(pose.FootPitchR, 0);
+
+      // 上体: 押し上げで顔が上がり、立ち上がりで構えへ
+      pose.TorsoPitch = Mathf.lerp(2, 24, press);
+      pose.TorsoRoll = 4 * (1 - press);
+      pose.HeadPitch = Mathf.lerp(-2, -10, press);
+      pose.HeadYaw = Mathf.lerp(52, 18, press);
+      pose.HeadRoll = -6 * (1 - press);
+
+      // 腕: 頭の横について押す → 立ち上がりで構えへ戻す
+      pose.ArmLUpper = lerpV(this.DownArmLUpper, v3(0.66, 0.58, 0.02), press);
+      pose.ArmLFore = lerpV(this.DownArmLFore, v3(0.22, 0.72, -0.06), press);
+      pose.ArmRUpper = lerpV(this.DownArmRUpper, v3(-0.66, 0.58, 0.02), press);
+      pose.ArmRFore = lerpV(this.DownArmRFore, v3(-0.22, 0.72, -0.06), press);
+
+      pose.ArmLUpper = lerpV(pose.ArmLUpper, Stance.ArmLUpper, stand);
+      pose.ArmLFore = lerpV(pose.ArmLFore, Stance.ArmLFore, stand);
+      pose.ArmRUpper = lerpV(pose.ArmRUpper, Stance.ArmRUpper, stand);
+      pose.ArmRFore = lerpV(pose.ArmRFore, Stance.ArmRFore, stand);
+
+      pose.Grip = Mathf.lerp(0.10, 0.95, stand);
+      pose.LegTuck = 0;
+
+      // 最後は構えの数値へ着地させる（切り替わりで跳ねないように）
+      const toStanceF = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.70, 1, u));
+      pose.HipsOffset.y = Mathf.lerp(pose.HipsOffset.y, Stance.HipsY, toStanceF);
+      pose.HipsOffset.z = Mathf.lerp(pose.HipsOffset.z, Stance.HipsZ, toStanceF);
+      pose.TorsoPitch = Mathf.lerp(pose.TorsoPitch, Stance.TorsoPitch, toStanceF);
+      pose.TorsoYaw = Mathf.lerp(pose.TorsoYaw, Stance.TorsoYaw, toStanceF);
+      pose.TorsoRoll = Mathf.lerp(pose.TorsoRoll, 0, toStanceF);
+      pose.HeadPitch = Mathf.lerp(pose.HeadPitch, Stance.HeadPitch, toStanceF);
+      pose.HeadYaw = Mathf.lerp(pose.HeadYaw, Stance.HeadYaw, toStanceF);
+      pose.HeadRoll = Mathf.lerp(pose.HeadRoll, 0, toStanceF);
+
+      pose.HipsOffset.y = Math.max(pose.HipsOffset.y, 0.10 - R.RestHips.y);
+      return pose;
+    }
+
+    const sit = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.22, 0.60, u));
+    const rise = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.58, 1.00, u));
+
+    // 仰向け(-88) → 上体を起こす(-40) → 立ち(0)。横への倒れ込みは増やさない（増やすと体がひねれて側転に見える）
+    pose.LayAngle = -92 + 52 * sit + 40 * rise;
+    pose.LaySide = -30 * (1 - rise);
+
+    pose.HipsOffset.y = Mathf.lerp(this._downEndHipsY, Stance.HipsY, rise) + 0.08 * sit * (1 - rise);
+
+    // 腰は rise で一気に寄せない。座っている間に少しずつ足元へ寄せると、股関節と足が近づいて膝が自然に立ってくる。
+    const slide = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.28, 0.88, u));
+    pose.HipsOffset.z = Mathf.lerp(this._downEndHipsZ, Stance.HipsZ, Math.max(slide, rise));
+
+    // 起き上がるときの「腹筋」。rise で戻す
+    pose.TorsoPitch = 3 * (1 - rise) + 26 * sit * (1 - rise);
+    pose.TorsoRoll = 6 * (1 - rise);
+    pose.HeadPitch = -9 * (1 - rise);
+    pose.HeadYaw = 15 * (1 - rise);
+
+    // 手を地面について押し上げる。「寝た姿勢 → 構え」を一気に補間すると、途中で腕がだらんと垂れて「気絶から起きた人形」に見える。
+    // 腰の横に手を突いて押す形を一度挟み、そこから構えへ戻す。
+    const pushLUpper = v3(0.42, -0.80, -0.42);
+    const pushLFore = v3(0.10, -0.86, -0.50);
+
+    const plant = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.10, 0.32, u));
+    const leave = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.52, 0.84, u));
+
+    const armLUpperPush = lerpV(this.DownArmLUpper, pushLUpper, plant);
+    const armLForePush = lerpV(this.DownArmLFore, pushLFore, plant);
+    const armRUpperPush = lerpV(this.DownArmRUpper, mirrorX(pushLUpper), plant);
+    const armRForePush = lerpV(this.DownArmRFore, mirrorX(pushLFore), plant);
+
+    // 腕の行き先は「構え」の腕（Idle の腕へ戻すと、立ち上がりきった瞬間に構えへ跳ねる）。
+    pose.ArmLUpper = lerpV(armLUpperPush, Stance.ArmLUpper, leave);
+    pose.ArmLFore = lerpV(armLForePush, Stance.ArmLFore, leave);
+    pose.ArmRUpper = lerpV(armRUpperPush, Stance.ArmRUpper, leave);
+    pose.ArmRFore = lerpV(armRForePush, Stance.ArmRFore, leave);
+
+    pose.Grip = 0.18 * (1 - rise);
+
+    // 途中で膝を畳む（脚が棒のまま回らないように）
+    pose.LegTuck = Math.sin(Mathf.clamp01((u - 0.10) / 0.72) * Math.PI) * 0.95;
+    pose.HipsOffset.y += 0.06 * pose.LegTuck; // 畳んだ分だけ腰を浮かせて足のめり込みを防ぐ
+
+    // 上体を起こす間は足を前へ出す（真下に置いたままだと膝が限界まで畳まれ、すねが腿に刺さる）。出しすぎると「体育座り」に見えるので、rise が始まる前に戻す。
+    const feetOut = Math.sin(Mathf.clamp01((u - 0.14) / 0.44) * Math.PI);
+    pose.FootL.add(mul(v3(0, 0, 0.22), feetOut));
+    pose.FootR.add(mul(v3(0, 0, 0.25), feetOut));
+
+    // 立ち上がりきる直前、少し沈んでから伸びる（地面を踏む感触）
+    const settle2 = Math.sin(Mathf.clamp01((u - 0.78) / 0.22) * Math.PI);
+    // 手で床を押す山場。上体が起きる前に腕を突っ張る（押し上げている感じ）。
+    const push = Math.sin(Mathf.clamp01((u - 0.30) / 0.28) * Math.PI);
+
+    // 最後は構えの数値へ着地させる。状態が切り替わる瞬間に腰や上体が数センチ跳ぶのを消す。
+    const toStance = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.62, 0.95, u));
+    pose.HipsOffset.y = Mathf.lerp(pose.HipsOffset.y, Stance.HipsY, toStance);
+    pose.HipsOffset.z = Mathf.lerp(pose.HipsOffset.z, Stance.HipsZ, toStance);
+    pose.TorsoPitch = Mathf.lerp(pose.TorsoPitch, Stance.TorsoPitch, toStance);
+    pose.TorsoYaw = Mathf.lerp(pose.TorsoYaw, Stance.TorsoYaw, toStance);
+    pose.TorsoRoll = Mathf.lerp(pose.TorsoRoll, 0, toStance);
+    pose.HeadPitch = Mathf.lerp(pose.HeadPitch, Stance.HeadPitch, toStance);
+    pose.HeadYaw = Mathf.lerp(pose.HeadYaw, Stance.HeadYaw, toStance);
+    pose.Grip = Mathf.lerp(pose.Grip, 0.95, toStance);
+
+    // 沈み込みと踏ん張りは、着地した姿勢の上に乗せる（最後は 0 に戻る）
+    pose.HipsOffset.y -= 0.045 * settle2;
+    pose.HipsOffset.y += 0.018 * push;
+
+    // 立ち上がった直後、足元が定まらず小さくよろける。最後は 0 に戻すので、構えへは継ぎ目なく繋がる。
+    const wobble = Mathf.clamp01((u - 0.84) / 0.16);
+    const wob = Math.sin(wobble * 15) * 3.2 * wobble * (1 - wobble) * 2;
+    pose.TorsoRoll += wob;
+    pose.HeadRoll += wob * 0.8;
+    pose.HeadPitch += Math.sin(wobble * 19) * 2.0 * wobble * (1 - wobble) * 2;
+    return pose;
+  }
+
+  // ---------------------------------------------------------------- 攻撃
+  /** 3 段コンボの何段目か（0 = 右で打つ、1 = 左で打つ、2 = 強）。攻撃開始時に PlayerCombat が書く。姿勢の左右反転にだけ使う。 */
+  ComboStep = 0;
+  /** Combat が無いとき（プレビュー）に使う攻撃データ。 */
+  AttackOverride: AttackData | null = null;
+
+  /** 攻撃。振りかぶり → 打ち込み → 戻しの 3 段。 */
+  poseAttack(): PoseValues {
+    const pose = this.poseDefaults();
+    const st = this._stateTime;
+    // 攻撃データの発生 / 持続 / 硬直に合わせて、「振りかぶり → 打ち込み → 戻し」の 3 段で動かす。
+    const attack = this.combat?.currentAttack ?? this.AttackOverride;
+
+    let startup = 0.05;
+    let total = 0.30;
+    let kind = AttackKind.Light;
+    let power = 1;
+
+    if (attack) {
+      startup = Math.max(0.01, attack.startupSeconds);
+      total = Math.max(startup + 0.02, attack.totalSeconds);
+      kind = attack.kind;
+      power = kind === AttackKind.Heavy ? 1.25 : kind === AttackKind.Break ? 1.45 : 1;
+    }
+
+    const cockEnd = Math.max(0.015, startup * 0.40);
+
+    // 手が伸びきる時刻。既定では「当たり判定の瞬間＝腕が伸びきった瞬間」に揃える。溜めと伸びが短すぎると腕が瞬間移動して見えるので、最低 60ms は伸びに使う。
+    const strikeEnd = Math.max(startup, cockEnd + 0.060);
+    const recover = Math.max(0.02, total - strikeEnd);
+
+    // c = 振りかぶり量（0 = 構え, 1 = 引き切った）、p = 打ち込み量（0 = 引き切った, 1 = 当たった）。
+    // 2 つの量を別々に持つことで、戻しの最後にちゃんと構えへ帰る。
+    let c: number;
+    let p: number;
+
+    // 打ち込みの速さ。ease-out（速く出て、伸び切る直前に減速）＝鞭のように振る。
+    const strikeSpan = Math.max(0.001, strikeEnd - cockEnd);
+
+    if (st < cockEnd) {
+      const x = Mathf.clamp01(st / cockEnd);
+      c = 1 - Math.pow(1 - x, 2);
+      p = 0;
+    } else if (st < strikeEnd) {
+      c = 1;
+      const x = Mathf.clamp01((st - cockEnd) / strikeSpan);
+      p = 1 - Math.pow(1 - x, 3);
+    } else {
+      // 戻りは振りかぶり（cock）を経由せず、打ち込み（punch）から直接構えへ帰る。
+      const u = Mathf.clamp01((st - strikeEnd) / recover);
+      c = 0;
+      p = 1 - Mathf.smoothStep(0.15, 1, u);
+    }
+
+    // 上体は腕より 12ms 先行させる。体が先に回ってから腕が出ると、「腕だけ振っている」ではなく体重が乗った打撃に見える。
+    let pBody: number;
+    if (st < cockEnd) {
+      pBody = 0;
+    } else if (st < strikeEnd) {
+      const x = Mathf.clamp01((st - cockEnd + 0.012) / strikeSpan);
+      pBody = 1 - Math.pow(1 - x, 3);
+    } else {
+      const u = Mathf.clamp01((st - strikeEnd) / recover);
+      pBody = 1 - Mathf.smoothStep(0.15, 1, u);
+    }
+
+    // 伸び切ったあと、拳と胸がわずかに行き過ぎてから戻る（follow-through）。打ち終わりで「その場で止まった」感じを消す。
+    let followThrough = 0;
+    if (st >= strikeEnd) {
+      const fu = Mathf.clamp01((st - strikeEnd) / Math.max(0.06, recover * 0.55));
+      followThrough = Math.sin(fu * Math.PI);
+    }
+
+    // 攻撃の種類で「振りかぶり」と「打ち込み」の形を変える。どれも 構え → 振りかぶり(c) → 打ち込み(p) → 構え の同じ骨組みを使う。
+    let cockUpper: THREE.Vector3, cockFore: THREE.Vector3, punchUpper: THREE.Vector3, punchFore: THREE.Vector3;
+    let yawCock: number, yawPunch: number, pitchCock: number, pitchPunch: number;
+    let lungeDistance: number;
+    let rollPunch: number; // 伸び切ったときの手首のひねり（0 = 掌が下・拳頭が前）
+    let shoulderYaw: number; // 打つ腕の肩を前へ送る胸郭の回旋
+    let shoulderPitch: number; // 打つ腕の肩を押し込む胸郭の前傾
+
+    // 左腕（引き手）。胸の前で守るが、手は顔まで上げない（上げると「降参」に見える）。
+    const cockUpperL = v3(0.34, -0.90, 0.06);
+    const cockForeL = v3(-0.02, -0.55, 0.78);
+    const punchUpperL = v3(0.30, -0.86, 0.22);
+    const punchForeL = v3(-0.04, -0.35, 0.92);
+
+    switch (kind) {
+      case AttackKind.Heavy:
+        // 体重を乗せたフック。肩を回して横から体の前を横切るように振り抜く。
+        cockUpper = v3(0.68, -0.52, -0.24); cockFore = v3(0.28, 0.20, 0.94);
+        punchUpper = v3(-0.28, 0.06, 0.95); punchFore = v3(-0.52, 0.04, 0.85);
+        yawCock = 36; yawPunch = -30; pitchCock = -4; pitchPunch = 12;
+        lungeDistance = 0.13; rollPunch = -24; shoulderYaw = 7; shoulderPitch = 4;
+        break;
+      case AttackKind.Break:
+        // 低い重心から体ごと前へ押し込む重い掌底。
+        cockUpper = v3(0.24, -0.84, -0.34); cockFore = v3(0.06, 0.30, 0.95);
+        punchUpper = v3(0.12, 0.14, 0.98); punchFore = v3(0.06, 0.12, 0.99);
+        yawCock = 20; yawPunch = -18; pitchCock = -5; pitchPunch = 16;
+        lungeDistance = 0.11; rollPunch = -12; shoulderYaw = 4; shoulderPitch = 7;
+        break;
+      default:
+        // キレのあるストレート。脇を締めて引き、真っ直ぐ打ち抜く。
+        cockUpper = v3(0.26, -0.88, -0.28); cockFore = v3(0.04, -0.12, 0.99);
+        punchUpper = v3(0.14, 0.06, 0.99); punchFore = v3(0.02, 0.02, 1.00);
+        yawCock = 30; yawPunch = -26; pitchCock = -2; pitchPunch = 7;
+        lungeDistance = 0.085; rollPunch = -3; shoulderYaw = 9; shoulderPitch = 4;
+        break;
+    }
+
+    // 相手が近いのに腕を伸ばし切ると、拳が体にめり込んで見える。間合いに合わせて拳の止まる位置を手前へ寄せる（当たり判定は変えない）。
+    const aim = this.combat?.aimDistance ?? 0;
+    if (aim > 0.01) {
+      // 0.45m で最も短く、1.00m 以上で伸び切る
+      const s = Mathf.clamp01((aim - 0.45) / 0.55);
+      const k = Mathf.lerp(0.80, 1, s);
+      punchUpper = v3(punchUpper.x * k, punchUpper.y, punchUpper.z * k);
+      punchFore = v3(punchFore.x * k, punchFore.y, punchFore.z * k);
+    }
+
+    // 右腕。基準は構え（アイドルと同じ姿勢）。腕を下ろした姿勢から補間すると、攻撃の 1 フレーム目で拳が下りて足がそろい、腰が浮く「姿勢の飛び」が出る。
+    pose.ArmRUpper = lerpV(lerpV(Stance.ArmRUpper, cockUpper, c), punchUpper, p);
+    pose.ArmRFore = lerpV(lerpV(Stance.ArmRFore, cockFore, c), punchFore, p);
+
+    // 左腕: 崩しは両手、それ以外は顔の前の構えを保つ。突きで左のガード手まで下ろすと「両手を広げた」画になるので、構えから 1 割前後しか動かさない。
+    const leftAmount = Math.max(c * 0.16, p * 0.10);
+    const leftUpper = lerpV(lerpV(Stance.ArmLUpper, cockUpperL, c), punchUpperL, p);
+    const leftFore = lerpV(lerpV(Stance.ArmLFore, cockForeL, c), punchForeL, p);
+    pose.ArmLUpper = lerpV(Stance.ArmLUpper, leftUpper, leftAmount);
+    pose.ArmLFore = lerpV(Stance.ArmLFore, leftFore, leftAmount);
+
+    // 打っていない側の手を「肩の横」へ引く。構えのままだと拳が胸の 27cm 前・肩の高さに残り、真横から見ると「両腕が前に出ている」画になる。
+    // このリグは肩 1.15m・腕 0.50m なので、肘を下げたまま拳を顎まで上げると 1.12m が上限。高さでは離せないので、前ではなく「外・わずかに後ろ」へ逃がす。
+    const tuckUpperL = v3(0.32, -0.86, -0.06);
+    const tuckForeL = v3(0.12, 0.42, 0.88);
+    const tuck = Math.max(c * 0.70, p * 1.00);
+    pose.ArmLUpper = lerpV(pose.ArmLUpper, tuckUpperL, tuck);
+    pose.ArmLFore = lerpV(pose.ArmLFore, tuckForeL, tuck);
+
+    // 手首のひねりも構えから続ける（0 に戻すと毎回拳がくるっと反転する）。伸び切る瞬間は「ナックルが前に出る」向きへ返す。
+    pose.HandRollL = Stance.HandRollL;
+    pose.HandRollR = Mathf.lerp(Stance.HandRollR, rollPunch - followThrough * 3, p);
+
+    // 当たる瞬間は握り切る。握りが緩いと指が伸びて「手を押し出す」形に見える。
+    pose.Grip = 0.92 + 0.06 * p;
+
+    // 3 段コンボの 2 段目は左で打つ。右腕で組んだ姿勢を X 反転して左腕へ移し、引き手と入れ替える（左右で同じ形のパンチになる）。
+    const leftPunch = this.ComboStep === 1;
+    if (leftPunch) {
+      const punchU = pose.ArmRUpper, punchF = pose.ArmRFore, guardU = pose.ArmLUpper, guardF = pose.ArmLFore;
+      pose.ArmLUpper = mirrorX(punchU);
+      pose.ArmLFore = mirrorX(punchF);
+      pose.ArmRUpper = mirrorX(guardU);
+      pose.ArmRFore = mirrorX(guardF);
+      pose.HandRollL = Mathf.lerp(Stance.HandRollL, -rollPunch + followThrough * 3, p);
+      pose.HandRollR = Stance.HandRollR;
+    }
+
+    // 腰の捻りと体重移動。振りかぶりは構えの半身から捻り込み、打ち込みの到達角度は絶対角を保つ。
+    // 伸び切る瞬間だけ胸郭を shoulderYaw / shoulderPitch ぶん余計に回し、打つ腕の肩が前へ出ているように見せる。
+    const cockYaw = Stance.TorsoYaw + c * yawCock * power;
+    pose.TorsoYaw = Mathf.lerp(cockYaw, yawPunch * power - shoulderYaw, pBody) - followThrough * shoulderYaw * 0.30;
+    const cockPitch = Stance.TorsoPitch + pitchCock * c;
+    pose.TorsoPitch = Mathf.lerp(cockPitch, pitchPunch + shoulderPitch, pBody) + followThrough * shoulderPitch * 0.35;
+    // 肩を送った分だけ胸も回るので、顔はその分だけ戻して相手を見続ける。胸を押し込んだ分だけ顔が落ちるので、その分も戻す。
+    pose.HeadYaw = Mathf.lerp(Stance.HeadYaw + c * 4, -4 + shoulderYaw, p);
+    pose.HeadPitch = Mathf.lerp(Stance.HeadPitch, pitchPunch * 0.35 - shoulderPitch * 0.35, p);
+
+    // 左で打つときは体の向きも左右反転させる（右で打つ形のまま左腕だけ動かすと「ねじ切れた」画になる）。
+    if (leftPunch) {
+      pose.TorsoYaw = -pose.TorsoYaw;
+      pose.HeadYaw = -pose.HeadYaw;
+    }
+
+    // 踏み込み（足は構えの位置に固定したまま、腰だけ前へ出る）
+    pose.FootL.add(Stance.FootL);
+    pose.FootR.add(Stance.FootR);
+
+    // 体重が後ろ足に残らないよう、打ち込みに合わせてかかとを上げる（つま先を床に残す処理は脚の IK のあと RaiseHeel で行う）。
+    pose.FootPitchR = 44 * p * power;
+
+    // 前足に体重を乗せる。足は床に固定したまま腰だけ前へ送るので滑らない。伸び切ったあとは拳に引かれて少しだけ行き過ぎてから戻る。
+    pose.HipsOffset.z = Stance.HipsZ + Mathf.lerp(-0.012 * c, lungeDistance * power, pBody) + 0.016 * pBody * power + followThrough * 0.008;
+
+    // 前足が体重を受ける分だけ腰を沈める（前膝が伸びきって見えないように）。打ち終わりに少しだけ深く沈んでから戻る＝前足で踏ん張った感触。
+    pose.HipsOffset.y = Stance.HipsY - 0.050 * pBody - 0.022 * pBody * power - followThrough * 0.006;
+    return pose;
+  }
+
+  /** 歩行の位相から「足が着いた瞬間」を拾う。左足は u = 0.5 → 0 で接地、右足は u = 0 → 0.5 の切り替わりで接地する。 */
+  private detectFootstep(u: number): void {
+    const last = this._lastWalkU;
+    this._lastWalkU = u;
+    if (last < 0 || this._planarSpeed < 0.2) return;
+    if (u < last) this.footstep.emit(0); // 1 周して戻った＝左足の接地
+    else if (last < 0.5 && u >= 0.5) this.footstep.emit(1); // 右足の接地
+  }
+
+  // ---------------------------------------------------------------- 倒れの着地
+  /**
+   * 床に着いてからの秒数を返す。まだ着いていなければ負。
+   * 吹き飛ばされたときは実際の着地（滞空の終わり）、その場で崩れるときは倒れきる時刻。
+   * 倒れる姿勢は秒数で組み、着地の衝撃（跳ね返り・腕の投げ出し・頭の揺れ）はここから足す。
+   */
+  downSinceLanding(): number {
+    let landAt: number;
+    if (this._downLaunched) {
+      if (this._downLandedAt < 0 && this._stateTime > 0.05 && (!this.motor || !this.motor.isAirborne)) this._downLandedAt = this._stateTime;
+      landAt = this._downLandedAt;
+    } else {
+      landAt = this._downFallSeconds * (this._downForward ? 0.80 : 0.84);
+    }
+    if (landAt < 0) return -1;
+
+    const since = this._stateTime - landAt;
+    if (since >= 0 && !this._downLandRaised && this.deltaTime > 0) {
+      this._downLandRaised = true;
+      this.bodyLanded.emit(this._downLaunched ? 1 : 0.7);
+    }
+    return since;
+  }
+
+  // ---------------------------------------------------------------- 姿勢をリグへ流し込む
+  /** 組み立てた姿勢をリグへ流し込む（IK・倒れ・指・かかと）。 */
+  private applyPoseToRig(pose: PoseValues, blendDt: number): void {
+    const R = this.rig;
+    const M = this.model;
+    const grapple = this.grapple;
+    const pole = add(add(M.position, mul(M.forward, 2)), mul(Vec.up(), 0.55));
+
+    // 倒れる途中の足。IK は「倒す前」の座標で解き、そのあと LayBody で体ごと倒れるので、狙った床の位置に足を置くには倒れるぶんを打ち消す。
+    // さらに倒れきる直前で、足を「脚を伸ばした先」へ滑らせる（膝の二つ折り防止）。
+    if (pose.LayAngle < -1) {
+      const hipsLocal = add(R.RestHips, pose.HipsOffset);
+      const follow = Mathf.smoothStep(0, 1, Mathf.inverseLerp(-70, -88, pose.LayAngle));
+      const fallAxis = rotate(angleAxis(pose.LaySide, Vec.up()), Vec.right());
+      const fallRotation = angleAxis(pose.LayAngle, fallAxis);
+
+      // 背中が着くとき、かかとが開いて滑る。片膝は少し深めに曲げたままにする。
+      const extendedL = add(add(hipsLocal, rotate(fallRotation, sub(R.RestFootL, R.RestHips))), v3(-0.035, -0.025, -0.105));
+      const extendedR = add(add(hipsLocal, rotate(fallRotation, sub(R.RestFootR, R.RestHips))), v3(0.020, -0.025, -0.032));
+      pose.FootL = lerpV(pose.FootL, extendedL, follow);
+      pose.FootR = lerpV(pose.FootR, extendedR, follow);
+
+      // IK は「倒す前」の姿勢で解き、そのあと LayBody で体ごと倒れる。狙った床の位置に足を着けるには、倒れるぶんを打ち消しておく。
+      const undo = qInv(fallRotation);
+      pose.FootL = add(hipsLocal, rotate(undo, sub(pose.FootL, hipsLocal)));
+      pose.FootR = add(hipsLocal, rotate(undo, sub(pose.FootR, hipsLocal)));
+    }
+
+    // 押された瞬間に足が残り、片足で体勢を立て直し始める。ここで足先を動かすと、この後の IK が脚の形を合わせてくれるので、
+    // 「滑っている」ではなく「踏ん張って持ちこたえている」に見える。
+    if (grapple && !grapple.isHandingOff && grapple.pushPulse > 0 && this._state === AnimState.Grabbed) {
+      const p = Mathf.clamp01(grapple.pushPulse);
+      const t = 1 - p; // 0 → 1（押され始め → 終わり）
+      const beat = t * Math.PI * 2;
+      const stepL = Math.max(0, Math.sin(beat)); // 左足の踏み直し
+      const stepR = Math.max(0, -Math.sin(beat)); // 右足の踏み直し
+      const drag = Math.sin(Math.PI * t); // 押されて足が残る量
+
+      // 向きを変えても、足は実際に押された向きと逆へ一瞬残る。
+      const localPush = mul(Vec.forward(), grapple.kind === GrappleKind.Back ? -1 : 1);
+      pose.FootL.add(v3(0.02, 0.08 * stepL, 0)).add(mul(localPush, 0.08 * stepL - 0.13 * drag));
+      pose.FootR.add(v3(-0.02, 0.08 * stepR, 0)).add(mul(localPush, 0.08 * stepR - 0.13 * drag));
+
+      // 踏み直す足はつま先立ちになる（かかとが浮く）
+      pose.FootPitchL = Math.max(pose.FootPitchL, 18 * stepL);
+      pose.FootPitchR = Math.max(pose.FootPitchR, 18 * stepR);
+      // 押されて腰が落ちる
+      pose.HipsOffset.y -= 0.025 * drag;
+    }
+
+    // 踏み込みで root が前へ出た分、足を後ろへ残す（足が床を滑らない）。踏み込みが終わると 0 に戻るので、戻る分だけ足が体の下へ寄る。
+    if (this.motor && this.motor.lungeTravel > 0.0005) {
+      const back = M.inverseTransformDirection(this.motor.forward);
+      back.y = 0;
+      pose.FootL.sub(mul(back, this.motor.lungeTravel));
+      pose.FootR.sub(mul(back, this.motor.lungeTravel));
+    }
+
+    // 腕の狙いを体幹に追従させるための、このフレームの体幹角度。ArmDirection が「肩の面」を基準に腕の向きを作るのに使う。
+    this._armFollowYaw = pose.TorsoYaw;
+    this._armFollowPitch = pose.TorsoPitch;
+    this._armFollowRoll = pose.TorsoRoll;
+
+    // 腰のずれはキャラクター基準（ワールドのまま足すと、体が回ったときに「後ろへ押される」が横や前へずれる）。
+    R.offsetHips(M.transformDirection(pose.HipsOffset));
+    R.bendTorso(pose.TorsoPitch, pose.TorsoRoll, pose.TorsoYaw);
+    this.applyFaceFlick(pose);
+    R.turnHead(pose.HeadPitch, pose.HeadYaw, pose.HeadRoll);
+    // 姿勢を組んだ後の頭の位置。次のフレームで「敵の顔を見る」角度を測るのに使う。
+    this._posedHeadPosition = R.Head!.position;
+    this._hasPosedHead = true;
+
+    R.setArm(true, normalized(this.armDirection(true, pose.ArmLUpper)), normalized(this.armDirection(true, pose.ArmLFore)), pose.HandRollL);
+    R.setArm(false, normalized(this.armDirection(false, pose.ArmRUpper)), normalized(this.armDirection(false, pose.ArmRFore)), pose.HandRollR);
+
+    // 頭上拘束は手首の位置そのものが見せ場なので、方向ベクトルではなく IK で頭の上へ置く（OverheadArms。差し込み）。
+    if (grapple && !grapple.isHandingOff && this.isWallOverheadActive() && this._state === AnimState.Grabbed) this.onSolveOverheadArms?.();
+
+    this.DebugArmLUpper = normalized(this.armDirection(true, pose.ArmLUpper));
+    this.DebugArmLFore = normalized(this.armDirection(true, pose.ArmLFore));
+    this.DebugArmRUpper = normalized(this.armDirection(false, pose.ArmRUpper));
+    this.DebugArmRFore = normalized(this.armDirection(false, pose.ArmRFore));
+    this.DebugTorsoPitch = pose.TorsoPitch;
+    this.DebugFootPitchL = pose.FootPitchL;
+    this.DebugFootPitchR = pose.FootPitchR;
+    this.DebugHeadPitch = pose.HeadPitch;
+    this.DebugTorsoYaw = pose.TorsoYaw;
+    this.DebugHeadYaw = pose.HeadYaw;
+
+    // 指を握る。開いたままだと攻撃が「手を差し出す」に見える。曲がる向きは左右で鏡像なので、リグ側が左右別々の軸を使う。
+    R.curlFingers(true, pose.Grip);
+    R.curlFingers(false, pose.Grip);
+
+    // 足を動かす必要が無いときは IK を掛けない（無駄な計算と微妙な揺れを避ける）。
+    const hipMove = Math.abs(pose.HipsOffset.x) + Math.abs(pose.HipsOffset.y) + Math.abs(pose.HipsOffset.z);
+    const needLegSolve = hipMove > 0.02
+      || sub(pose.FootL, R.RestFootL).lengthSq() > 0.0004
+      || sub(pose.FootR, R.RestFootR).lengthSq() > 0.0004;
+
+    // うつ伏せは膝の向き（ポール）を下へ回す。立ち姿勢のまま「前＋上」で解くと、体を伏せたときに膝が逆向き（過伸展）に折れる。
+    const inDown = this._state === AnimState.Down || this._state === AnimState.GetUp;
+    let poleNow = pole;
+    if (this._downForward && inDown && pose.LayAngle > 1) {
+      const t = Mathf.clamp01(pose.LayAngle / 92);
+      const pronePole = add(sub(M.position, mul(Vec.up(), 1.6)), mul(M.forward, 0.6));
+      poleNow = lerpV(pole, pronePole, t);
+    }
+
+    if (needLegSolve) {
+      // 足を狙った位置へ置く（接地）。このとき脚の形は IK が決めるので、しゃがみ姿勢を上書きしない（上書きすると足が地面から外れる）。
+      R.solveLeg(true, M.transformPoint(pose.FootL), poleNow);
+      R.solveLeg(false, M.transformPoint(pose.FootR), poleNow);
+    } else if (pose.LegTuck > 0.001) {
+      // 倒れるときは脚を伸ばす（曲がったまま倒れると体育座りになる）
+      R.blendLegsToCrouch(pose.LegTuck);
+    } else if (pose.LayAngle < -1) {
+      R.blendLegsToRest(Mathf.clamp01(-pose.LayAngle / 88) * 0.96);
+    }
+
+    // 倒れるのは最後。立った姿勢を丸ごと倒すので、IK の結果も一緒に倒れる。
+    if (Math.abs(pose.LayAngle) > 0.01) R.layBody(pose.LayAngle, pose.LaySide);
+
+    // うつ伏せ（前へ崩れる）だけは、体を回した後に脚を解き直す。LayBody は脚の IK より後に来るので、解いた脚ごと回すと脚が宙を向く。
+    if (this._downForward && inDown && needLegSolve && pose.LayAngle > 1) {
+      R.solveLeg(true, M.transformPoint(pose.FootL), poleNow);
+      R.solveLeg(false, M.transformPoint(pose.FootR), poleNow);
+    }
+
+    // うつ伏せ系の腕は、体を回した後に**世界の向き**で置き直す。回す前に「上」で組むと、体が起きるにつれて腕が上を向き、バンザイで起き上がる。
+    // 手は地面（−Y）へ、肘は外へ。起き上がりの後半で構えの腕へ戻す。
+    if (this._downForward && inDown) this.placeProneArms(pose);
+
+    // The supine pose normally points toward the opposite end of the lane.
+    // Mirror its facing around the feet without turning the gameplay root mid-roll.
+    if (this._groundRolled && inDown) {
+      const turn = this._state === AnimState.GetUp
+        ? Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.55, 0.98, this._stateTime / this._stateDuration)) : 0;
+      const facing = angleAxis(180 * (1 - turn), Vec.up());
+      const origin = M.position;
+      R.Hips!.position = add(origin, rotate(facing, sub(R.Hips!.position, origin)));
+      R.Hips!.rotation = qMul(facing, R.Hips!.rotation);
+    }
+
+    // 馬乗りされて起き上がれない間の反応（守りの腕・頭の反動・膝の曲げ）と、うつ伏せからのロール。
+    if (this._state === AnimState.Down) {
+      const mount = this.mount();
+      if (mount) applyGroundMountReaction({ rig: R, time: this.time, groundY: this.body.position.y }, mount);
+    }
+
+    // 状態が切り替わった直後は、切り替え前の姿勢から寄せる（カクつき防止）
+    if (this._blend < 1) {
+      this._blend = Math.min(1, this._blend + blendDt / Math.max(0.01, this._blendSeconds));
+      R.blendFromSnapshot(Mathf.smoothStep(0, 1, this._blend));
+    }
+
+    // かかと上げは最後。つま先を床に残したまま足首を回す（IK の解き直しを含む）。
+    if (pose.FootPitchL > 0.01) R.raiseHeel(true, pose.FootPitchL, pole);
+    if (pose.FootPitchR > 0.01) R.raiseHeel(false, pose.FootPitchR, pole);
+  }
+
+  /** うつ伏せ（前へ崩れる）の腕。左腕は頭の先へ伸ばし、右腕は肘を張って手を顔の横へ。着地で手をつく。起き上がりは両手で床を押す。 */
+  private placeProneArms(pose: PoseValues): void {
+    const R = this.rig;
+    let fwd = this.model.forward;
+    fwd.y = 0;
+    fwd = fwd.lengthSq() < 1e-4 ? Vec.forward() : fwd.normalize();
+    const left = cross(Vec.up(), fwd); // 彼女の左
+    const up = Vec.up();
+    const comb = (...parts: [THREE.Vector3, number][]) => parts.reduce((acc, [v, k]) => acc.add(mul(v, k)), v3()).normalize();
+
+    let upperL: THREE.Vector3, foreL: THREE.Vector3, upperR: THREE.Vector3, foreR: THREE.Vector3;
+    let toStanceArms = 0;
+
+    const haul = this._state === AnimState.Down ? this.haul() : null;
+    if (haul?.posesHer) {
+      const d = proneHauledArmDirections(haul, this.time, fwd, left, up);
+      R.setArm(true, d.upperL, d.foreL, pose.HandRollL);
+      R.setArm(false, d.upperR, d.foreR, pose.HandRollR);
+      return;
+    }
+
+    if (this._state === AnimState.Down) {
+      // うつ伏せ: 左腕は頭の先へ伸ばし、右腕は肘を張って手を顔の横へ
+      upperL = comb([fwd, 0.92], [left, 0.22], [up, -0.10]);
+      foreL = comb([fwd, 0.96], [left, 0.10], [up, -0.04]);
+      upperR = comb([fwd, 0.52], [left, -0.62], [up, -0.20]);
+      foreR = comb([fwd, 0.58], [left, 0.52], [up, -0.26]);
+      const reach = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.22, 0.86, this._stateTime / Math.max(0.05, this._downFallSeconds)));
+      upperL = slerpV(normalized(sub(R.LLowerArm!.position, R.LUpperArm!.position)), upperL, reach);
+      foreL = slerpV(normalized(sub(R.LHand!.position, R.LLowerArm!.position)), foreL, reach);
+      upperR = slerpV(normalized(sub(R.RLowerArm!.position, R.RUpperArm!.position)), upperR, reach);
+      foreR = slerpV(normalized(sub(R.RHand!.position, R.RLowerArm!.position)), foreR, reach);
+
+      // 着地で手をつく。倒れる途中は腕が浮き（受け身を取ろうと前へ出る）、床に着いた瞬間に叩きつけられ、わずかに跳ねてから落ち着く。
+      const fallRise = Mathf.clamp01(this._stateTime / Math.max(0.05, this._downFallSeconds));
+      const sinceLand = this.downSinceLanding();
+      let handLift = 0.45 * Math.sin(Mathf.clamp01((fallRise - 0.30) / 0.50) * Math.PI);
+      if (sinceLand >= 0) handLift += 0.22 * Math.max(0, Math.sin(sinceLand * 17)) * Math.exp(-sinceLand * 9);
+      if (handLift > 0.001) {
+        upperL = normalized(add(upperL, mul(up, handLift)));
+        upperR = normalized(add(upperR, mul(up, handLift)));
+        foreL = normalized(add(foreL, mul(up, handLift * 0.7)));
+        foreR = normalized(add(foreR, mul(up, handLift * 0.7)));
+      }
+    } else {
+      // 起き上がり: 両手を頭の横について床を押す → 立ち上がりで構えへ
+      const gu = Mathf.clamp01(this._stateTime / Math.max(0.01, this._stateDuration));
+      toStanceArms = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.55, 0.92, gu));
+      upperL = comb([fwd, 0.42], [left, 0.50], [up, -0.72]);
+      foreL = comb([fwd, 0.46], [up, -0.88]);
+      upperR = comb([fwd, 0.42], [left, -0.50], [up, -0.72]);
+      foreR = comb([fwd, 0.46], [up, -0.88]);
+    }
+
+    if (toStanceArms > 0) {
+      upperL = slerpV(upperL, normalized(this.armDirection(true, Stance.ArmLUpper)), toStanceArms);
+      foreL = slerpV(foreL, normalized(this.armDirection(true, Stance.ArmLFore)), toStanceArms);
+      upperR = slerpV(upperR, normalized(this.armDirection(false, Stance.ArmRUpper)), toStanceArms);
+      foreR = slerpV(foreR, normalized(this.armDirection(false, Stance.ArmRFore)), toStanceArms);
+    }
+    R.setArm(true, upperL, foreL, pose.HandRollL);
+    R.setArm(false, upperR, foreR, pose.HandRollR);
+  }
+}
+
+
+function horizontal(v: THREE.Vector3, fallback: THREE.Vector3): THREE.Vector3 {
+  v.y = 0;
+  return v.lengthSq() < 1e-6 ? fallback : v.normalize();
+}
+

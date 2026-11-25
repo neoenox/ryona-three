@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ryona three spike</title>
+  <link rel="icon" href="data:," />
+  <style>
+    html, body { margin: 0; height: 100%; background: #1b1d22; color: #e8e8ea; font: 13px/1.45 system-ui, sans-serif; overflow: hidden; }
+    canvas { display: block; }
+    #hud { position: fixed; left: 10px; top: 10px; background: rgba(0,0,0,.55); padding: 8px 10px; border-radius: 6px; max-width: 360px; pointer-events: none; }
+    #hud b { color: #ffd479; }
+    #panel { position: fixed; right: 10px; top: 10px; background: rgba(0,0,0,.55); padding: 8px 10px; border-radius: 6px; width: 250px; }
+    #panel label { display: flex; justify-content: space-between; gap: 6px; align-items: center; }
+    #panel input[type=range] { width: 120px; }
+    #panel .v { width: 32px; text-align: right; font-variant-numeric: tabular-nums; }
+    #panel h4 { margin: 4px 0; font-size: 12px; color: #9fc3ff; }
+    #loading { position: fixed; inset: 0; display: grid; place-items: center; font-size: 16px; }
+  </style>
+</head>
+<body>
+  <div id="loading">VRM を読み込み中…</div>
+  <div id="hud"></div>
+  <div id="panel"></div>
+  <script type="module" src="/src/entry.ts"></script>
+</body>
+</html>

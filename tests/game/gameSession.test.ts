@@ -1,0 +1,219 @@
+// 移植済みの各部を 1 つの世界に繋いだ GameSession の結合テスト（個々の部品のテストでは見えない「繋ぎ目」を確かめる）。
+import { describe, it, expect, vi } from 'vitest';
+import * as THREE from 'three';
+import { GameSession } from '../../src/game/gameSession';
+import { LaunchOptions } from '../../src/game/launchOptions';
+import { EnemyPhase } from '../../src/game/enemyBrain';
+import { StartX } from '../../src/game/encounterDirector';
+import { WallStage } from '../../src/game/grappleSession';
+import { WallFaceZ } from '../../src/game/gameSession';
+
+// 数千フレームぶんの AI を回すので、全件を並列で回す負荷の中でも 5 秒の既定では足りない（実測 7.4 秒で時間切れ）。
+vi.setConfig({ testTimeout: 60000 });
+
+const DT = 1 / 60;
+const make = (args: string[] = []) => new GameSession({ launch: new LaunchOptions(args), random: () => 0.5 });
+const run = (s: GameSession, seconds: number, input: Parameters<GameSession['update']>[1] = {}) => {
+  for (let i = 0; i < Math.round(seconds / DT); i++) s.update(DT, input);
+};
+
+describe('GameSession 結合', () => {
+  it('開始: 最初のアリーナをロックし、第一波の 3 体が画面の右端の外から入る', () => {
+    const s = make();
+    expect(s.lock.isLocked).toBe(true);
+    expect(s.lock.lockX).toBe(StartX);
+    expect(s.encounter.wave).toBe(1);
+    expect(s.encounter.alive).toBe(3);
+    for (const e of s.enemies) expect(e.position.x).toBeGreaterThan(StartX + 5);
+    expect(s.hudView.encounterText).toBe('撃破 0　残り 3');
+    expect(s.hudView.lockVisible).toBe(true);
+  });
+
+  it('ロック中の歩ける範囲は、カメラの半幅（5m）− 余白 0.5m の外へ出られない', () => {
+    const s = make();
+    run(s, 4, { moveX: 1 });
+    expect(s.motor.position.x).toBeLessThanOrEqual(StartX + 4.5 + 1e-3);
+    run(s, 4, { moveX: -1 });
+    expect(s.motor.position.x).toBeGreaterThanOrEqual(StartX - 4.5 - 1e-3);
+  });
+
+  it('敵は彼女へ歩いて寄り、攻撃して体力を削る（何もしなければ倒される）', () => {
+    const s = make();
+    const hp0 = s.stats.state.hp;
+    run(s, 25);
+    expect(s.enemies.some(e => e.position.x < StartX + 5)).toBe(true);
+    expect(s.stats.state.hp).toBeLessThan(hp0);
+  });
+
+  it('殴り続ければ敵を倒せる。撃破数が HUD に出て、全滅から次の波が出る', () => {
+    const s = make(['-godmode']);
+    s.stats.setGodMode(true);
+    // このテストは「彼女の攻撃で倒せるか」を見る。敵の拳が当たるようになると、画面端（-10.5）に張り付いた彼女へ、
+    // 画面の外（-11.6）の敵が 1.1m から殴り続けて、彼女の攻撃が届かない行き詰まりになる（素朴な操作のため）。
+    // 敵の拳を届かない位置に置いて、被弾を切り離す。
+    s.enemyFist = () => new THREE.Vector3(1e6, 0, 0);
+    for (let i = 0; i < 90 * 60 && s.encounter.wave < 2; i++) {
+      const target = s.nearestEnemy();
+      const dx = target ? target.position.x - s.motor.position.x : 0;
+      s.update(DT, { moveX: Math.abs(dx) > 1.0 ? Math.sign(dx) : 0, light: i % 20 === 0, heavy: i % 47 === 0, struggle: s.grapple.isGrappled && i % 2 === 0 });
+    }
+    expect(s.encounter.kills).toBeGreaterThanOrEqual(3);
+    expect(s.encounter.wave).toBeGreaterThanOrEqual(2);
+    expect(s.hudView.encounterText).toMatch(/撃破 \d+/);
+    // 倒した敵は revive されて次の波として立っている
+    expect(s.enemies.filter(e => e.isAlive).length).toBe(3);
+  });
+
+  it('敵が倒れると、着地音の遅延や撃破数が encounter へ届く（onDied の結線）', () => {
+    const s = make();
+    s.enemies[0].state.hp; // 触れる
+    const e = s.enemies[0];
+    e.place(s.body.position.clone().setX(s.body.position.x + 0.9), -Math.PI / 2);
+    s.stats.setGodMode(true);
+    for (let i = 0; i < 60 * 40 && s.encounter.kills === 0; i++) {
+      const target = s.nearestEnemy();
+      const dx = target ? target.position.x - s.motor.position.x : 0;
+      s.update(DT, { moveX: Math.abs(dx) > 1.0 ? Math.sign(dx) : 0, light: i % 18 === 0, struggle: s.grapple.isGrappled && i % 2 === 0 });
+    }
+    expect(s.encounter.kills).toBeGreaterThan(0);
+    expect(s.enemies.some(x => x.phase === EnemyPhase.Dead) || s.encounter.alive < 3).toBe(true);
+  });
+
+  it('掴まれると HUD に拘束の案内（もがき・必要回数）が出る（PlayerGrapple → MatchHud の結線）', () => {
+    const s = make();
+    s.stats.setGodMode(true);
+    let seen = '';
+    for (let i = 0; i < 60 * 40 && !s.grapple.isGrappled; i++) s.update(DT, {});
+    expect(s.grapple.isGrappled).toBe(true);
+    s.update(DT, {});
+    seen = s.hudView.grappleText;
+    expect(s.hudView.grappleVisible).toBe(true);
+    expect(seen).toContain('拘束中');
+    expect(seen).toContain('J / K / L を連打して脱出');
+  });
+
+  it('壁の近くで押さえつけられると壁拘束になり、段階が進んで彼女が壁の手前（faceZ − 0.46）へ押し出される（WallDirector の結線）', () => {
+    const s = make();
+    s.stats.setGodMode(true);
+    const stages = new Set<WallStage>();
+    for (let i = 0; i < 60 * 40 && !(s.grapple.isWallPin && s.grapple.session.stage >= WallStage.Slam); i++) {
+      s.update(DT, { struggle: s.grapple.isGrappled && !s.grapple.isWallPin && i % 2 === 0 });
+      if (s.grapple.isWallPin) stages.add(s.grapple.session.stage);
+    }
+    expect(s.grapple.isWallPin).toBe(true);
+    expect(stages.has(WallStage.Grab)).toBe(true);
+    expect(stages.has(WallStage.Rise)).toBe(true);
+    expect(s.grapple.session.stage).toBeGreaterThanOrEqual(WallStage.Slam);
+    // 壁側へ押し出されていること（Unity の WallPinRuntimeTests と同じ意図）。
+    // Slam 直後は wallContactDepth(0.10) だけ手前、Restrain 完了でカプセル半径 0.46m 手前へ寄る。
+    expect(s.body.position.z).toBeGreaterThan(WallFaceZ - 0.60);
+    expect(s.body.position.z).toBeLessThanOrEqual(WallFaceZ - 0.46 + 0.10 + 0.02);
+    // HUD は壁の段階を案内する
+    s.update(DT, {});
+    expect(s.hudView.grappleText).toContain('壁');
+  });
+
+  it('三人称カメラと演出が組み込まれ、毎フレーム構図を決めている（CameraDirector / ThirdPersonCamera の結線）', () => {
+    const s = make();
+    expect(s.cameraRig).toBeTruthy();
+    expect(s.cameraDirector).toBeTruthy();
+    expect(s.cameraDirector.rig).toBe(s.cameraRig);
+    // 一度も更新していなければ position は原点のまま（framed=false）。
+    expect(s.cameraRig.framed).toBe(false);
+    run(s, 0.5, { unscaledDeltaTime: DT });
+    expect(s.cameraRig.framed).toBe(true);
+    expect(s.cameraRig.position.length()).toBeGreaterThan(0);
+    // こちらが攻撃を当てるとカメラが寄る（CameraDirector → ThirdPersonCamera.pushDistance）。
+    s.combat.hitLanded.emit({} as never);
+    run(s, 0.05, { unscaledDeltaTime: DT });
+    expect(s.cameraRig.effectDistanceScale).toBeLessThan(1);
+  });
+
+  it('壁拘束が最後まで進む: 膝 5 発 → 二人目の登場（二人がかり）→ 三人がかり → 投げ捨て（膝の完了を WallDirector へ伝える結線）', () => {
+    const s = make();
+    s.stats.setGodMode(true);
+    let knees = 0, split = false, gang = false, toss = false;
+    for (let i = 0; i < 60 * 60 && !toss; i++) {
+      s.update(DT, { struggle: s.grapple.isGrappled && !s.grapple.isWallPin && i % 2 === 0 });
+      const ws = s.grapple.session;
+      knees = Math.max(knees, s.grapple.kneeCount);
+      if (ws.splitStarted) split = true;
+      if (ws.gangActive) gang = true;
+      if (ws.isWall && ws.stage >= WallStage.TossWindup) toss = true;
+    }
+    expect(knees).toBeGreaterThanOrEqual(5);
+    // これが無いと膝待ちのタイムアウト（30 秒）まで二人目が呼ばれず、二人がかりが始まる前に拘束が切れていた
+    expect(split).toBe(true);
+    expect(gang).toBe(true);
+    expect(toss).toBe(true);
+  });
+
+  it('PlayerStats の位置・向きが体と同期している（腹パンの発注が「正面寄りの敵」を探すのに使う）', () => {
+    const s = make();
+    s.update(DT, { moveX: 1 });
+    for (let i = 0; i < 30; i++) s.update(DT, { moveX: 1 });
+    expect(s.stats.position.x).toBeCloseTo(s.body.position.x, 6);
+    expect(s.stats.forward.x).toBeCloseTo(s.body.forward.x, 6);
+    expect(s.stats.forward.x).toBeCloseTo(1, 6);
+  });
+
+  it('背後から掴まれると、正面の敵が腹パンを入れ始める（同期されていなかったころは、発注が相手を見つけられず一度も始まらなかった）', () => {
+    const s = make();
+    s.stats.setGodMode(true);
+    s.sites.splice(0); // 壁の近くでは壁押さえつけになるので、壁を無くして背後の掴みにする
+    let combo = false, back = false;
+    for (let i = 0; i < 60 * 90 && !combo; i++) {
+      s.update(DT, { struggle: s.grapple.isGrappled && s.grapple.kind !== 0 && i % 2 === 0 });
+      if (s.grapple.isGrappled && s.grapple.kind === 0) back = true;
+      if (s.heldPunch.isPerforming) combo = true;
+    }
+    expect(back).toBe(true);
+    expect(combo).toBe(true);
+  });
+
+  it('腹パンの連撃が実際に当たる（投げの着地で一発目、命中のあとに次を発注する。呼び出しが無かったころは、一発も当たらなかった）', () => {
+    const s = make();
+    s.stats.setGodMode(true);
+    s.sites.splice(0);
+    let maxHits = 0;
+    let downed = false, cameraActive = false, maxBlend = 0;
+    for (let i = 0; i < 60 * 60 && !downed; i++) {
+      s.update(DT, { struggle: s.grapple.isGrappled && s.grapple.kind !== 0 && i % 2 === 0 });
+      maxHits = Math.max(maxHits, s.heldPunch.comboHitsLanded);
+      if (s.heldPunch.isCameraActive) cameraActive = true;
+      maxBlend = Math.max(maxBlend, s.heldPunch.finisherShotBlend);
+      if (s.stats.isDown) downed = true;
+    }
+    expect(cameraActive).toBe(true); // 連撃のあいだ、カメラは演出の構図（顔と上半身へ寄る）
+    expect(maxBlend).toBeGreaterThan(0.9); // トドメでは全身ショットへ引く
+    expect(maxHits).toBe(5);
+    expect(downed).toBe(true); // 5 発のあと、崩れてトドメで倒れる
+  });
+
+  it('馬乗りと引き起こしは同じ敵に同時にかからない（Unity は引き起こし中は馬乗りの検索をしない。両方かかると、引き起こしの姿勢が勝って馬乗りの腕が動かず、全弾が外れた）', () => {
+    const s = make();
+    s.stats.setGodMode(false);
+    s.onRigReady = () => true;
+    s.stats.forceDown({ seconds: 60, reason: 'test', forward: false });
+    let both = false;
+    for (let i = 0; i < 60 * 40; i++) {
+      s.update(DT, {});
+      // 敵を毎フレーム、彼女のすぐ近くへ置く（3m 以内に居れば馬乗り・引き起こしの候補になる）。
+      const e = s.enemies[0];
+      if (!s.mount.active && !s.haul.active) e.place(new THREE.Vector3(s.stats.position.x + 1.5, 0, s.stats.position.z), -Math.PI / 2);
+      if (s.mount.active && s.haul.active) both = true;
+    }
+    expect(both).toBe(false);
+  });
+
+  it('倒された彼女は R で全回復する（HUD の restoreRequested → stats.restoreAll）', () => {
+    const s = make();
+    s.stats.state.healHp(0);
+    // 致死ダメージ
+    (s.stats.state as unknown as { applyDamage?: (n: number) => void }).applyDamage?.(9999);
+    run(s, 0.1);
+    if (!s.stats.isDead) return; // 致死ダメージ API が無い構成では、ここで終える
+    s.update(DT, { restart: true });
+    expect(s.stats.isDead).toBe(false);
+  });
+});

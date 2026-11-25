@@ -1,0 +1,599 @@
+// ゲーム全体の組み立て（Unity ではシーンに置いた MonoBehaviour 同士の参照で繋がっていたもの）。
+//
+// 移植済みの各部（PlayerStats / PlayerMotor / PlayerGrapple / PlayerCombat / EnemyBrain 群 / EncounterDirector / BeltScreenLock / MatchHud）を
+// 1 つの世界に繋ぎ、update(dt, input) で 1 フレーム進める。描画（VRM・プリミティブの敵・カメラ・DOM）は持たない。
+// main.ts はこの GameSession を作って、毎フレーム update を呼び、position / yaw を見た目へ反映する。
+import * as THREE from 'three';
+import { AttackLibrary, CombatConstants, EnemyRole, type CombatState, type AttackData } from '../core';
+import { RyonaConfig } from './config/ryonaConfig';
+import { EncounterDirector, StartX } from './encounterDirector';
+import { BeltScreenLock, type BeltLockCamera } from './beltScreenLock';
+import { EnemyBrain, EnemyPhase, type EnemyWorld } from './enemyBrain';
+import { EnemyGroup } from './enemyGroup';
+import { LaunchOptions } from './launchOptions';
+import { MatchHud, type HudSnapshot, type HudView } from './matchHud';
+import { PlayerCombat, type CombatInput } from './playerCombat';
+import { PlayerGrapple } from './playerGrapple';
+import { PlayerMotor } from './playerMotor';
+import { PlayerStats } from './playerStats';
+import { MountCamera, type MountCameraDeps } from './feel/mountCamera';
+import { WallPinCamera } from './feel/wallPinCamera';
+import { progress as mountProgress, fear as mountFear } from './feel/groundMount';
+import { WallDirector, type WallPinSite } from './wallDirector';
+import { WallStage } from './grappleSession';
+import { ThirdPersonCamera, type CameraTarget, type CameraWorld, type CameraFrame } from './thirdPersonCamera';
+import { CameraDirector } from './feel/cameraDirector';
+import { GroundMountController, type MountAttacker } from './feel/groundMountController';
+import { GroundHaulController, type HaulAttacker } from './feel/groundHaulController';
+import { HeldBellyPunchDirector, HeldPunchPhase } from './heldBellyPunchDirector';
+import { beginOrderedAttack } from './heldBellyPunchPlacement';
+import { HeldPunchCamera, type HeldPunchPoseValues } from './heldBellyPunchCamera';
+import type { HeldPunchAnim } from './heldBellyPunchDirector';
+import { LanePinCamera } from './feel/lanePinCamera';
+import { GrappleKind } from '../core';
+import { Coroutines } from './coroutines';
+import { GrappleHandOff } from './grappleHandOff';
+import { PunchZone } from './playerStats';
+
+/** そのフレームの入力（InputReader の結果）。 */
+export interface SessionInput {
+  /** 左右（-1..1）。 */
+  moveX?: number;
+  light?: boolean;
+  heavy?: boolean;
+  brk?: boolean;
+  /** もがき（J / K / L の連打）。 */
+  struggle?: boolean;
+  /** 倒れているときの R（全回復）。 */
+  restart?: boolean;
+  /** カメラのホイール（上が正）。 */
+  scroll?: number;
+  /** マウスの移動量（マウス視点のとき）。 */
+  look?: { x: number; y: number };
+  /** unscaled の経過秒（ヒットストップ中も進む。省略時は dt）。 */
+  unscaledDeltaTime?: number;
+}
+
+export interface GameSessionOptions {
+  launch?: LaunchOptions;
+  /** 敵の数（既定 3）。名前は A, B, C… 背丈の指定が無いので役割は名前順。 */
+  enemyCount?: number;
+  /** 乱数（0..1）。既定は Math.random。テストでは固定する。 */
+  random?: () => number;
+  /** 実カメラ（無ければ半幅 5m の仮のカメラ）。 */
+  camera?: (BeltLockCamera & { readonly currentX: number }) | null;
+  /** 三人称カメラの投影（画面 0..1）。無ければ screenHalfWidth は距離から近似する。 */
+  project?: (point: THREE.Vector3) => { x: number; y: number; z: number };
+  /** 三人称カメラの画角（度）の読み書き。 */
+  fov?: { get(): number; set(v: number): void };
+  /** カメラから彼女までの球キャスト。無ければ障害物回避をしない。 */
+  sphereCast?: (origin: THREE.Vector3, radius: number, direction: THREE.Vector3, distance: number) => number | null;
+  /** 敵の背丈（EnemyFigure.Height）。 */
+  heightOf?: (brain: EnemyBrain) => number;
+  /** 壁の押し出し先。無ければ各アリーナの奥に 1 つずつ（見た目なし）。 */
+  sites?: WallPinSite[];
+  log?: (message: string) => void;
+}
+
+/** 壁の奥行き（彼女のレーン z = 0 から壁の表面まで、m）。敵は壁の手前（−z 側）に立つ。 */
+export const WallFaceZ = 1.2;
+
+/** 見た目の無い壁（テスト・ヘッドレス用）。 */
+export class PlainWallSite implements WallPinSite {
+  rise = 0;
+  constructor(readonly x: number, readonly faceZ: number = WallFaceZ, readonly name = 'wall') {}
+  beginRise(): void { this.rise = 0; }
+  setRise(progress: number): void { this.rise = progress; }
+  retractAfterRelease(): void { this.rise = 0; }
+}
+
+class SessionInputAdapter implements CombatInput {
+  light = false; heavy = false; brk = false; forceLeftPunch = false;
+  lightPressed() { return this.light; }
+  heavyPressed() { return this.heavy; }
+  breakPressed() { return this.brk; }
+}
+
+export class GameSession {
+  readonly stats: PlayerStats<EnemyBrain>;
+  readonly motor: PlayerMotor;
+  readonly grapple: PlayerGrapple<EnemyBrain>;
+  readonly combat: PlayerCombat;
+  readonly group = new EnemyGroup<EnemyBrain>();
+  readonly enemies: EnemyBrain[] = [];
+  readonly encounter: EncounterDirector;
+  /** 壁拘束の進行（掴み → せり上がり → 叩きつけ → 二人がかり → 投げ捨て）。 */
+  readonly wall: WallDirector<EnemyBrain>;
+  readonly sites: WallPinSite[];
+  readonly lock: BeltScreenLock;
+  readonly hud = new MatchHud();
+  readonly camera: BeltLockCamera & { currentX: number };
+  /** 三人称カメラ（Unity の ThirdPersonCamera）。位置・向きは Unity 空間で出力する。 */
+  readonly cameraRig: ThirdPersonCamera;
+  /** 戦闘の寄り引き演出（Unity の CameraDirector）。 */
+  readonly cameraDirector: CameraDirector;
+  /** 馬乗り（Unity の GroundMountAttack）。 */
+  readonly mount: GroundMountController;
+  /** 引き起こし（Unity の GroundHaulUp）。 */
+  readonly haul: GroundHaulController;
+  /** 背後拘束中の腹パン演出（Unity の HeldBellyPunchDirector）。 */
+  readonly heldPunch: HeldBellyPunchDirector;
+  /** 彼女の体（Unity 空間）。motor から毎フレーム写す。 */
+  readonly body = { position: new THREE.Vector3(StartX, 0, 0), yaw: Math.PI / 2, forward: new THREE.Vector3(1, 0, 0), faceTowards: (_d: THREE.Vector3) => {} };
+
+  private time = 0;
+  /** 描画側（VRM のリグ）が準備できたか。馬乗り・引き起こしはリグが要る。 */
+  onRigReady: (() => boolean) | null = null;
+  /** 敵の胸の位置（ゲームの座標）。引き起こしの間合い（KeepHeadsApart）に使う。 */
+  enemyChest: ((brain: EnemyBrain) => THREE.Vector3 | null) | null = null;
+  /** 敵の頭の位置（ゲームの座標）。描画側の骨格から渡す（引き起こしのカメラの注視点）。 */
+  enemyHead: ((brain: EnemyBrain) => THREE.Vector3 | null) | null = null;
+  /** 彼女の腰・頭の骨の位置（ゲームの座標）。描画側の骨から渡す。 */
+  /** 彼女の被弾姿勢の値（折れ・疲れ・持ち上げ・ぶら下がり・抱え上げ）。描画側の姿勢から渡す。無ければ 0（寄りの微調整だけが無くなる）。 */
+  heldPunchPose: (() => HeldPunchPoseValues) | null = null;
+  private readonly heldPunchCamera = new HeldPunchCamera();
+  /** 彼女の被弾姿勢（折れ・首の反動・グロッキー）を起動するアニメータ。描画側（gameMain）が付ける。無ければ姿勢は起動しない。 */
+  heldAnim: (HeldPunchAnim & { setFinisherHoist(on: boolean): void; setFinisherBuckle(seconds: number, depth: number): void }) | null = null;
+  /** 敵の背丈（描画側が決める。無ければ 1.75）。壁カメラが拘束役の背丈で寄せ方を変える。 */
+  private heightOfFn: ((brain: EnemyBrain) => number) | undefined;
+  private lanePinCamera: LanePinCamera | null = null;
+  private lanePinActive = false;
+  rigBones: { hips(): THREE.Vector3 | null; head(): THREE.Vector3 | null; chest?(): THREE.Vector3 | null } | null = null;
+  /** 敵の拳の位置（ゲームの座標）。描画側の骨格から渡す。無い間は、拳が狙いに届いた扱いにする（骨格の無い検証用）。 */
+  enemyFist: ((brain: EnemyBrain, left: boolean) => THREE.Vector3 | null) | null = null;
+  /** 彼女の頭の位置（Unity 空間）。描画側の骨から渡す（壁のカメラが、頭が枠から出ないようにずらすのに使う）。 */
+  wallHead: (() => THREE.Vector3 | null) | null = null;
+  /** 画面の縦横比（既定 16:9）。 */
+  aspect: () => number = () => 16 / 9;
+  /** 馬乗りのカメラの選び方（顔が読める画を探す）。彼女の頭・腰と敵の体を渡して有効にする（描画側が骨を持っているため）。 */
+  mountCamera: MountCamera | null = null;
+  private mountCameraActive = false;
+  /** 壁押さえつけのカメラ（顔が読める固定のショット）。 */
+  readonly wallCamera: WallPinCamera;
+  private wallCameraActive = false;
+  private kneesReported = false;
+  /** 馬乗りの打撃音。 */
+  mountSfx: ((info: { zone: 'face'; left: boolean; damage: number }) => void) | null = null;
+  /** 馬乗りの拳から彼女の頭までの距離（描画側が毎フレーム設定する）。null なら当たり判定しない。 */
+  mountFistDistance: number | null = null;
+  /**
+   * 馬乗りの打撃の当たり判定を、描画側が姿勢を当てたあとに自分で呼ぶ（既定は update の中で前フレームの距離を使う）。
+   * Unity は LateUpdate で姿勢（Progress 1）を当ててから拳と頭の距離を測る。update の中で測ると 1 フレーム古い距離（進行 95%）で判定して、
+   * 60fps では全弾が外れた（実測: 打ち込みの最後で拳と頭が 0.30〜0.38m。基準は 0.20m 未満）。
+   */
+  mountStrikeExternal = false;
+  /** 馬乗りの打撃を判定する（拳から頭までの距離が分かっているときだけ）。 */
+  resolveMountStrike(): void {
+    if (this.mountFistDistance === null || !this.stats.isDown) return;
+    this.mount.lateUpdate(this.mountFistDistance, (this.mount.s.punches & 1) !== 0);
+  }
+  private readonly input = new SessionInputAdapter();
+  private readonly random: () => number;
+  /** 直近の HUD の表示内容。 */
+  hudView: HudView;
+
+  constructor(opts: GameSessionOptions = {}) {
+    const launch = opts.launch ?? LaunchOptions.current;
+    this.random = opts.random ?? Math.random;
+    const log = opts.log ?? (() => {});
+
+    this.stats = new PlayerStats<EnemyBrain>(launch);
+    this.motor = new PlayerMotor(this.stats);
+    this.motor.placeAt({ x: StartX, y: 0, z: 0 });
+    this.motor.log = log;
+
+    this.body.faceTowards = d => { if (d.lengthSq() > 1e-6) this.body.yaw = Math.atan2(d.x, d.z); };
+    this.grapple = new PlayerGrapple<EnemyBrain>(this.stats, this.body, { AnkleStandoff: 0.85, AnkleLimitSeconds: 1.6, AnkleMashInputs: 8 });
+
+    // 押さえつけが時間切れで解放された（Failed）: HUD に 1.5 秒だけ出す。
+    this.grapple.failed.on(() => this.hud.onGrappleReleased(this.grapple.kind));
+
+    this.camera = (opts.camera as (BeltLockCamera & { currentX: number }) | null | undefined) ?? {
+      currentX: StartX, gateMaxX: Infinity, gateMinX: -Infinity,
+      snapTo(x: number) { this.currentX = x; },
+      screenHalfWidth: () => 5,
+    };
+    this.lock = new BeltScreenLock(this.camera, this.motor, log);
+
+    const self = this;
+    this.encounter = new EncounterDirector({
+      now: () => this.time,
+      get player() { return self.body; },
+      camera: this.camera,
+      screenLock: this.lock,
+      heightOf: opts.heightOf,
+      log,
+    }, launch);
+
+    this.heightOfFn = opts.heightOf;
+    this.sites = opts.sites ?? Array.from({ length: 5 }, (_, k) => new PlainWallSite(StartX + 10 * k));
+    this.wall = new WallDirector<EnemyBrain>(this.grapple, {
+      enemies: () => this.enemies, sites: this.sites, motor: this.motor, random: this.random, log,
+      // 壁の腹パン・顔パンの被弾姿勢（PlayerGrapple.Wall の PlayHeldBellyPunch / PlayHeldFacePunch）。
+      animator: {
+        playHeldBellyPunch: (seconds, fatigue, impact) => this.heldAnim?.playBellyPunch(seconds, fatigue, impact, 0.14, false, false),
+        playHeldFacePunch: (seconds, push, strength) => this.heldAnim?.playFacePunch(seconds, push, strength, 0, false, false),
+      },
+    });
+
+    const world: EnemyWorld<EnemyBrain> = {
+      wall: this.wall,
+      // 馬乗りが占有している敵・引き起こし中の全員は、通常の AI（追跡・横回り・攻撃）を止める（Unity の GroundMountAttack.Owns）。
+      // 他の敵が横を歩き回ると、跨っている敵の位置が上書きされたり、抱え上げている二人の横をすり抜けたりする。
+      groundMountOwns: e => this.mount.attacker === (e as unknown) || this.haul.active,
+      beginWallPin: (captor, spot, yaw, normal, faceZ, site) => this.wall.beginWallPin(captor, spot, yaw, normal, faceZ, site),
+      target: this.body,
+      player: this.stats,
+      grapple: this.grapple,
+      group: this.group,
+      time: () => this.time,
+      random: this.random,
+      // 拳の狙い（EnemyBrain.PunchTarget）: 顔は頭の中心、腹は腰と胸のあいだ。骨が無ければ彼女の位置 + 高さ。
+      punchTarget: (zone, bias) => {
+        const b = this.rigBones;
+        const hips = b?.hips(), head = b?.head(), chest = b?.chest?.();
+        if (zone === PunchZone.Face && head) return head;
+        if (zone !== PunchZone.Face && hips && chest) return hips.clone().lerp(chest, Math.min(1, Math.max(0, bias)));
+        return this.body.position.clone().setY(this.body.position.y + (zone === PunchZone.Face ? 1.35 : 0.95));
+      },
+      // 拳の位置（EnemyFigure.Fist）。骨格が無ければ、狙いの座標を拳の位置にする（当たりを範囲だけで決める）。
+      fist: (e, left) => this.enemyFist?.(e as unknown as EnemyBrain, left)
+        ?? (world as { punchTarget?: (z: PunchZone, b: number) => THREE.Vector3 | null }).punchTarget?.((e as unknown as EnemyBrain).zone, (e as unknown as EnemyBrain).bodyTargetBias) ?? null,
+      log,
+      onDied: e => this.encounter.onDied(e),
+    };
+    const count = opts.enemyCount ?? 3;
+    for (let i = 0; i < count; i++) {
+      const b = new EnemyBrain(world, RyonaConfig.instance.Enemy, this.group);
+      b.name = String.fromCharCode(65 + i);
+      b.role = EnemyRole.Striker;
+      b.place(new THREE.Vector3(100 + i * 2, 0, 0), -Math.PI / 2);
+      b.registerGroup();
+      this.enemies.push(b);
+    }
+
+    this.combat = new PlayerCombat({
+      stats: this.stats, body: this.body, input: this.input, enemies: () => this.enemies, motor: this.motor, grapple: this.grapple, log,
+      // 骨格（拳の位置）が無い間は、体の前 0.6m・高さ 1.2m を拳の代わりにする（VRM が付いたら anim.rig の手の位置に替わる）。
+      attackOrigin: () => this.body.position.clone().addScaledVector(this.body.forward, 0.6).setY(this.body.position.y + 1.2),
+      anim: { ComboStep: -1, cancelAim() {}, aimAt() {} },
+    });
+
+    // 三人称カメラ（Unity の ThirdPersonCamera）。target は彼女の位置と向き（Unity 空間）。
+    const camWorld: CameraWorld = {
+      isDown: () => self.stats.isDown,
+      grappleKind: () => self.grapple.isGrappled ? self.grapple.kind : null,
+      hipsPosition: () => self.body.position.clone().setY(self.body.position.y + RyonaConfig.instance.Camera.DownPivotHeight),
+      project: opts.project,
+      fov: opts.fov,
+      sphereCast: opts.sphereCast,
+    };
+    this.cameraRig = new ThirdPersonCamera(this.body as CameraTarget, camWorld);
+    this.wallCamera = new WallPinCamera({
+      camera: this.cameraRig, head: () => this.wallHead?.() ?? null,
+      fov: () => this.cameraRig.world.fov?.get() ?? 32, aspect: () => this.aspect(),
+    });
+    this.cameraRig.gateMaxX = this.camera.gateMaxX;
+    this.cameraRig.gateMinX = this.camera.gateMinX;
+    this.cameraDirector = new CameraDirector(this.cameraRig, this.stats, this.combat);
+    this.cameraDirector.isHeldPunchCameraActive = () => this.heldPunch.isCameraActive;
+
+    // 馬乗り・引き起こし（Unity の GroundMountAttack / GroundHaulUp）。
+    // どちらも PlayerStats.groundMount を触るので、最後に統合した口を設定する。
+    const mountEnv = {
+      now: () => this.time,
+      targetRigReady: () => !!this.onRigReady?.() && this.enemies.some(e => e.canMountDownedPlayer),
+      // 馬乗り・引き起こしは、倒れた彼女の腰・頭の骨の位置へ寄る（Unity の TargetRig.Hips / Head）。骨が無い間は体の位置で代用する。
+      hips: () => this.rigBones?.hips() ?? this.body.position.clone().setY(this.body.position.y + 0.2),
+      head: () => this.rigBones?.head() ?? this.body.position.clone().setY(this.body.position.y + 0.2),
+      herRight: () => ({ x: Math.cos(this.body.yaw), z: -Math.sin(this.body.yaw) }),
+      isDown: () => this.stats.isDown,
+      isDead: () => this.stats.isDead,
+      isGettingUp: () => this.stats.isGettingUp,
+      downIsForward: () => this.stats.downIsForward,
+      getUpRequested: () => this.stats.getUpRequested,
+      requestGetUp: () => this.stats.requestGetUp(),
+      strugglePressed: () => false,
+      onPunch: (info: { zone: 'face'; left: boolean; damage: number }) => {
+        const enemy = this.mount.attacker as unknown as EnemyBrain | null;
+        if (!enemy) return;
+        const punch = AttackLibrary.light();
+        punch.flinch = 0;
+        this.stats.receiveHit(enemy.state, punch, { position: enemy.position, brain: enemy });
+        this.mountSfx?.(info);
+      },
+      onEnd: () => {},
+    };
+    const haulEnv = {
+      targetRigReady: () => !!this.onRigReady?.(),
+      hips: () => mountEnv.hips(),
+      head: () => mountEnv.head(),
+      isDead: () => this.stats.isDead,
+      isDown: () => this.stats.isDown,
+      isGettingUp: () => this.stats.isGettingUp,
+      getUpRequested: () => this.stats.getUpRequested,
+      strugglePressed: () => false,
+      downIsForward: () => this.stats.downIsForward,
+      camera: { requestCinematicShot: (pos: THREE.Vector3, target: THREE.Vector3, cut?: boolean, fov?: number, sharp?: number) => this.cameraRig.requestCinematicShot(pos, target, cut, fov, sharp) },
+      attackerHead: () => (this.haul.attacker ? this.enemyHead?.(this.haul.attacker as unknown as EnemyBrain) ?? null : null),
+      attackerChest: () => (this.haul.attacker ? this.enemyChest?.(this.haul.attacker as unknown as EnemyBrain) ?? null : null),
+      herRoot: () => ({ x: this.body.position.x, z: this.body.position.z, forwardX: Math.sin(this.body.yaw), forwardZ: Math.cos(this.body.yaw) }),
+      onBegin: () => {},
+      onEnd: () => {},
+    };
+    this.mount = new GroundMountController(this.stats, mountEnv);
+    this.haul = new GroundHaulController(this.stats, haulEnv);
+    const controller = this;
+    this.stats.groundMount = {
+      get blocksGetUp() { return controller.groundMountBlocks(); },
+      resetKnockdown() { controller.mount.resetKnockdown(); controller.haul.resetForKnockdown(); },
+    };
+
+    // 背後拘束の腹パン演出（HeldBellyPunchDirector）。位置合わせコルーチンはここで進める。
+    const punchCoroutines = new Coroutines();
+    let hitTimeout = 0;
+    const selfPunch = this;
+    this.heldPunch = new HeldBellyPunchDirector({
+      dt: () => 1 / 60,
+      time: () => selfPunch.time,
+      log,
+      extendHitTimeout: (seconds: number) => { hitTimeout = Math.max(hitTimeout, seconds); },
+      enemies: () => selfPunch.enemies,
+      stats: this.stats,
+      random: this.random,
+      tryChain: () => {
+        const handOff = new GrappleHandOff({ enemies: () => selfPunch.enemies, random: this.random });
+        if (!handOff.decideAfterCombo(this.grapple.captor as EnemyBrain, this.grapple)) return false;
+        return handOff.tryChain(this.grapple);
+      },
+      // 引き渡しは、カメラが演出の寄りから通常へ戻るのを待つ（C# の UpdateHandOff: IsFocusing / EffectDistanceScale ≠ 1 / EffectPivotOffset ≠ 0）。
+      isCameraFocusing: () => this.cameraRig.isFocusing || Math.abs(this.cameraRig.effectDistanceScale - 1) > 1e-3 || Math.abs(this.cameraRig.effectPivotOffset) > 1e-3,
+      coroutines: punchCoroutines,
+      cameraOnHerRight: () => false,
+      tryOrderFinisherAttack: zone => {
+        const puncher = selfPunch.enemies.find(e => e.isAlive && e !== selfPunch.grapple.captor);
+        if (!puncher) return false;
+        return beginOrderedAttack(puncher, zone, false, true, 5, false, 0.24, {
+          dt: () => 1 / 60, time: () => selfPunch.time, log,
+          extendHitTimeout: (seconds: number) => { hitTimeout = Math.max(hitTimeout, seconds); },
+        });
+      },
+      anim: () => this.heldAnim,
+      setFinisherHoist: on => this.heldAnim?.setFinisherHoist(on),
+      setFinisherBuckle: (seconds, depth) => this.heldAnim?.setFinisherBuckle(seconds, depth),
+      beginCaptorEvade: (distance, seconds) => (this.grapple.captor as unknown as EnemyBrain | null)?.beginEvade(distance, seconds),
+      forceDownForFinisher: (zone, distance, height) => {
+        this.stats.clearHeldBellyDamage();
+        this.stats.forceDown({
+          seconds: 2.0, reason: zone === PunchZone.Face ? 'held-face-finisher' : 'held-belly-finisher',
+          launchDistance: distance, launchHeight: height, forward: false,
+        });
+      },
+      holdCamera: () => {},
+      onFinisherImpact: zone => { log?.(`[HeldPunch] finisher hit ${zone}`); },
+    });
+    this.grapple.started.on(() => this.heldPunch.onGrappleStarted(this.grapple));
+    this.grapple.heldThrowLanded.on(attacker => this.heldPunch.onHeldThrowLanded(attacker as unknown as EnemyBrain));
+    this.grapple.released.on(() => this.heldPunch.onGrappleEnded());
+    // タッグパンチの命中を演出へ渡す（EnemyBrain.Strike → PlayerStats.ReceiveHit のあとに来る）。
+    this.stats.hitReceived.on(result => {
+      const zone = this.stats.lastHitZone;
+      if (zone === undefined || zone === null) return;
+      if (this.heldPunch.currentPhase === HeldPunchPhase.Finisher || this.heldPunch.currentPhase === HeldPunchPhase.FinisherDodge) {
+        this.heldPunch.onFinisherHit(zone);
+      } else {
+        this.heldPunch.onHit(zone);
+      }
+      void result;
+    });
+    void hitTimeout;
+
+    this.encounter.start(this.enemies);
+    this.hudView = this.hud.update(this.hudSnapshot(), 0);
+  }
+
+  get now(): number { return this.time; }
+
+  /** 馬乗りのカメラを有効にする。head / hips は彼女の骨、figures は顔を隠しうる敵の体（FaceVisibility の遮蔽判定）。 */
+  attachMountCamera(deps: Pick<MountCameraDeps, 'head' | 'hips' | 'figures' | 'nearClip'>): MountCamera {
+    this.mountCamera = new MountCamera({ camera: this.cameraRig, now: () => this.time, ...deps });
+    return this.mountCamera;
+  }
+
+  /** 馬乗りか引き起こしが彼女の起き上がりを止めているか。 */
+  groundMountBlocks(): boolean {
+    const m = this.mount.s;
+    const h = this.haul.s;
+    return (m.attackerPresent && m.stage >= 3) || (h.active && h.stage >= 2);
+  }
+
+  /** 1 フレーム進める。dt は秒。 */
+  update(dt: number, input: SessionInput = {}): HudView {
+    this.time += dt;
+
+    this.stats.update(dt, { strugglePressed: input.struggle, moveSqrMagnitude: (input.moveX ?? 0) ** 2 });
+    // 馬乗り・引き起こしは「リグが準備できている倒れた彼女」に対してだけ始まる。
+    if (this.stats.isDown && !this.stats.isDead) {
+      const candidates = this.enemies.filter(e => e.isAlive && e.isActiveAndEnabled && e.canMountDownedPlayer);
+      // 引き起こし中は馬乗りの検索をしない（Unity: GroundMountAttack の検索条件 !Haul.Active）。両方が同じ敵にかかると、引き起こしの姿勢が勝つ。
+      if (!this.haul.active || this.mount.active) this.mount.update(dt, candidates as MountAttacker[]);
+      if (!this.haul.active && this.mount.active === false) {
+        const hauler = candidates.find(e => this.haul.shouldHaul(e as HaulAttacker));
+        if (hauler) this.haul.begin(hauler as HaulAttacker);
+      }
+      this.haul.update(dt);
+      // 打撃の当たり判定（拳から頭までの距離は描画側の骨が分かったときに渡す）。
+      if (!this.mountStrikeExternal) this.resolveMountStrike();
+    }
+    // 掴まれている間は、掴みが体を動かす（引き寄せ・押し出し）ので、body の位置が正。モーターへ書き戻す。
+    this.syncBody();
+    this.grapple.update(dt, this.time, !!input.struggle);
+    this.wall.update(dt);
+    // 敵（EnemyBrain）が膝を打ち切ったことを WallDirector へ伝える（C# の OnWallKneesFinished に相当する結線）。
+    // これが無いと膝待ちのタイムアウト（30 秒）まで二人目が呼ばれず、二人がかりが始まる前に拘束時間が切れる。
+    const ws = this.grapple.session;
+    if (ws.isWall && ws.stage === WallStage.Held) {
+      if (!this.kneesReported && this.grapple.kneeCount >= CombatConstants.PinKneeCount) {
+        this.kneesReported = true;
+        this.wall.onWallKneesFinished();
+      }
+    } else {
+      this.kneesReported = false;
+    }
+    if (this.grapple.isGrappled) {
+      const b = this.body.position;
+      this.motor.position.x = b.x; this.motor.position.y = b.y; this.motor.position.z = b.z;
+    }
+
+    this.heldPunch.update(dt, this.grapple);
+    this.driveHeldPunchCamera();
+    this.driveLanePinCamera(dt);
+    this.input.light = !!input.light;
+    this.input.heavy = !!input.heavy;
+    this.input.brk = !!input.brk;
+    this.combat.update(dt, this.time);
+    this.motor.update(dt, { moveX: input.moveX ?? 0 });
+    this.syncBody();
+
+    for (const e of this.enemies) e.update(dt);
+    for (const e of this.enemies) e.lateUpdate(dt);
+
+    this.encounter.update(dt);
+    this.lock.lateUpdate();
+
+    this.hudView = this.hud.update(this.hudSnapshot(), dt, !!input.restart);
+    if (this.hudView.restoreRequested) this.stats.restoreAll();
+
+    // カメラはLateUpdate（Unity と同じく、全ての状態が決まったあとに構図を決める）。
+    this.cameraRig.gateMaxX = this.camera.gateMaxX;
+    this.cameraRig.gateMinX = this.camera.gateMinX;
+    const frame: CameraFrame = {
+      deltaTime: dt,
+      unscaledDeltaTime: input.unscaledDeltaTime ?? dt,
+      time: this.time,
+      scroll: input.scroll,
+      look: input.look,
+    };
+    // 壁押さえつけ中は、顔が読める固定のショットを要求する（Unity の PinHoldPose.LateUpdate のカメラ部分）。
+    const wsn = this.grapple.session;
+    if (wsn.isWall && this.grapple.captor) {
+      const captor = this.grapple.captor as unknown as EnemyBrain;
+      const assist = (wsn.assist ?? null) as unknown as EnemyBrain | null;
+      this.wallCamera.update({
+        isWallTransition: wsn.isWallTransition, isWallToss: wsn.isWallToss, wallPhase: wsn.stage,
+        wallPhaseProgress: wsn.stageProgress, wallSlideWeight: wsn.wallSlideWeight, wallTossLower: wsn.wallTossLower,
+        wallFaceZ: this.wall.wallFaceZ, kneePulse: this.grapple.kneePulse, wallEntranceLook: this.wall.wallEntranceLook,
+        wallSplitWeight: wsn.splitWeight, wallSplitWeightR: wsn.splitWeightR, wallGangWeight: wsn.gangWeight,
+        wallSplitCameraPushTarget: this.wall.wallSplitCameraPushTarget,
+      }, this.body.position, this.body.forward, captor.position, this.heightOfFn?.(captor as unknown as EnemyBrain) ?? 1.75, assist ? assist.position : null, assist, input.unscaledDeltaTime ?? dt);
+      this.wallCameraActive = true;
+    } else if (this.wallCameraActive) {
+      this.wallCamera.reset();
+      this.wallCameraActive = false;
+    }
+    // 馬乗り中は、顔が読める画を選んで固定する（Unity の GroundMountAttack.LateUpdate）。cameraRig.update の前に要求する。
+    if (this.mountCamera) {
+      const m = this.mount.s;
+      const mounting = this.stats.isDown && !this.stats.isDead && this.mount.active;
+      if (mounting) {
+        m.downIsForward = this.stats.downIsForward;
+        this.mountCamera.update(m.stage, mountProgress(m), mountFear(m), m.downIsForward, null, input.unscaledDeltaTime ?? dt);
+        this.mountCameraActive = true;
+      } else if (this.mountCameraActive) {
+        this.mountCamera.reset();
+        this.mountCameraActive = false;
+      }
+    }
+    this.cameraRig.update(frame);
+    return this.hudView;
+  }
+
+  /** 腹パンの連撃・トドメ・崩れのあいだ、顔と上半身へ寄った構図を毎フレーム保つ（C# の HoldFraming / ApplyCollapseCamera）。 */
+  private driveHeldPunchCamera(): void {
+    const hp = this.heldPunch;
+    if (!hp.isCameraActive) return;
+    const input = {
+      zone: hp.comboZone, herX: this.stats.position.x, facingX: this.stats.forward.x,
+      impactPulse: hp.impactPulse, finisherShotBlend: hp.finisherShotBlend,
+      pose: this.heldPunchPose?.() ?? { bodyFold: 0, bodyFatigue: 0, bodyLift: 0, bodyDangle: 0, finisherHoist: 0 },
+    };
+    const c = this.heldPunchCamera;
+    const seconds = hp.currentPhase === HeldPunchPhase.Collapse ? 2.4 : 0.5;
+    this.cameraRig.holdFocus(c.shotDistanceScale(input), c.shotPivot(input), c.focusX(input), seconds, c.shotPitch(input), c.focusYaw(input));
+  }
+
+  /** レーンの押さえつけ（壁以外）のあいだ、彼女を画の端へずらした寄りと、膝の間の斜め前の固定ショットを保つ（PinHoldPose のカメラ）。 */
+  private driveLanePinCamera(dt: number): void {
+    const g = this.grapple;
+    const captor = g.captor as unknown as EnemyBrain | null;
+    const active = g.isGrappled && g.kind === GrappleKind.Pin && !g.isWallPin && !!captor && captor.isPinning && !this.heldPunch.isCameraActive;
+    if (!active) {
+      if (this.lanePinActive) { this.lanePinCamera?.reset(); this.lanePinActive = false; }
+      return;
+    }
+    this.lanePinActive = true;
+    this.lanePinCamera ??= new LanePinCamera(this.cameraRig);
+    this.lanePinCamera.update(dt, {
+      herPos: new THREE.Vector3(this.stats.position.x, this.stats.position.y, this.stats.position.z),
+      herForward: new THREE.Vector3(this.stats.forward.x, this.stats.forward.y, this.stats.forward.z), himPos: captor!.pos,
+      kneePulse: g.kneePulse, isPreparingHandOff: g.isPreparingPinHandOff,
+    });
+  }
+
+  private syncBody(): void {
+    const p = this.motor.position;
+    this.body.position.set(p.x, p.y, p.z);
+    // ベルトの向きは motor が持つ（左右の入力で ±X）。
+    if (this.motor.beltFacing && !this.grapple.isGrappled) this.body.yaw = this.motor.laneFacingSign >= 0 ? Math.PI / 2 : -Math.PI / 2;
+    this.body.forward.set(Math.sin(this.body.yaw), 0, Math.cos(this.body.yaw));
+    // PlayerStats の位置と向き（腹パンの発注が「正面寄りの敵」を探す・被弾の向き・ノックバックが読む）。同期しないと原点・+Z のままになる。
+    this.stats.position = { x: p.x, y: p.y, z: p.z };
+    this.stats.forward = { x: this.body.forward.x, y: 0, z: this.body.forward.z };
+  }
+
+  /** 距離が最も近い、生きている敵。 */
+  nearestEnemy(): EnemyBrain | null {
+    let best: EnemyBrain | null = null;
+    let bestD = Infinity;
+    for (const e of this.enemies) {
+      if (!e.isAlive) continue;
+      const d = e.position.distanceTo(this.body.position);
+      if (d < bestD) { bestD = d; best = e; }
+    }
+    return best;
+  }
+
+  private hudSnapshot(): HudSnapshot {
+    const s = this.stats;
+    const enemy = this.nearestEnemy();
+    const e = this.encounter;
+    const g = this.grapple;
+    return {
+      player: {
+        hp: s.state.hp, maxHp: s.state.maxHp, flinch: s.state.flinch, heldBellyDamage: s.heldBellyDamage, hasHeldBellyDown: s.hasHeldBellyDown,
+        isDown: s.isDown, isDead: s.isDead, godMode: s.godMode, isStunned: s.isStunned,
+      },
+      enemy: enemy ? { hp: enemy.state.hp, maxHp: enemy.state.maxHp, phase: enemy.phase as EnemyPhase } : null,
+      grapple: {
+        isGrappled: g.isGrappled, isHandingOff: g.isHandingOff, kind: g.kind, isWallPin: g.isWallPin, progress: g.progress,
+        requiredInputs: g.requiredInputs, inputCount: g.inputCount, isStruggleSuppressed: g.isStruggleSuppressed,
+        isWallTransition: g.session.isWallTransition, wallPhase: g.session.stage, frontEscapeRemaining: g.frontEscapeRemaining,
+        isPreparingPinHandOff: g.isPreparingPinHandOff, isWallGangActive: g.session.gangActive, wallGangHits: g.session.gangHits,
+        wallGangTotal: g.session.gangTotal, isWallSplitActive: g.session.isSplitActive, wallSplitHits: 0, wallPauseRemaining: 0,
+        isWallSequenceActive: false, hasTimeLimit: g.hasTimeLimit, remaining: g.remaining,
+      },
+      mount: null,
+      bellyPunch: null,
+      encounter: {
+        kills: e.kills, alive: e.alive, wave: e.wave, cleared: e.cleared, arenaMovingNext: e.arenaMovingNext, nextWaveRemaining: e.nextWaveRemaining,
+        stageCleared: e.stageCleared, clearTimeSeconds: e.clearTimeSeconds, bestClearSeconds: e.bestClearSeconds,
+      },
+      screenLocked: this.lock.isLocked,
+      lockRoom: this.lock.isLocked ? this.motor.forwardLimitX - this.motor.position.x : null,
+      wrist: null,
+      unscaledTime: this.time,
+    };
+  }
+}
+
+export type { CombatState, AttackData };

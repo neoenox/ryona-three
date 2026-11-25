@@ -1,0 +1,35 @@
+{
+  "Camera": {
+    "PivotOffset": {
+      "x": 0,
+      "y": 1.45,
+      "z": 0
+    },
+    "Distance": 5.2,
+    "BearHugDistanceScale": 1.32,
+    "MinDistance": 1.2,
+    "MaxDistance": 6,
+    "MouseSensitivity": 2.2,
+    "MinPitch": -15,
+    "MaxPitch": 60,
+    "FollowSharpness": 16,
+    "BeltMode": 1,
+    "BeltMinZoomDistance": 3.8,
+    "BeltCloseUpMinDistance": 0.82,
+    "BeltPitch": 14,
+    "BeltYaw": 0,
+    "BeltPivotHeight": 0.86,
+    "BeltLookAhead": 1.8,
+    "BeltFollowSharpness": 8,
+    "DownFollowSharpness": 16,
+    "BeltMinX": -16,
+    "BeltMaxX": 34,
+    "BeltDeadZone": 1,
+    "EffectDecay": 4,
+    "DownPivotHeight": 0.45,
+    "DownDistanceScale": 0.85,
+    "DownBlendSeconds": 0.45,
+    "DownYawBias": 0,
+    "DownPitchBias": 20
+  }
+}
