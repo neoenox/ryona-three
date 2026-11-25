@@ -1280,7 +1280,7 @@ HoldPose 群のうち小さい 3 つ（`AnkleHoldPose` 65 行 / `WallKneeStrikeP
   - 馬乗りの打撃の当たりは、表示のコマ（このページの描画は約 5fps に落ちる）が荒いと、打ち込みの終わりの 1 コマ前の拳の位置を読むため当たらないことがある（描画のあとに次の `update` が拘束を読む順序は 60fps なら 1/60 秒のずれ）。60fps での当たりの確認は未。
   - うつ伏せで倒れたときの画（ロール）、引き起こし（`haul`）、ベルトの三人称カメラの静止コマは未確認。
   - 馬乗りのカメラの候補は、全て不採用で退避先（`mountFallback`）を使った（可視率 1.00・顔の向き 58° で読める画）。通常の採用の画になる条件は未確認。
-  - `PinHoldPose` のレーンの押さえつけのカメラ（`HoldFocus`）、`OverheadHoldPose` / `WallAssistPose` の呼び出しは未。
+  - `PinHoldPose` のレーンの押さえつけのカメラ（`HoldFocus`）、`OverheadHoldPose` / `WallAssistPose` の呼び出しは未。（**2026-11-26 訂正**: `OverheadHoldPose` / `WallAssistPose` は結線済み: `src/game/enemyFigureRunner.ts:349`（`solveOverheadHold`）・`:356`（`solveWallAssist`）を、壁拘束の間は毎フレーム呼ぶ（runner は `gameMain.ts` の frame から `f.runner.update`）。）
 - **確認**: `npx tsc --noEmit`（エラーなし）/ `npx vitest run`（78 ファイル・1225 件）/ `npx vite build` すべて通過。Unity 側 `git status --porcelain` は空のまま。
 
 ### ゲーム側 64 段目: 引き起こし・ロール・三人称カメラを画で確かめる（2026-11-24）
@@ -1302,7 +1302,7 @@ HoldPose 群のうち小さい 3 つ（`AnkleHoldPose` 65 行 / `WallKneeStrikeP
   引き起こしは、敵が彼女の頭の向こうで抱え、彼女が上体を起こされる。ロールは、うつ伏せの彼女が仰向けへ返り、敵が腰に跨る。ベルトのカメラは彼女を横から映し、敵と向き合う。どれも描画は壊れていない（コンソールのエラーは、404 の資源が 1 件: 声の素材の読み込み）。
 - **まだ見ていない・まだ違う**:
   - **Unity 版の `Verify/preview` の sheet.png（`wallsplit-*` / `bellybody-*` / `haul-*`）との並べた見比べ**は、全場面でまだ。ここまでの確認は、スパイク側の静止コマと可視率の数値だけ。
-  - 引き起こしの `KeepHeadsApart`（敵の頭・胸が彼女の頭に埋まらないよう押し下げる）、`GrabHand` / `PullAnchor`（髪を掴む手・手首を引く先）は未（敵の腕が彼女の脇の下へ入る `HaulUpPose` は結線済み）。
+  - 引き起こしの `KeepHeadsApart`（敵の頭・胸が彼女の頭に埋まらないよう押し下げる）、`GrabHand` / `PullAnchor`（髪を掴む手・手首を引く先）は未（敵の腕が彼女の脇の下へ入る `HaulUpPose` は結線済み）。（**2026-11-26 訂正**: `KeepHeadsApart` は実装・結線済み: `src/game/feel/groundHaulController.ts:174`、呼び出し `:307`（下の 1318 行）。`GrabHand` / `PullAnchor` は移さないと決定（下の「GrabHand / PullAnchor / EnemyShoulder」の行。`groundHaul.ts:150` の `pullAnchorOffset` は未使用）。）
   - 馬乗りの打撃の当たりを 60fps で確かめていない（このページの描画は約 5fps に落ちる）。
   - 声の素材の 404（`public/voice/`）の原因は未調査。
 - **確認**: `npx tsc --noEmit`（エラーなし）/ `npx vitest run`（79 ファイル・1234 件）/ `npx vite build` すべて通過。Unity 側 `git status --porcelain` は空のまま。
@@ -1317,7 +1317,7 @@ Unity 版の `Verify/preview/wallsplit-20261123-144832/sheet.png`（壁拘束の
 - **404 の原因**: 声の素材ではなく `/favicon.ico`（ブラウザが既定で要求する）だった。`index.html` に空の `<link rel="icon" href="data:,">` を入れて消した。声（`hurt_small` / `hurt_large` / `hurt_belly`）は最初のキー入力で 3 本とも読み込まれる（`hasClip` で確認）。
 - **引き起こしの間合い（`KeepHeadsApart`）**: 抱え直し（Haul）の間、敵の頭・胸が彼女の頭に `MinHeadGap` 0.32m / `MinChestGap` 0.34m まで近づいたら、敵を水平に押し下げる。押し下げは敵の真後ろへ、上限は仰向け 0.45m・うつ伏せ 0.22m（腕が伸び切らないため）。離れたら 1.5/s で戻す。`GameSession.enemyChest` で敵の胸を渡す。テスト 4 件。
 - **呼吸（`IdlePose`）**: 胸の局所回転へ `sin(time × 1.15) × 0.9°` の X 軸回転を、姿勢のあとに毎フレーム掛ける（`src/rig/idlePose.ts`）。テスト 3 件。腕下ろしは `PoseIdle` が作る。
-- **まだ**: 引き起こしの髪を掴む手・手首を引く先（`GrabHand` / `PullAnchor`）、`OverheadHoldPose` / `WallAssistPose` の呼び出し（壁の二体目の腕は、画ではつかんでいるように見えるが、呼び出しの実装は `rig/` の式を使う形のまま）、レーンの押さえつけのカメラ、馬乗りの打撃の 60fps での確認、（敵の VRM は Unity にも無い任意機能なので対象外、2026-11-25 訂正）。
+- **まだ**: 引き起こしの髪を掴む手・手首を引く先（`GrabHand` / `PullAnchor`）、`OverheadHoldPose` / `WallAssistPose` の呼び出し（壁の二体目の腕は、画ではつかんでいるように見えるが、呼び出しの実装は `rig/` の式を使う形のまま）、レーンの押さえつけのカメラ、馬乗りの打撃の 60fps での確認、（敵の VRM は Unity にも無い任意機能なので対象外、2026-11-25 訂正）。（**2026-11-26 訂正**: `GrabHand` / `PullAnchor` は移さないと決定（下の「GrabHand / PullAnchor / EnemyShoulder」の行。`groundHaul.ts:150` の `pullAnchorOffset` は未使用）。`OverheadHoldPose` / `WallAssistPose` は結線済み: `src/game/enemyFigureRunner.ts:349`（`solveOverheadHold`）・`:356`（`solveWallAssist`）を、壁拘束の間は毎フレーム呼ぶ（runner は `gameMain.ts` の frame から `f.runner.update`）。）
 - **確認**: `npx tsc --noEmit`（エラーなし）/ `npx vitest run`（80 ファイル・1241 件）/ `npx vite build` すべて通過。Unity 側 `git status --porcelain` は空のまま。
 
 ### ゲーム側 66 段目: 引き起こしの sheet.png と見比べて、敵の体の使い方（BuildHaulPose）を移す（2026-11-24）
@@ -1327,7 +1327,7 @@ Unity 版の `Verify/preview/haulprone-20261122-220539/sheet.png`（うつ伏せ
 - **見比べて見つけた差（直した）**: Unity は、起こしている敵が**膝を落としてかがみ**（彼女の上体の脇で片膝をついて）、立ちながら後ろへ反って引き上げる。スパイクは敵が**棒立ち**のまま腕だけ伸ばしていた。`EnemyFigure.Step.cs` の `BuildHaulPose`（Crouch / Lean / EmbraceWeight から腰・脚・上体を作る）が未移植だった。`buildHaulPose`（`enemyFigureHoldPose.ts`）に移し、`EnemyFigureRunner` が、起こしている敵（`Grab` 以降）の姿勢に重ねる。値: かがみ 1 で腰 −0.55m・上体 −68°・頭 −20°・膝 120° / 100°・脚 −60° / +20°、抱え直しで上体 +30°・頭 +12°、引くとき上体 +22°・腰 −0.06m・膝 +18°・脚 −14° / +10°。テスト 3 件。
 - **直したあとの静止コマ**: うつ伏せの引き起こし（持ち上がり 0.43）で、敵が彼女の脇で片膝をついてかがみ、彼女は両手を床につく。Unity の #30〜#45 と同じ形。顔は床の横を向く（顔の向き 99°、うつ伏せの仕様で、Unity の注記どおり「顔は床の横を向く」）。仰向けの引き起こし（64 段目）は顔の可視率 1.00・向き 13°。
 - **`GrabHand` / `PullAnchor` / `EnemyShoulder`**: Unity 側のランタイム全体を grep したところ、`GroundHaulUp.cs` の中でしか使われていない（姿勢や他のクラスが読まない）。見た目に効かないので移さない。
-- **まだ**: 腹パン（`bellybody-*`）の sheet.png との見比べ、`OverheadHoldPose` / `WallAssistPose` の呼び出し、レーンの押さえつけのカメラ、馬乗りの打撃の 60fps での確認、（敵の VRM は Unity にも無い任意機能なので対象外、2026-11-25 訂正）。
+- **まだ**: 腹パン（`bellybody-*`）の sheet.png との見比べ、`OverheadHoldPose` / `WallAssistPose` の呼び出し、レーンの押さえつけのカメラ、馬乗りの打撃の 60fps での確認、（敵の VRM は Unity にも無い任意機能なので対象外、2026-11-25 訂正）。（**2026-11-26 訂正**: `OverheadHoldPose` / `WallAssistPose` は結線済み: `src/game/enemyFigureRunner.ts:349`（`solveOverheadHold`）・`:356`（`solveWallAssist`）を、壁拘束の間は毎フレーム呼ぶ（runner は `gameMain.ts` の frame から `f.runner.update`）。）
 - **確認**: `npx tsc --noEmit`（エラーなし）/ `npx vitest run`（80 ファイル・1244 件）/ `npx vite build` すべて通過。Unity 側 `git status --porcelain` は空のまま。
 
 ### ゲーム側 67 段目: 腹パンの連撃が一発も当たっていなかったのを直す（2026-11-24）
@@ -1349,7 +1349,7 @@ Unity 版の `Verify/preview/bellybody-20261123-142205/sheet.png`（背後拘束
 - **腹パンのトドメの静止画（67 段目の続き）**: ブラウザ（`?game&nowallpin`、背後の掴みを `J` で抜けて Back にする）で、顔パンの 5 発 → トドメの段階（Finisher、約 20 フレームで終わる）まで例外なく通り、ダウンまで至る。トドメの 8 フレーム目の静止コマ: カメラは全身ショットへ引き始め（`finisherShotBlend` 0.33）、拘束役が彼女を抱え、顔は画面内で遮られない（可視率 1.00）。ただし顔の向きは 89°、大きさ 0.09 で、`readable`（60° 以内）は偽。Unity の bellybody の sheet でも、命中・トドメの瞬間は顔が下を向く（#75 など）ので、同じ傾向だが、**Unity と同じ画かどうかの厳密な見比べはしていない**。引き渡し（HandOffWait → 次の敵が拘束を引き継ぐ）も、ブラウザで確認した（引き渡しの抽選は `GameSession.random` を 0 にして通した）: 拘束役が B → C に交代し、`isHandingOff` が立つ。確認で見つけた差を直した: Unity の `UpdateHandOff` は、カメラが演出の寄りから通常へ戻る（`IsFocusing` でなく、`EffectDistanceScale` が 1、`EffectPivotOffset` が 0）のを待つが、TS は `isCameraFocusing` が常に偽で待っていなかった。直前（寄りの途中）に引き渡すと、拘束役の体が顔を隠した（静止コマで顔の可視率 0.20、遮蔽は B）。`GameSession` で、カメラの `isFocusing` / 距離倍率 / ピボットの偏りから判定するようにした。直したあとの引き渡しは、待機 4 フレームで進み、顔の可視率 1.00。引き渡しの抽選は乱数次第で、成功しない回（そのままトドメへ進む）もある。
 - **馬乗りの打撃の 60fps での確認（67 段目の続き）**: ブラウザで、倒した彼女（`forceDown`）の近くへ敵 A を置いて、`?game&nowallpin`・1/60 秒刻みで測った。**最初は全弾が外れていた**（4 発とも拳と頭の距離が打ち込みの終わりで 0.25〜0.38m、基準は 0.20m 未満）。原因は 2 つ。(1) 馬乗りと引き起こしが**同じ敵に同時にかかっていた**: `GameSession` は引き起こしを別に判定し、馬乗りの検索は引き起こし中でも走ったので、引き起こしの姿勢（`solveHaulUp`）が先に勝って馬乗りの腕が動かなかった。Unity は馬乗りの検索条件が `!Haul.Active`。`GameSession` で、引き起こし中は馬乗りの検索を止めた（テスト 1 件を足し、先に再現を確認した）。(2) 打撃の判定を `update` の中で前フレームの距離（進行 95%）で行っていた。Unity は LateUpdate で姿勢（進行 1.0）を当ててから測る。`GameSession.mountStrikeExternal` / `resolveMountStrike()` を足し、`gameMain.ts` が姿勢のあと同じフレームの距離で判定する。直したあとは、4 発とも命中（拳と頭 0.128〜0.156m、体力 100 → 92 → 84 → 76 → 68）。`mountCameraSession.test.ts` は同時にかかる不具合に頼っていたので、引き起こしの抽選を切る形に直した。なお、馬乗りの腕の向き（`aimMountArm` の `lookAt`）は疑って反転してみたが距離が変わらず、元に戻した（原因ではなかった）。引き起こしが選ばれる回（乱数）では、馬乗りは始まらず引き起こしになる（Unity と同じ）。
 - **検証用の口**: `gameMain.ts` に `__manualFrames` と `__game.step(dt)` を足した（描画込みで 1 フレームずつ進める。ペインの rAF が遅くて実時間では測れなかったため）。
-- **まだ**: 引き渡し・トドメのブラウザでの画（静止コマ）、`OverheadHoldPose` / `WallAssistPose` の呼び出し、レーンの押さえつけのカメラ、馬乗りの打撃の 60fps での確認、（敵の VRM は Unity にも無い任意機能なので対象外、2026-11-25 訂正）。
+- **まだ**: 引き渡し・トドメのブラウザでの画（静止コマ）、`OverheadHoldPose` / `WallAssistPose` の呼び出し、レーンの押さえつけのカメラ、馬乗りの打撃の 60fps での確認、（敵の VRM は Unity にも無い任意機能なので対象外、2026-11-25 訂正）。（**2026-11-26 訂正**: `OverheadHoldPose` / `WallAssistPose` は結線済み: `src/game/enemyFigureRunner.ts:349`（`solveOverheadHold`）・`:356`（`solveWallAssist`）を、壁拘束の間は毎フレーム呼ぶ（runner は `gameMain.ts` の frame から `f.runner.update`）。）
 - **確認**: `npx tsc --noEmit`（エラーなし）/ `npx vitest run`（82 ファイル・1274 件）/ `npx vite build` すべて通過。Unity 側（ryona-action）は、こちらからは書いていない。ただし 2026-11-25 の時点で、Unity のテスト実行が作ったとみられる未追跡ファイル（`MioPrototype/Assets/InitTestScene*.unity` と `.meta`、`.commandcode/`。計 53 行）が増えていた（追跡中のファイルの変更は無し）。
 
 ### 現在の確認結果（67 段目まで）
