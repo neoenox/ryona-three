@@ -21,7 +21,8 @@ const setupBackGrab = (args) => {
   const e = s.enemies[0];
   e.resetForMotionPreview();
   window.__cap.placeBack(e, s, 0.34); // CombatConstants.BackGrabStandoff
-  window.__cap.freezeOthers(s);
+  // ほかの敵は固定しない。殴り役は腹パンの演出が拘束役以外から選ぶので、固定すると（isHandOffLocked で除外）
+  // 1 発も殴られない（900 フレームで顔パン 0 発・readable 0 だった）。Unity の GrappleTestDriver も固定しない。
   s.heldPunch.settings.facePunchChance = args.facePunch ? 1 : 0;
   const ok = e.forceStartBackGrab(0); // GrappleKind.Back
   return { ok, grappled: s.grapple.isGrappled, kind: s.grapple.kind, facePunchChance: s.heldPunch.settings.facePunchChance };
