@@ -28,7 +28,7 @@
 
 - spike の canvas は CSS で `transform: scaleX(-1)` されている（three.js の右手系で +X が画面左になるのを、
   Unity と同じ「+X が右」に戻すため）。`page.screenshot` は CSS 適用後の画を撮るので、**出力 PNG は Unity と同じ向き**。
-- spike の HUD（`#hud`）は、いまの `index.html` の重なり順では canvas の下に隠れて写らない。
+- spike の HUD（`#hud`）は、2026-11-26 に `index.html` で z-index: 4 を付けて写るようになった（それまでは canvas の下に隠れていた。`m3-seed12345-v4` の撮影は写っていない版）。
   Unity の `f_*.png` は左上にデバッグ表示（モーション確認メニュー）を含む。
   そのため **画面左上の文字は比較対象外**とし、モーション監査では画像全体の平均差だけを見る
   （静止した UI はフレーム間差分にほぼ寄与しない）。
@@ -179,7 +179,7 @@ Unity の `-motionseq=1..10` は `MotionShortcut.cs` の Entries 1〜10:
 - **ページ読み込み直後の 1 フレーム**: `frame()` が 1 回走る（最大 1/20 秒）。`capture.json` の `t` を正とする。
 - **描画**: spike は WebGL の three.js、Unity は URP。ライティング・影・ポスト処理・背景・敵モデルが違う。
   画素の完全一致は最初から期待しない。
-- **HUD**: spike は写らない（canvas の下）。Unity は左上にデバッグ表示。比較対象外。
+- **HUD**: spike も Unity も左上に出る（spike は 2026-11-26 から）。表示内容が違うので比較対象外。
 - **Unity の撮影時刻**: Unity は実時間で撮るため、ヒットストップ・スロー・フレーム落ちを含む。
   経過秒を直接比べず、段階の移り変わりで対応付ける。
 
