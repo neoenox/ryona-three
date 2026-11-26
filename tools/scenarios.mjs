@@ -110,7 +110,19 @@ const setupMount = (args) => {
 /** 放っておく（入力なし）。 */
 const setupIdle = () => {
   const s = window.__game.session;
-  return { enemies: s.enemies.length, player: { x: s.body.position.x, z: s.body.position.z } };
+  // Unity の IdleCaptureDriver と同じく、死亡から 2 秒（実時間）で自動復帰する。
+  // 無いと約 48 秒で HP 0 になり、残りの 70 秒は倒れたまま何も起きない（Unity は 2 分間拘束が続く）。
+  const update = s.update.bind(s);
+  let deadFor = -1;
+  s.update = (dt, input = {}) => {
+    const hud = update(dt, input);
+    if (s.stats.isDead) {
+      deadFor = deadFor < 0 ? 0 : deadFor + (input.unscaledDeltaTime ?? dt);
+      if (deadFor >= 2) { s.stats.restoreAll(); deadFor = -1; }
+    } else deadFor = -1;
+    return hud;
+  };
+  return { enemies: s.enemies.length, player: { x: s.body.position.x, z: s.body.position.z }, autoRestoreSeconds: 2 };
 };
 
 /** 挟み撃ち（-pinballtest が配置まで面倒を見る）。 */
