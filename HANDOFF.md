@@ -90,7 +90,7 @@ Unity と同じく **`stage === 8`（Held）のフレームだけ**を数えた�
    - rig-port の分析: `src/rig/wallHoldPoses.ts` の `solveWallAssist`（192-201）は既に対策済みだが、`wallSplitGuard`（95-103）が彼女の顔の高さ 1.00m＋前 0.56m＋横 0.30m へ空き手を構えにいくため、この構え手が顔の前に出る可能性
    - `wallSplitGuard:97` の高さ 1.00 を**1 点だけ**下げる／横へ逃がして再計測する（同時に複数触らない。効いたか切り分けられなくなる）
    - 再計測は `node Verify/qa/measure-phases-v2.mjs` 相当で、Held のみ・4200 フレーム
-3. **M4 第2回: 実リグの角度を Unity の実測レンジと突き合わせて差分をリスト化**（rig-port の担当。まだ未実施）
+3. **M4 第2回** → 2026-11-26 実施。移植の差としての関節の差分は 0 件（詳細は MILESTONES.md の M4）。根拠: `tests/rig/jointScan.test.ts`（Unity の走査テストと同じ姿勢で逆方向 0）と、Unity の `[Pose]` ログとの位置の突き合わせ（差は Unity のログ後の変更で説明がつく）
 4. **M3: 19 場面の撮影と compare.png** → 2026-11-26 に撮影（seed 12345、Unity と同じ実時間の長さ）。成果物は gitignore 対象のローカルのみ:
    - `Verify/preview/m3-seed12345-v4/<場面>-*/`（12d694f / c1d9c01 の後に撮り直した版。v3 は修正前）（f_*.png・capture.json・inventory.json（全場面 frozen=true）・compare.png・compare.json・motion_audit.json）
    - `Verify/compare.csv`（19 場面: spike / Unity の avg・peak・ratio、要因ラベル、メモ）。ラベルの元は `Verify/qa/m3-labels.json`

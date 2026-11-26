@@ -74,6 +74,11 @@
   - `tests/rig/liveRigJointSkeleton.test.ts` で、実モデル T ポーズ（`tests/fixtures/mio-humanoid.json`）から作った `ProceduralRig` に対して3条件（骨揃い / hasRestRotations / 蝶番軸）がすべて true、肘左右・膝左右の蝶番軸が非ゼロ・単位長、`measureJoints` が 16 件以上を返すことを固定
   - spike は `src/gameMain.ts:337` で `v.humanoid.getNormalizedBoneNode(...)` を使っており**正規化ボーン**（生ボーン `J_Bip_*` ではない）。真の生ボーン姿勢が必要になった場合は別作業として切り出す
 - **第2回以降**: 実リグ由来の骨格で測れた各関節角度を Unity の実測レンジと突き合わせ、差分がある関節だけをリスト化する（修正はまだしない）
+  - **2026-11-26 実施**: 「Unity の実測レンジ」は数値として残っていない（Unity のログは逸脱だけ、走査テストは逆方向の有無だけを見る）。Unity 側のテストを書き換えて測るのは禁止なので、次の 2 つで突き合わせた
+    - Unity の走査テスト（`JointRomRuntimeTests.cs:343-490`、全ポーズで逆方向の折れ 0）と同じ姿勢・刻みを、実リグに当てる → `tests/rig/jointScan.test.ts`。257 姿勢・4626 読み取りで**逆方向 0・曲げすぎ 0**。可動域の定義は core と同一（`Verify/core-diff.md`）。群ごとの範囲は `node Verify/qa/joint-scan.mjs`
+    - Unity の Editor シートの `[Pose]` 行（`Logs/sheet-atk.log` / `sheet-down.log`、2026-11-17）と同じ条件で骨の位置を出す → Idle・攻撃の t=0・足はすべて小数第 3 位まで一致。差は攻撃の打ち込み〜戻り（腰 −0.008〜−0.020m、右手 +0.068〜+0.090m 前）と Down の右手（+0.095〜+0.174m 高い）だけ
+    - その 2 か所は、ログの後に Unity が変えた値（PoseAttack の踏み込み 0.13・前傾 12・戻り SmoothStep(0.15)、PoseDown の右腕 (0.10, 0.06, 0.24)）を spike がすでに持っているため（`characterAnimator.ts:1504, 1738, 1750, 1778-1780`）。**移植の差としての関節の差分は 0 件**
+    - 未: 今の Unity の値での位置の突き合わせ（Unity を動かす必要がある）。掴まれ・拘束系の姿勢（相手の腕が要る）は走査の対象外
 - Idle / Walk / Guard / Down / GetUp の角度が Unity の実測レンジ内
 - belly / face / wallpin の compare.png で上体の折れと手首・足元の形が Unity と同等
 - 顔可視率が三人がかり 75% 以上・拘束・膝 84% 以上を維持
