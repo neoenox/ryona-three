@@ -530,7 +530,9 @@ function frame() {
   flashEl.style.opacity = String(flash.alpha);
   const dt = raw * timeHost.timeScale;
   if (dt > 0) {
-    const strike = tapped('KeyJ', 'KeyK', 'KeyL');
+    // もがきは J / K / L と Space。Unity の InputReader.StrugglePressed と同じ組み合わせ。
+    // Space を入れ忘れると、掴まれても inputCount が 0 のままで絶対に抜けられない。
+    const strike = tapped('KeyJ', 'KeyK', 'KeyL', 'Space');
     const hud = session.update(dt, {
       moveX: (down('KeyD', 'ArrowRight') ? 1 : 0) - (down('KeyA', 'ArrowLeft') ? 1 : 0),
       light: tapped('KeyJ'), heavy: tapped('KeyK'), brk: tapped('KeyL'),
