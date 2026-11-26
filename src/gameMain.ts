@@ -471,7 +471,7 @@ function renderHud(h: HudView) {
     (h.lockVisible ? `<div style="color:${css(h.lockColor)}">→ 画面ロック中（倒すと進める）</div>` : '') +
     grapple +
     (h.bannerVisible ? `<div style="font-size:26px;color:${css(h.bannerColor)};margin-top:10px">${h.bannerTitle}<br><span style="font-size:15px">${h.bannerDetail}</span></div>` : '') +
-    `<div style="opacity:.55;margin-top:8px">A/D 移動　J 弱　K 強　L 崩し　R 復帰　Esc 一時停止</div>`;
+    `<div style="opacity:.55;margin-top:8px">A/D 移動　J 弱　K 強　L 崩し　R 復帰　G GOD モード　Esc 一時停止</div>`;
 }
 
 const titleEl = document.createElement('div');
@@ -517,7 +517,7 @@ function frame() {
     const hud = session.update(dt, {
       moveX: (down('KeyD', 'ArrowRight') ? 1 : 0) - (down('KeyA', 'ArrowLeft') ? 1 : 0),
       light: tapped('KeyJ'), heavy: tapped('KeyK'), brk: tapped('KeyL'),
-      struggle: strike, restart: tapped('KeyR'),
+      struggle: strike, restart: tapped('KeyR'), god: tapped('KeyG'),
       scroll: wheel, unscaledDeltaTime: raw,
     });
     wheel = 0;

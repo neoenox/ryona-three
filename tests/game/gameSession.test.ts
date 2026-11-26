@@ -315,6 +315,20 @@ describe('GameSession -pinballtest の通し', () => {
   });
 });
 
+describe('GameSession GOD モード（G）の配線', () => {
+  it('god: true の入力で GOD モードが切り替わり、HUD に表示が出る（Unity の InputReader.GodPressed → PlayerStats）', () => {
+    // 以前は gameSession が stats.update に godPressed を渡しておらず、G を押しても切り替わらなかった。
+    const s = make();
+    expect(s.stats.godMode).toBe(false);
+    s.update(1 / 60, { god: true });
+    expect(s.stats.godMode).toBe(true);
+    const hud = s.update(1 / 60, {});
+    expect(hud.statusText).toContain('GOD MODE');
+    s.update(1 / 60, { god: true });
+    expect(s.stats.godMode).toBe(false);
+  });
+});
+
 describe('GameSession -nowallpin の配線', () => {
   it('-nowallpin を付けたときだけ、敵の world.noWallPin が立つ（壁探しを飛ばす）', () => {
     expect(make(['-nowallpin']).enemies.every((e) => e.world.noWallPin === true)).toBe(true);

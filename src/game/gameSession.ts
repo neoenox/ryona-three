@@ -52,6 +52,8 @@ export interface SessionInput {
   struggle?: boolean;
   /** 倒れているときの R（全回復）。 */
   restart?: boolean;
+  /** G（GOD モードの切り替え。Unity の InputReader.GodPressed）。 */
+  god?: boolean;
   /** カメラのホイール（上が正）。 */
   scroll?: number;
   /** マウスの移動量（マウス視点のとき）。 */
@@ -531,7 +533,7 @@ export class GameSession {
     // これを呼ばないと死亡時の 1.25 引き / -0.85 見下ろしと deathFramingActive が動かない。
     this.cameraDirector.update(input.unscaledDeltaTime ?? dt);
 
-    this.stats.update(dt, { strugglePressed: input.struggle, moveSqrMagnitude: (input.moveX ?? 0) ** 2 });
+    this.stats.update(dt, { strugglePressed: input.struggle, moveSqrMagnitude: (input.moveX ?? 0) ** 2, godPressed: input.god });
     // 馬乗り・引き起こしは「リグが準備できている倒れた彼女」に対してだけ始まる。
     if (this.stats.isDown && !this.stats.isDead) {
       const candidates = this.enemies.filter(e => e.isAlive && e.isActiveAndEnabled && e.canMountDownedPlayer);
