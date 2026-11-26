@@ -1,0 +1,342 @@
+/**
+ * モーションだけを見るサンドボックス（?sandbox）。
+ *
+ * ゲームロジック（敵 AI / 拘束の進行 / ウェーブ / カメラ追従）を止め、彼女の CharacterAnimator だけを動かす。
+ * モーション調整中に「掴まれて動けない」「敵に押される」といった外乱を排除するのが目的。
+ * 状態は SandboxPuppet が、ゲームと同じ入口（PlayerStats のダウン・被弾、攻撃と掴みの見せかけ）から入れる。
+ *
+ * 操作:
+ *   1〜8      状態（1 Idle / 2 Walk / 3 Stagger / 4 Down / 5 Attack / 6 Guard / 7 GetUp / 8 Grabbed）
+ *   J / K / L  攻撃の種類（弱 / 強 / 崩し）。押すと Attack に切り替わる
+ *   T         怯みの段階（小 → 中 → 大 → ガード崩し）
+ *   F         ダウンの向き（後ろへ倒れる / 前へ崩れる）
+ *   G         掴みの種類（羽交い締め → 押さえつけ → ベアハッグ → 足取り）
+ *   S         もがき（掴まれているとき）
+ *   R         いまの状態を最初からやり直す
+ *   Space     一時停止 / 再開
+ *   [ / ]     再生速度 0.25 刻み（0.25〜2.0）
+ *   .         1 コマ進める（停止中に使う）
+ *   C         カメラ（正面 / 斜め前 / 横 / 背中）
+ *   Z         ズーム（寄り / 標準 / 引き）
+ *   H         HUD 表示切り替え
+ *
+ * URL: ?sandbox&state=attack&kind=1&paused=1&cam=1&speed=0.5
+ */
+import * as THREE from 'three';
+import { VRM, VRMHumanBoneName } from '@pixiv/three-vrm';
+import { GrappleKind, StaggerTier } from './core';
+import { CharacterAnimator, AnimState } from './rig/characterAnimator';
+import { ProceduralRig } from './rig/proceduralRig';
+import { UTransform } from './unity/transform';
+import { sourceFromVrmNodes } from './rig/humanBones';
+import { VrmCharacterSlot } from './game/vrmCharacterSlot';
+import { ATTACK_BREAK, ATTACK_HEAVY, ATTACK_LIGHT, SandboxPuppet } from './sandboxPuppet';
+
+const params = new URLSearchParams(window.location.search);
+const hudEl = document.getElementById('hud');
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(1);
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+document.body.appendChild(renderer.domElement);
+// ゲーム本体（gameMain）と同じく左右反転する。three.js は右手系で、そのままだと Unity の +X が画面の左になり、
+// 左右の腕・脚が逆に映る（モーション確認で左右を取り違える）。
+renderer.domElement.style.transform = 'scaleX(-1)';
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x2a2d35);
+
+const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.05, 100);
+addEventListener('resize', () => {
+  renderer.setSize(innerWidth, innerHeight);
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+});
+
+scene.add(new THREE.HemisphereLight(0xdfe6f0, 0x3a3f4a, 1.6));
+const key = new THREE.DirectionalLight(0xffffff, 2.2);
+key.position.set(3, 6, 4);
+key.castShadow = true;
+key.shadow.mapSize.set(2048, 2048);
+Object.assign(key.shadow.camera, { near: 0.5, far: 20, left: -6, right: 6, top: 6, bottom: -6 });
+scene.add(key);
+
+const ground = new THREE.Mesh(
+  new THREE.PlaneGeometry(30, 30),
+  new THREE.MeshStandardMaterial({ color: 0x4a4f58, roughness: 1 }),
+);
+ground.rotation.x = -Math.PI / 2;
+ground.receiveShadow = true;
+scene.add(ground);
+
+const grid = new THREE.GridHelper(20, 20, 0x6a7078, 0x555a62);
+grid.position.y = 0.001;
+scene.add(grid);
+
+// ---- 表示用の状態 ------------------------------------------------------
+
+const stateNames: Record<number, string> = {
+  0: 'Idle', 1: 'Walk', 2: 'Stagger', 3: 'Down', 4: 'Attack', 5: 'Guard', 6: 'GetUp', 7: 'Grabbed',
+};
+const attackNames: Record<number, string> = { [ATTACK_LIGHT]: '弱', [ATTACK_HEAVY]: '強', [ATTACK_BREAK]: '崩し' };
+const tierNames: Record<number, string> = {
+  [StaggerTier.Small]: '小', [StaggerTier.Medium]: '中', [StaggerTier.Large]: '大', [StaggerTier.GuardBreak]: 'ガード崩し',
+};
+const tierCycle = [StaggerTier.Small, StaggerTier.Medium, StaggerTier.Large, StaggerTier.GuardBreak];
+const grabNames: Record<number, string> = {
+  [GrappleKind.Back]: '羽交い締め', [GrappleKind.Pin]: '押さえつけ', [GrappleKind.BearHug]: 'ベアハッグ', [GrappleKind.AnkleGrab]: '足取り',
+};
+const grabCycle = [GrappleKind.Back, GrappleKind.Pin, GrappleKind.BearHug, GrappleKind.AnkleGrab];
+
+// カメラは彼女の位置からの相対（歩きで動いても画面から外れない）。three.js の空間で、+Z が彼女の正面。
+const camPresets = [
+  { name: '正面', pos: new THREE.Vector3(0, 1.35, 3.2) },
+  { name: '斜め前', pos: new THREE.Vector3(2.2, 1.5, 2.6) },
+  { name: '横', pos: new THREE.Vector3(3.4, 1.2, 0) },
+  { name: '背中', pos: new THREE.Vector3(0, 1.4, -3.2) },
+];
+const zoomPresets = [
+  { name: '寄り', scale: 0.62 },
+  { name: '標準', scale: 1.0 },
+  { name: '引き', scale: 1.5 },
+];
+const lookHeight = 1.0;
+
+const st = {
+  speed: 1,
+  paused: false,
+  camIndex: 0,
+  zoomIndex: 1,
+  showHud: true,
+};
+let initialState = AnimState.Idle;
+let initialAttack = ATTACK_LIGHT;
+
+if (params.get('state')) {
+  const found = Object.entries(stateNames).find(([, v]) => v.toLowerCase() === params.get('state')!.toLowerCase());
+  if (found) initialState = Number(found[0]) as AnimState;
+}
+if (params.get('kind')) initialAttack = Math.max(0, Math.min(2, Number(params.get('kind')) || 0));
+if (params.get('speed')) st.speed = Math.max(0.25, Math.min(2, Number(params.get('speed')) || 1));
+if (params.get('paused') === '1') st.paused = true;
+if (params.get('cam')) st.camIndex = Math.max(0, Math.min(camPresets.length - 1, Number(params.get('cam')) || 0));
+
+// ---- 彼女（VRM） -------------------------------------------------------
+
+let vrm: VRM | null = null;
+let model: UTransform | null = null;
+let animator: CharacterAnimator | null = null;
+let puppet: SandboxPuppet | null = null;
+let ready = false;
+
+const slot = new VrmCharacterSlot(scene, {
+  fileName: 'mio_v1.vrm',
+  settings: () => ({ yawOffset: 0, scale: 1 }),
+});
+
+void slot.load((v) => {
+  vrm = v;
+  model = UTransform.of(v.scene);
+  const rig = new ProceduralRig(
+    model,
+    sourceFromVrmNodes((n: string) => v.humanoid.getNormalizedBoneNode(n as VRMHumanBoneName)),
+  );
+  // 敵・拘束・カメラのロジックは渡さない。状態の入口（彼女の状態・攻撃・掴みの見せかけ）は SandboxPuppet が差し込む。
+  animator = new CharacterAnimator({
+    rig,
+    model,
+    cameraPosition: () => new THREE.Vector3(-camera.position.x, camera.position.y, camera.position.z),
+  });
+  animator.teleported();
+  puppet = new SandboxPuppet(animator, model);
+  puppet.attackKind = initialAttack;
+  puppet.set(initialState);
+  v.scene.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (mesh.isMesh) { mesh.castShadow = true; mesh.receiveShadow = true; }
+  });
+  ready = true;
+
+  const loading = document.getElementById('loading');
+  if (loading) loading.style.display = 'none';
+});
+
+// ---- ループ ------------------------------------------------------------
+
+let frameCount = 0;
+let time = 0;
+const fixedDt = 1 / 60;
+
+function tick(dt: number): void {
+  if (!animator || !puppet) return;
+  time += dt;
+  puppet.tick(dt);
+  animator.lateUpdate({ time, deltaTime: dt, unscaledTime: time, unscaledDeltaTime: dt, hitStopActive: false });
+  // 正規化ボーンに入れた姿勢を、実際のメッシュ（と揺れ物）へ流す。呼ばないと T ポーズのまま映る（gameMain と同じ順）。
+  vrm?.update(dt);
+  frameCount += 1;
+}
+
+function applyCamera(): void {
+  const zoom = zoomPresets[st.zoomIndex]!.scale;
+  // 彼女の腰（three.js 空間）を注視して、相対位置にカメラを置く。根元（足元の基準点）を見ると、
+  // 倒れた体が画面の外へ伸びて切れる（前へ崩れるダウンで実測）。高さは立ち姿で 1.0、倒れると床近くまで下げる。
+  const hips = vrm?.humanoid?.getNormalizedBoneNode('hips' as VRMHumanBoneName);
+  const center = hips ? hips.getWorldPosition(new THREE.Vector3())
+    : vrm ? new THREE.Vector3().setFromMatrixPosition(vrm.scene.matrixWorld) : new THREE.Vector3();
+  center.y = THREE.MathUtils.clamp(center.y + 0.1, 0.35, lookHeight);
+  camera.position.copy(camPresets[st.camIndex]!.pos).multiplyScalar(zoom).add(new THREE.Vector3(center.x, 0, center.z));
+  camera.lookAt(center);
+}
+
+function render(): void {
+  applyCamera();
+  renderer.render(scene, camera);
+}
+
+function variantText(): string {
+  if (!puppet) return '';
+  switch (puppet.motion) {
+    case AnimState.Attack: return `  攻撃=${attackNames[puppet.attackKind]}`;
+    case AnimState.Stagger: return `  段階=${tierNames[puppet.staggerTier]}`;
+    case AnimState.Down: case AnimState.GetUp: return `  向き=${puppet.downForward ? '前へ崩れる' : '後ろへ倒れる'}`;
+    case AnimState.Grabbed: return `  掴み=${grabNames[puppet.grabKind]}`;
+    default: return '';
+  }
+}
+
+function updateHud(): void {
+  if (!hudEl) return;
+  if (!st.showHud) { hudEl.style.display = 'none'; return; }
+  hudEl.style.display = 'block';
+  const wanted = puppet ? stateNames[puppet.motion] : stateNames[initialState];
+  const actual = animator ? stateNames[animator.current] : '-';
+  const notes: string[] = [];
+  if (puppet?.unsupported) notes.push('<span style="color:#ff8a7a">未移植: この状態へ入る経路が移植側に無い（構えのまま）</span>');
+  if (animator?.usedFallbackPose != null)
+    notes.push(`<span style="color:#ff8a7a">暫定の立ち姿で代用中: ${stateNames[animator.usedFallbackPose]}</span>`);
+  hudEl.innerHTML = `<div style="font:13px/1.65 ui-monospace,monospace;color:#e8edf5;white-space:pre">` +
+    `<b style="color:#7fd4ff">SANDBOX</b>${ready ? '' : ' (読み込み中…)'}  frame ${frameCount}  t=${time.toFixed(2)}s\n` +
+    `見せる状態 : <b>${wanted}</b>${variantText()}\n` +
+    `実際の状態 : ${actual}\n` +
+    `速度 ${st.speed.toFixed(2)}x${st.paused ? '  【停止】' : ''}   カメラ ${camPresets[st.camIndex]!.name} / ${zoomPresets[st.zoomIndex]!.name}\n` +
+    (notes.length ? notes.join('\n') + '\n' : '') +
+    `\n1-8 状態  J/K/L 攻撃  T 怯み段階  F ダウン向き  G 掴み  S もがき  R やり直し\n` +
+    `Space 停止  [/] 速度  . コマ送り  C カメラ  Z ズーム  H HUD</div>`;
+}
+
+// ---- 入力 --------------------------------------------------------------
+
+function setMotion(state: AnimState): void {
+  frameCount = 0;
+  time = 0;
+  puppet?.set(state);
+}
+
+function cycle<T>(list: readonly T[], current: T): T {
+  return list[(list.indexOf(current) + 1) % list.length]!;
+}
+
+window.addEventListener('keydown', (e) => {
+  if (['Space', 'BracketLeft', 'BracketRight', 'Period'].includes(e.code)) e.preventDefault();
+  switch (e.code) {
+    case 'Digit1': case 'Digit2': case 'Digit3': case 'Digit4':
+    case 'Digit5': case 'Digit6': case 'Digit7': case 'Digit8':
+      setMotion((Number(e.code.slice(-1)) - 1) as AnimState);
+      break;
+    case 'KeyJ': case 'KeyK': case 'KeyL':
+      if (puppet) puppet.attackKind = e.code === 'KeyJ' ? ATTACK_LIGHT : e.code === 'KeyK' ? ATTACK_HEAVY : ATTACK_BREAK;
+      setMotion(AnimState.Attack);
+      break;
+    case 'KeyT':
+      if (puppet) { puppet.staggerTier = cycle(tierCycle, puppet.staggerTier); setMotion(AnimState.Stagger); }
+      break;
+    case 'KeyF':
+      if (puppet) {
+        puppet.downForward = !puppet.downForward;
+        if (puppet.motion !== AnimState.GetUp) setMotion(AnimState.Down);
+        else setMotion(AnimState.GetUp);
+      }
+      break;
+    case 'KeyG':
+      if (puppet) { puppet.grabKind = cycle(grabCycle, puppet.grabKind); setMotion(AnimState.Grabbed); }
+      break;
+    case 'KeyS': puppet?.struggle(); break;
+    case 'KeyR': if (puppet) setMotion(puppet.motion); break;
+    case 'Space': st.paused = !st.paused; break;
+    case 'BracketLeft': st.speed = Math.max(0.25, st.speed - 0.25); break;
+    case 'BracketRight': st.speed = Math.min(2, st.speed + 0.25); break;
+    case 'Period': tick(fixedDt); render(); break;
+    case 'KeyC': st.camIndex = (st.camIndex + 1) % camPresets.length; break;
+    case 'KeyZ': st.zoomIndex = (st.zoomIndex + 1) % zoomPresets.length; break;
+    case 'KeyH': st.showHud = !st.showHud; break;
+    default: break;
+  }
+  updateHud();
+});
+
+// ---- 起動 --------------------------------------------------------------
+
+let last = performance.now();
+const loop = (now: number): void => {
+  requestAnimationFrame(loop);
+  const raw = Math.min((now - last) / 1000, 1 / 20);
+  last = now;
+  if (!st.paused) tick(raw * st.speed);
+  updateHud();
+  render();
+};
+requestAnimationFrame(loop);
+
+// ---- 外部 API（撮影・QA 用） -------------------------------------------
+
+(window as unknown as Record<string, unknown>).__sandbox = {
+  get ready() { return ready; },
+  get frame() { return frameCount; },
+  /** 固定ステップで n フレーム進める（描画込み）。 */
+  step(n = 1) {
+    for (let i = 0; i < n; i++) tick(fixedDt);
+    render(); updateHud();
+    return { frame: frameCount, time: +time.toFixed(3), state: animator?.current ?? null };
+  },
+  /** 見せる状態を切り替える（名前か番号）。 */
+  set(nameOrIndex: string | number) {
+    const idx = typeof nameOrIndex === 'number' ? nameOrIndex
+      : Number(Object.entries(stateNames).find(([, v]) => v.toLowerCase() === String(nameOrIndex).toLowerCase())?.[0] ?? 0);
+    setMotion(idx as AnimState);
+    render(); updateHud();
+  },
+  setAttackKind(kind: number) { if (puppet) puppet.attackKind = kind; setMotion(AnimState.Attack); render(); updateHud(); },
+  setStaggerTier(tier: StaggerTier) { if (puppet) puppet.staggerTier = tier; setMotion(AnimState.Stagger); render(); updateHud(); },
+  setGrabKind(kind: GrappleKind) { if (puppet) puppet.grabKind = kind; setMotion(AnimState.Grabbed); render(); updateHud(); },
+  setDownForward(v: boolean) { if (puppet) puppet.downForward = v; render(); updateHud(); },
+  struggle() { puppet?.struggle(); },
+  setSpeed(v: number) { st.speed = Math.max(0.25, Math.min(2, v)); updateHud(); },
+  setPaused(v: boolean) { st.paused = v; updateHud(); },
+  setCamera(i: number) { st.camIndex = i % camPresets.length; render(); updateHud(); },
+  setZoom(i: number) { st.zoomIndex = i % zoomPresets.length; render(); updateHud(); },
+  get state() {
+    return {
+      motion: puppet?.motion ?? initialState,
+      name: stateNames[puppet?.motion ?? initialState],
+      actual: animator ? stateNames[animator.current] : null,
+      unsupported: puppet?.unsupported ?? false,
+      fallbackPose: animator?.usedFallbackPose ?? null,
+      attackKind: puppet?.attackKind ?? initialAttack,
+      staggerTier: puppet?.staggerTier ?? null,
+      grabKind: puppet?.grabKind ?? null,
+      downForward: puppet?.downForward ?? false,
+      speed: st.speed, paused: st.paused, frame: frameCount, time: +time.toFixed(3),
+    };
+  },
+  get animator() { return animator; },
+  get puppet() { return puppet; },
+  get bone() {
+    return (name: string) => {
+      const b = vrm?.humanoid?.getNormalizedBoneNode(name as VRMHumanBoneName);
+      return b ? { x: +b.rotation.x.toFixed(4), y: +b.rotation.y.toFixed(4), z: +b.rotation.z.toFixed(4) } : null;
+    };
+  },
+  renderer, scene, camera,
+};
