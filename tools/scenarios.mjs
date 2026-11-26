@@ -141,7 +141,19 @@ const setupIdle = () => {
 /** 挟み撃ち（-pinballtest が配置まで面倒を見る）。 */
 const setupPinball = () => {
   const s = window.__game.session;
-  return { pinballTest: true, enemies: s.enemies.length };
+  // Unity の -pinballburst は挟み撃ちが始まった瞬間（PinballDirector.cs:327 の [Pinball] start）から撮る。
+  // それまでのコマ（敵が寄ってくる間）は保存しない。spike の startPinball で isActive が立つ。
+  let waited = 0;
+  while (!s.pinball.isActive && waited < 1800) { window.__game.step(1 / 60); waited++; }
+  return { pinballTest: true, enemies: s.enemies.length, started: s.pinball.isActive, waitedFrames: waited };
+};
+
+/** 手首ロック系。Unity の -wristlockburst は輪が付いた瞬間（PlayerWristLock.cs:94 の TryAttach）から撮る。 */
+const setupWristLock = () => {
+  const s = window.__game.session;
+  let waited = 0;
+  while (!s.wristLock.isLocked && waited < 1800) { window.__game.step(1 / 60); waited++; }
+  return { locked: s.wristLock.isLocked, waitedFrames: waited };
 };
 
 /**
@@ -172,7 +184,7 @@ export const SCENARIOS = {
     query: 'game&wristlocktest',
     frames: 300,
     every: 1,
-    setup: null,
+    setup: setupWristLock,
     note: '同名フラグ。Unity は -wristlocktest + -wristlockburst 140 コマ（0.05 秒）。spike は 5 秒。',
   },
   pinball: {
@@ -188,7 +200,7 @@ export const SCENARIOS = {
     query: 'game&wristlocktest&wristpulltest',
     frames: 300,
     every: 1,
-    setup: null,
+    setup: setupWristLock,
     note: '同名フラグ 2 つ。Unity は 220 コマ（0.05 秒 = 11 秒）。spike は 5 秒。',
   },
   wristpullcounter: {
@@ -196,7 +208,7 @@ export const SCENARIOS = {
     query: 'game&wristlocktest&wristpulltest&wristpullcounter',
     frames: 300,
     every: 1,
-    setup: null,
+    setup: setupWristLock,
     note: '同名フラグ 3 つ。Unity は 100 コマ（0.05 秒 = 5 秒）。spike は 5 秒。',
   },
   wallpin: {
