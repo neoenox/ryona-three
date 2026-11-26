@@ -64,20 +64,27 @@ describe('CharacterAnimator: 立ち（ファイティングスタンス）', () 
     expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(0.002); // 止まって見えない
   });
 
-  test('腕の左右: 左腕は Unity の −X 側、右腕は +X 側へ開く。高さは下向き、前後は前（構えの腕の向き）', () => {
+  test('構えの腕: 前の手（左）は胸〜顎の高さで前へ差し出し、後ろの手（右）は顎の横へ引く', () => {
+    // 以前は両拳がおへその前で寄り、後ろの手のほうが前に出ていた（サンドボックスで「不自然」、2026-11-26）。
     const h = setup();
     step(h, 0.3);
-    const a = h.anim;
-    expect(a.DebugArmLUpper.x).toBeLessThan(-0.1);
-    expect(a.DebugArmRUpper.x).toBeGreaterThan(0.1);
-    expect(a.DebugArmLUpper.y).toBeLessThan(-0.7);
-    expect(a.DebugArmRUpper.y).toBeLessThan(-0.7);
-    expect(a.DebugArmLFore.z).toBeGreaterThan(0.8); // 前腕は前へ
-    expect(a.DebugArmRFore.z).toBeGreaterThan(0.8);
-    // 実際の骨もその向きを向く
     const r = h.sk.rig;
-    expect(sub(r.LLowerArm!.position, r.LUpperArm!.position).x).toBeLessThan(0);
-    expect(sub(r.RLowerArm!.position, r.RUpperArm!.position).x).toBeGreaterThan(0);
+    const local = (p: THREE.Vector3) => h.anim.model.inverseTransformPoint(p);
+    const hips = local(r.Hips!.position), head = local(r.Head!.position);
+    const lh = local(r.LHand!.position), rh = local(r.RHand!.position);
+    // 高さ: 腰より十分上（胸〜顎）で、頭より下
+    for (const hand of [lh, rh]) {
+      expect(hand.y).toBeGreaterThan(hips.y + 0.22);
+      expect(hand.y).toBeLessThan(head.y);
+    }
+    // 前の手が後ろの手より前に出ている（左足前の構えと同じ向き）
+    expect(lh.z).toBeGreaterThan(rh.z + 0.15);
+    expect(lh.z - hips.z).toBeGreaterThan(0.2);
+    // 後ろの手は肘を締めて体の近く（前へ伸ばさない）
+    expect(rh.z - hips.z).toBeLessThan(0.15);
+    // 肘は下を向く（上腕は下向き）
+    expect(h.anim.DebugArmLUpper.y).toBeLessThan(-0.6);
+    expect(h.anim.DebugArmRUpper.y).toBeLessThan(-0.6);
   });
 
   test('体が回っていても、腕の「外へ」が体に付いてくる（ワールドの向きで覚えない）', () => {
@@ -85,16 +92,21 @@ describe('CharacterAnimator: 立ち（ファイティングスタンス）', () 
     h.sk.root.quaternion.copy(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2));
     h.sk.root.updateMatrixWorld(true);
     step(h, 0.3);
-    const model = h.anim.model;
-    const leftOut = model.inverseTransformDirection(h.anim.DebugArmLUpper);
-    expect(leftOut.x).toBeLessThan(-0.1); // ローカルでは左（−X）
+    // 体を 90° 回しても、前の手は体の前（ローカル +Z）に残る。ワールドの向きで覚えると横へずれる。
+    const r = h.sk.rig;
+    const local = (p: THREE.Vector3) => h.anim.model.inverseTransformPoint(p);
+    expect(local(r.LHand!.position).z - local(r.Hips!.position).z).toBeGreaterThan(0.2);
   });
 
-  test('体幹は半身（TorsoYaw −12 度）。振りほどいた直後は両手で突き放す', () => {
+  test('体幹は半身（TorsoYaw +22 度で左肩が前）。振りほどいた直後は両手で突き放す', () => {
+    // 以前の −12 は右肩が前になり、左足前の下半身と上半身が逆向きにねじれていた。
     const h = setup();
     step(h, 0.3);
-    expect(h.anim.DebugTorsoYaw).toBeLessThan(-8);
-    expect(h.anim.DebugTorsoYaw).toBeGreaterThan(-16);
+    expect(h.anim.DebugTorsoYaw).toBeGreaterThan(17);
+    expect(h.anim.DebugTorsoYaw).toBeLessThan(27);
+    const r = h.sk.rig;
+    const local = (p: THREE.Vector3) => h.anim.model.inverseTransformPoint(p);
+    expect(local(r.LUpperArm!.position).z).toBeGreaterThan(local(r.RUpperArm!.position).z + 0.05); // 左肩が前
 
     // 突き放し: 拘束が解けた（escaped）瞬間に腕が前へ出る
     const escaped = new Signal();
@@ -444,9 +456,9 @@ describe('CharacterAnimator: ガード・壁の反り・押し返し', () => {
     const h = setup();
     step(h, 0.3);
     const yaw = h.anim.DebugTorsoYaw;
-    expect(yaw).toBeLessThan(0); // 半身
+    expect(yaw).toBeGreaterThan(0); // 半身（左肩が前）
     const dirL = h.anim.DebugArmLFore;
-    // 体幹が −12 度ひねると、前腕の向きも同じ向きへ約 1.4 倍回る（肩の面）
+    // 体幹がひねると、前腕の向きも同じ向きへ回る（肩の面）
     const flat = normalized(v3(dirL.x, 0, dirL.z));
     const ang = Math.atan2(flat.x, flat.z) * 180 / Math.PI;
     expect(Math.abs(ang)).toBeGreaterThan(8);

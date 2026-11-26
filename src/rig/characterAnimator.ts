@@ -982,7 +982,7 @@ export class CharacterAnimator implements GrabbedHost {
     pose.HeadYaw = Stance.HeadYaw - shift * 2.0; // 半身の分だけ顔を正面へ戻す
     pose.HeadPitch = Stance.HeadPitch + breathHead * 0.5 * breathAmp + 4 * this._tired;
 
-    // 前の手（左）は顎の高さから前へ差し出し、後の手（右）は頬の横に引く。疲れてくると腕が下がり、拳も開き気味になる。
+    // 前の手（左）は胸〜顎の高さから前へ差し出し、後の手（右）は顎の横に引く（Stance）。疲れてくると腕が下がり、拳も開き気味になる。
     const droop = 0.55 * this._tired;
     pose.ArmLUpper = lerpV(Stance.ArmLUpper, v3(0.30, -0.98, 0.08), droop);
     pose.ArmLFore = lerpV(Stance.ArmLFore, v3(0.10, -0.92, 0.30), droop);
@@ -1845,7 +1845,8 @@ export class CharacterAnimator implements GrabbedHost {
 
     // 腰の捻りと体重移動。振りかぶりは構えの半身から捻り込み、打ち込みの到達角度は絶対角を保つ。
     // 伸び切る瞬間だけ胸郭を shoulderYaw / shoulderPitch ぶん余計に回し、打つ腕の肩が前へ出ているように見せる。
-    const cockYaw = Stance.TorsoYaw + c * yawCock * power;
+    // 振りかぶりは構えの半身から、移植元で調整した到達角度（AttackBaseYaw + 振りかぶり量）へ寄せる。
+    const cockYaw = Mathf.lerp(Stance.TorsoYaw, Stance.AttackBaseYaw + yawCock * power, c);
     pose.TorsoYaw = Mathf.lerp(cockYaw, yawPunch * power - shoulderYaw, pBody) - followThrough * shoulderYaw * 0.30;
     const cockPitch = Stance.TorsoPitch + pitchCock * c;
     pose.TorsoPitch = Mathf.lerp(cockPitch, pitchPunch + shoulderPitch, pBody) + followThrough * shoulderPitch * 0.35;

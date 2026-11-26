@@ -18,7 +18,7 @@
  *   .         1 コマ進める（停止中に使う）
  *   C         カメラ（正面 / 斜め前 / 横 / 背中）
  *   ホイール  ズーム
- *   Ctrl + 左ドラッグ  腰を中心に回り込む（横で左右、縦で見下ろし / 見上げ）
+ *   左ドラッグ  腰を中心に回り込む（横で左右、縦で見下ろし / 見上げ）
  *   Z         ズーム（寄り / 標準 / 引き）
  *   H         HUD 表示切り替え
  *
@@ -93,7 +93,7 @@ const grabCycle = [GrappleKind.Back, GrappleKind.Pin, GrappleKind.BearHug, Grapp
 
 // カメラは彼女の腰を中心に回る（軌道カメラ）。歩きで動いても画面から外れない。
 // yaw は three.js 空間の水平角（0 = +Z = 彼女の正面）、pitch は見下ろしの角度、dist は注視点からの距離。
-// マウス: ホイールでズーム、Ctrl を押しながら左ドラッグで回り込む。C / Z はショートカット。
+// マウス: ホイールでズーム、左ドラッグで回り込む。C / Z はショートカット。
 const deg = THREE.MathUtils.degToRad;
 const camPresets = [
   { name: '正面', yaw: 0, pitch: deg(6) },
@@ -254,7 +254,7 @@ function updateHud(): void {
     `\n1-8 状態  J/K/L 攻撃  T 怯み段階  F ダウン向き  G 掴み  S もがき  R やり直し\n` +
     `Space 停止  [/] 速度  . コマ送り  C カメラ  Z ズーム  H HUD
 ` +
-    `ホイール ズーム  Ctrl+ドラッグ 回転</div>`;
+    `ホイール ズーム  ドラッグ 回転</div>`;
 }
 
 // ---- 入力 --------------------------------------------------------------
@@ -318,14 +318,14 @@ canvasEl.addEventListener('wheel', (e) => {
   updateHud();
 }, { passive: false });
 
-// Ctrl を押しながら左ボタンでドラッグすると、腰を中心に回り込む。
+// 左ボタンでドラッグすると、腰を中心に回り込む（以前は Ctrl が要ったが、ドラッグだけでよいと指定 2026-11-26）。
 // 画面は左右反転（scaleX(-1)）しているので、横の向きはその分を打ち消す。右へドラッグすると彼女が右へ回って見える
 // （カメラは左へ回り込む）。縦は下へドラッグすると上から見下ろす。
 let dragging = false;
 let lastX = 0;
 let lastY = 0;
 canvasEl.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || !e.ctrlKey) return;
+  if (e.button !== 0) return;
   dragging = true;
   lastX = e.clientX;
   lastY = e.clientY;
@@ -351,8 +351,6 @@ const endDrag = (e: PointerEvent): void => {
 };
 canvasEl.addEventListener('pointerup', endDrag);
 canvasEl.addEventListener('pointercancel', endDrag);
-// Ctrl+クリックで出る右クリック相当のメニュー（macOS）を出さない。
-canvasEl.addEventListener('contextmenu', (e) => { if (e.ctrlKey) e.preventDefault(); });
 
 // ---- 起動 --------------------------------------------------------------
 
