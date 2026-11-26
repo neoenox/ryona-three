@@ -89,6 +89,8 @@
 
 ## M5: 残差の確定
 
+> **2026-11-26 実施**: `RESIDUALS.md` にまとめた。顔可視率 4 段は再計算との差 0.00（±1% 以内）で、二人がかり・3 人がかりは Unity の範囲内、拘束・膝と猶予は spike の方が読める差。C 項目 4 件は Unity 値 / spike 値 / 判定を確定（haulprone 13%・mountprone のカメラ 25 回往復は要対応の差、pinball は進行一致・時間 1.6 秒の差、顔パン 57/37 は差として残す）。pinball の所要時間は「直接比較不可」を取り下げ、差として残す
+
 **担当**: game-port（pinball・引き渡しの再計算）、verifier（顔可視率 CSV 保全と再計算）、lead（判断）
 **到達条件**:
 - `Verify/face-visibility.csv` に列「場面 / 段階 / Unity% / spike% / 根拠フレーム / 再計算値」が入り、再計算との差が ±1% 以内
