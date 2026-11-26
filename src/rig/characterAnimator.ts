@@ -1161,6 +1161,8 @@ export class CharacterAnimator implements GrabbedHost {
   LightBend = 22;
   MediumBend = 42;
   HeavyBend = 60;
+  /** ガード崩し。Large と同じ 60 だと段階の差が見えないので、更に深く崩す（2026-11-27）。 */
+  GuardBreakBend = 78;
 
   /** 倒れきったときの腰の位置。立ち上がりの開始位置をここから取る（固定値で始めると、倒れた位置と立ち上がりの初動がズレて跳ねる）。 */
   private _downEndHipsY = -0.84;
@@ -1200,7 +1202,7 @@ export class CharacterAnimator implements GrabbedHost {
     // 上体も腰も脚も同じ値で動かす（上体だけ生の k だと、戻りの途中で上体だけ前へ出て腰が置いていかれる）。
     const kv = Mathf.clamp(k, -0.30, 1);
 
-    const bend = this.tierPick(this.LightBend, this.MediumBend, this.HeavyBend, this.HeavyBend, this.LightBend);
+    const bend = this.tierPick(this.LightBend, this.MediumBend, this.HeavyBend, this.GuardBreakBend, this.LightBend);
     // 弱いヒットで腕を大きく振り回すと大げさに見えるので、強さに比例させる
     const flail = Mathf.clamp01(bend / 46);
 
@@ -1254,7 +1256,7 @@ export class CharacterAnimator implements GrabbedHost {
 
     // --- 殴られた場所ごとの崩れ方（上の共通の動きを上書きする）---
     const hit = st;
-    const hold = this.tierPick(0.10, 0.18, 0.32, 0.32, 0.32);
+    const hold = this.tierPick(0.10, 0.18, 0.32, 0.46, 0.32);
 
     if (faceBlow) {
       // 顔を殴られたら、頭が先に振られ、胸と肩が遅れて付いてくる。腕は慣性で流れる。
