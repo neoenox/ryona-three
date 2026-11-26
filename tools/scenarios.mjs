@@ -26,6 +26,8 @@ const setupBackGrab = (args) => {
   // ほかの敵は固定しない。殴り役は腹パンの演出が拘束役以外から選ぶので、固定すると（isHandOffLocked で除外）
   // 1 発も殴られない（900 フレームで顔パン 0 発・readable 0 だった）。Unity の GrappleTestDriver も固定しない。
   s.heldPunch.settings.facePunchChance = args.facePunch ? 1 : 0;
+  // Unity の -nohaul（facemount）: ダウンのあと引き起こしにせず、馬乗りへ進める。
+  if (args.noHaul) s.haul.shouldHaul = () => false;
   const ok = e.forceStartBackGrab(0); // GrappleKind.Back
   return { ok, grappled: s.grapple.isGrappled, kind: s.grapple.kind, facePunchChance: s.heldPunch.settings.facePunchChance };
 };
@@ -228,7 +230,7 @@ export const SCENARIOS = {
     frames: 480,
     every: 1,
     setup: setupBackGrab,
-    setupArgs: { facePunch: true },
+    setupArgs: { facePunch: true, noHaul: true },
     note: 'Unity は -nohaul 付き 400 コマ（0.05 秒 = 20 秒）。spike は顔パン後のダウンから馬乗りまで 8 秒。',
   },
   bellybody: {

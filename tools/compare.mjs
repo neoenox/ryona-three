@@ -8,7 +8,7 @@
 //   - Unity の f_m は t = m × 間隔（idle は 0.5 秒、ほかは 0.05 秒）。Unity の全フレームから rows 枚を等間隔に選ぶ。
 //   - spike は実時間（コマ番号 ÷ 60）が最も近い保存フレームを選ぶ。capture.json の t はヒットストップで止まるので使わない。
 //     spike の撮影が短くて届かないときは「範囲外」と書いて空ける（無理に最後のコマを当てない）。
-//   - motionseq は 1 場面 70 枚 × 10 で、保存番号がそのまま Unity の番号に対応する（compare-conditions.md）。
+//   - Unity の欠番（コマ落ち）は番号を時刻のマス目とみなす。motionseq も実時間で合わせる（場面の切れ目は Unity と一致しない）。
 // 画像は Unity の見え方と同じ向き（capture.mjs の撮った画は CSS の左右反転を含む）。
 // 出力: <spike の撮影ディレクトリ>/compare.png と compare.json（選んだ対応表）。
 import fs from 'node:fs';
@@ -44,26 +44,25 @@ function pairUp(spikeDir) {
   const unity = manifest[key];
   if (!unity || unity.status !== 'ok') throw new Error(`Unity の基準が無い: ${key}`);
   const interval = key === 'idle' ? 0.5 : 0.05;
-  const uFrames = unity.frames;
+  // Unity の連番は場面によって欠番がある（コマ落ち。facemount は 246 枚で番号は 0〜399）。
+  // 番号を時刻のマス目（番号 × 間隔）とみなし、実在するファイルから等間隔に選ぶ。
+  const uNums = fs.readdirSync(unity.dir).filter((f) => /^f_\d+\.png$/.test(f))
+    .map((f) => Number(f.match(/\d+/)[0])).sort((a, b) => a - b);
   const frames = cap.frames;
+  // spike の capture.json の t はゲーム内時刻でヒットストップ中は止まる。Unity は実時間で撮るので、
+  // spike は保存番号の実時間（保存 k は (k × every + 1) / 60 秒）で合わせる。motionseq も同じ（every 3）。
+  const every = cap.every ?? 1;
+  const real = (k) => (k * every + 1) / 60;
+  const last = frames.length - 1;
   const pairs = [];
   for (let r = 0; r < rows; r++) {
-    const m = Math.round((r * (uFrames - 1)) / Math.max(1, rows - 1));
+    const m = uNums[Math.round((r * (uNums.length - 1)) / Math.max(1, rows - 1))];
     const uT = m * interval;
     let s = null;
-    if (key === 'motionseq') {
-      s = frames[m] ? { index: m, t: frames[m].t, gameT: frames[m].t, row: frames[m] } : null;
-    } else {
-      // Unity の連番は実時間で撮る（ヒットストップ中も 0.05 秒ごとに残る）。spike の capture.json の t は
-      // ゲーム内時刻でヒットストップ中は止まるので、t ではなく実時間（保存 k は (k × every + 1) / 60 秒）で合わせる。
-      const every = cap.every ?? 1;
-      const real = (k) => (k * every + 1) / 60;
-      const last = frames.length - 1;
-      if (uT <= real(last) + interval / 2) {
-        let best = 0;
-        for (let i = 1; i < frames.length; i++) if (Math.abs(real(i) - uT) < Math.abs(real(best) - uT)) best = i;
-        s = { index: best, t: +real(best).toFixed(3), gameT: frames[best].t, row: frames[best] };
-      }
+    if (uT <= real(last) + interval / 2) {
+      let best = 0;
+      for (let i = 1; i < frames.length; i++) if (Math.abs(real(i) - uT) < Math.abs(real(best) - uT)) best = i;
+      s = { index: best, t: +real(best).toFixed(3), gameT: frames[best].t, row: frames[best] };
     }
     pairs.push({ unity: { index: m, t: +uT.toFixed(3), file: findFrame(unity.dir, m) },
       spike: s ? { index: s.index, t: s.t, file: path.join(spikeDir, frames[s.index].file ?? pngName(s.index)), state: s.row } : null });
