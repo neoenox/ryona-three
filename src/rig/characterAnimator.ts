@@ -167,6 +167,22 @@ export class CharacterAnimator implements GrabbedHost {
   StrideLength = 0.42;
   StepHeight = 0.075;
   ArmSwing = 0.85;
+  /** 歩きの腰の沈み（構えの −0.085 より浅い）。 */
+  WalkHipsY = -0.03;
+  /** 歩きで肩が脚と逆へ回る角度（度）。 */
+  WalkTorsoTwist = 6;
+  /**
+   * 歩きの腕の開き（体の外へ、上腕・前腕のベクトルの X）。0.10 / 0.05 では振った手が腰・腿に食い込んだ
+   * （手と腿の骨の線のすき間を 1 周期で測り、太めのズボンの表面 ~0.10m より外になる値。実測 0.12m）。
+   */
+  WalkArmSpreadUpper = 0.30;
+  WalkArmSpreadFore = 0.20;
+  /**
+   * 歩きの手首のひねり（度、左手。右手は逆符号）と握り。親指は握りの量だけ人差し指へ寄せる作りなので、
+   * 0.35 では寄りきらず、T ポーズ由来の外へ開いた親指が残った。0.55 で指が自然に丸まり、親指が人差し指に沿う。
+   */
+  WalkHandRoll = 0;
+  WalkGrip = 0.55;
   /** 状態が切り替わったとき、前の姿勢から寄せる秒数。 */
   IdleBlendSeconds = 0.16;
   AttackBlendSeconds = 0.06;
@@ -848,8 +864,16 @@ export class CharacterAnimator implements GrabbedHost {
     const r = this.rig;
     if (!r.Hips || !r.LUpperArm || !r.RUpperArm) return;
     // ワールドの向きで覚えると、被弾で体が回ったときに「外へ」が付いてこない。キャラクターのローカルに直して覚える。
-    this._leftOut = horizontal(this.model.inverseTransformDirection(sub(r.LUpperArm.position, r.Hips.position)), Vec.left());
-    this._rightOut = horizontal(this.model.inverseTransformDirection(sub(r.RUpperArm.position, r.Hips.position)), Vec.right());
+    // 測るのは初期姿勢（T ポーズ）の肩。いまの骨で測ると、最初に測る時点で構えの半身（±22°）にねじれていて、
+    // 「外へ」が 22° 回ったまま覚えられ、片腕は前寄り・もう片腕は後ろ寄りにずっと傾いた（歩きの右手だけが
+    // 前へ 10cm 出て掌が開き「手招き」に見えた、2026-11-26）。
+    const restL = r.root.transformPoint(r.RestLUpperArm), restR = r.root.transformPoint(r.RestRUpperArm);
+    const restH = r.root.transformPoint(r.RestHips);
+    const ready = r.RestLUpperArm.lengthSq() > 1e-8 && r.RestRUpperArm.lengthSq() > 1e-8;
+    const lPos = ready ? restL : r.LUpperArm.position, rPos = ready ? restR : r.RUpperArm.position;
+    const hPos = ready ? restH : r.Hips.position;
+    this._leftOut = horizontal(this.model.inverseTransformDirection(sub(lPos, hPos)), Vec.left());
+    this._rightOut = horizontal(this.model.inverseTransformDirection(sub(rPos, hPos)), Vec.right());
     this._axesReady = true;
   }
 
@@ -977,12 +1001,12 @@ export class CharacterAnimator implements GrabbedHost {
     pose.HipsOffset.z = Stance.HipsZ;
 
     pose.TorsoPitch = Stance.TorsoPitch + slowBreath * 0.7 * breathAmp + 5 * this._tired;
-    pose.TorsoYaw = Stance.TorsoYaw + shift * 2.0; // 半身（左肩が前）
+    pose.TorsoYaw = Stance.TorsoYaw + shift * 2.0; // 半身（右肩が前）
     pose.TorsoRoll = shift * 1.0;
     pose.HeadYaw = Stance.HeadYaw - shift * 2.0; // 半身の分だけ顔を正面へ戻す
     pose.HeadPitch = Stance.HeadPitch + breathHead * 0.5 * breathAmp + 4 * this._tired;
 
-    // 前の手（左）は胸〜顎の高さから前へ差し出し、後の手（右）は顎の横に引く（Stance）。疲れてくると腕が下がり、拳も開き気味になる。
+    // 前の手（右）は胸〜顎の高さから前へ差し出し、後の手（左）は顎の横に引く（Stance）。疲れてくると腕が下がり、拳も開き気味になる。
     const droop = 0.55 * this._tired;
     pose.ArmLUpper = lerpV(Stance.ArmLUpper, v3(0.30, -0.98, 0.08), droop);
     pose.ArmLFore = lerpV(Stance.ArmLFore, v3(0.10, -0.92, 0.30), droop);
@@ -1090,35 +1114,45 @@ export class CharacterAnimator implements GrabbedHost {
       return v3(dir.x * sweep, lift, dir.y * sweep);
     };
 
-    // 構え（アイドル）の足の置き方を基準にして、そこへ歩行の踏み出しを足す。基準を外すと歩き出した瞬間に別の人になる。
-    // 横歩きは足の間隔を広げる（守りながら横へ動く形）。狭いままだと足が交差する。
-    const stanceL = add(Stance.FootL, v3(-0.035 * lat, 0, 0));
-    const stanceR = add(Stance.FootR, v3(0.035 * lat, 0, 0));
+    // 歩く間は構えを解いた普通の歩き（腕を下ろして振る）。2026-11-26 にサンドボックスで決めた。
+    // 以前は構えの足（左足前）と腕（拳を顔の前）を保ったまま深く沈んで歩き、足が中心線をまたぐ忍び足に見えた。
+    // 足は腰幅で平行に出す。横歩きだけは足の間隔を広げる（狭いままだと足が交差する）。
+    const stanceL = v3(-0.035 * lat, 0, 0);
+    const stanceR = v3(0.035 * lat, 0, 0);
     pose.FootL.add(stanceL).add(footOffset(u));
     pose.FootR.add(stanceR).add(footOffset(Mathf.repeat(u + 0.5, 1)));
 
-    // 腰は構えの沈みを保ったまま、1 歩ごとに少し沈む（1 周期に 2 回）＋ 体重移動で左右に振れる
-    pose.HipsOffset.y = Stance.HipsY - Math.abs(Math.cos(p)) * 0.018;
+    // 腰は浅く沈め、1 歩ごとに少し沈む（1 周期に 2 回）＋ 体重移動で左右に振れる。
+    pose.HipsOffset.y = this.WalkHipsY - Math.abs(Math.cos(p)) * 0.018;
     pose.HipsOffset.x = Math.sin(p) * 0.012;
-    pose.HipsOffset.z = Stance.HipsZ;
+    pose.HipsOffset.z = 0;
 
-    pose.TorsoPitch = Stance.TorsoPitch + 0.5 * dir.y;
+    // 前へ歩くときだけ少し前傾。
+    pose.TorsoPitch = 2 + 1.5 * Math.max(0, dir.y);
     // 横歩きでは進行方向へ少し傾ける（まっすぐ立ったまま横へ滑ると「台車に乗っている」ように見える）
     pose.TorsoRoll = -dir.x * 3;
-    pose.TorsoYaw = Stance.TorsoYaw + Math.sin(p) * 3;
-    pose.HeadYaw = Stance.HeadYaw - Math.sin(p) * 2;
-    pose.HeadPitch = Stance.HeadPitch;
+    // 肩は脚と逆へ回る（左足が前のとき右肩が前）。+ が左肩を前へ出す向き。顔は回した分だけ戻して前を見る。
+    const counter = Math.cos(p);
+    pose.TorsoYaw = -counter * this.WalkTorsoTwist * (1 - lat);
+    pose.HeadYaw = counter * this.WalkTorsoTwist * 0.7 * (1 - lat);
+    pose.HeadPitch = 1;
 
-    // 構えを崩さない。歩いても拳は顔の前に残し、肩と肘だけ小さく揺らす。
-    const swing = Math.cos(p) * this.ArmSwing * 0.55;
-    pose.ArmLUpper = add(Stance.ArmLUpper, v3(0.02, 0, -swing * 0.40));
-    pose.ArmLFore = add(Stance.ArmLFore, v3(0, 0, -swing * 0.28));
-    pose.ArmRUpper = add(Stance.ArmRUpper, v3(-0.02, 0, swing * 0.40));
-    pose.ArmRFore = add(Stance.ArmRFore, v3(0, 0, swing * 0.28));
+    // 腕は体の横へ下ろし、脚と逆に振る（左足が前 = cos(p) が正のとき、左腕は後ろ・右腕は前）。
+    // 前へ振るときは肘が少し曲がり、後ろへ振るときは伸びる。横歩きでは振りを小さくする。
+    const swing = Math.cos(p) * this.ArmSwing * (1 - 0.7 * lat);
+    const armL = -swing;
+    const armR = swing;
+    const upper = (s: number) => v3(this.WalkArmSpreadUpper, -1, 0.02 + 0.42 * s);
+    const fore = (s: number) => v3(this.WalkArmSpreadFore, -1, 0.20 + 0.50 * s + 0.25 * Math.max(0, s));
+    pose.ArmLUpper = upper(armL);
+    pose.ArmLFore = fore(armL);
+    pose.ArmRUpper = mirrorX(upper(armR));
+    pose.ArmRFore = mirrorX(fore(armR));
 
-    pose.HandRollL = Stance.HandRollL;
-    pose.HandRollR = Stance.HandRollR;
-    pose.Grip = 0.95;
+    // 手は軽く握り、掌は腿の側へ向ける。
+    pose.HandRollL = this.WalkHandRoll;
+    pose.HandRollR = -this.WalkHandRoll;
+    pose.Grip = this.WalkGrip;
     return pose;
   }
 

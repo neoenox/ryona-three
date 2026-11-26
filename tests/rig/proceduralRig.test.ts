@@ -179,6 +179,28 @@ describe('ProceduralRig: 指・掌', () => {
     }
   });
 
+  test('浅い握りでは親指が人差し指の脇に沿い、上に重ならない。握り拳では人差し指の上に載る', () => {
+    // 浅い握り（歩きの 0.55）で親指が人差し指に重なって見えた（2026-11-26）。骨の中心どうしのすき間で測る。
+    // 親指と人差し指の太さの和は ~1.7cm。それより小さいと重なり、大きすぎると親指が浮く。
+    const thumbGap = (grip: number) => {
+      const { rig } = buildSkeleton();
+      rig.curlFingers(true, grip);
+      const b = (n: string) => (rig as unknown as { bone(n: string): { position: THREE.Vector3 } }).bone(n).position;
+      const tip = b('LeftThumbDistal');
+      const seg = (a: THREE.Vector3, c: THREE.Vector3) => {
+        const ab = c.clone().sub(a);
+        const t = Math.max(0, Math.min(1, tip.clone().sub(a).dot(ab) / ab.lengthSq()));
+        return tip.distanceTo(a.clone().add(ab.multiplyScalar(t)));
+      };
+      return Math.min(seg(b('LeftIndexProximal'), b('LeftIndexIntermediate')),
+        seg(b('LeftIndexIntermediate'), b('LeftIndexDistal')));
+    };
+    const relaxed = thumbGap(0.55);
+    expect(relaxed).toBeGreaterThan(0.015);
+    expect(relaxed).toBeLessThan(0.019);
+    expect(thumbGap(0.95)).toBeLessThan(0.01);
+  });
+
   test('毎フレーム同じ値で呼んでも閉じ続けない（初期姿勢から絶対値で作る）', () => {
     const { rig } = buildSkeleton();
     rig.curlFingers(true, 0.6);

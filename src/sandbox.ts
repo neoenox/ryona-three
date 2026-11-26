@@ -20,6 +20,7 @@
  *   ホイール  ズーム
  *   左ドラッグ  腰を中心に回り込む（横で左右、縦で見下ろし / 見上げ）
  *   Z         ズーム（寄り / 標準 / 引き）
+ *   V         注視点（腰 → 頭 → 左手 → 右手 → 左足 → 右足）
  *   H         HUD 表示切り替え
  *
  * URL: ?sandbox&state=attack&kind=1&paused=1&cam=1&speed=0.5
@@ -107,6 +108,15 @@ const zoomPresets = [
   { name: '引き', dist: 5.0 },
 ];
 const lookHeight = 1.0;
+/** 注視点（V で切り替え）。bone が null なら腰。 */
+const focusTargets: { name: string; bone: string | null }[] = [
+  { name: '腰', bone: null },
+  { name: '頭', bone: 'head' },
+  { name: '左手', bone: 'leftHand' },
+  { name: '右手', bone: 'rightHand' },
+  { name: '左足', bone: 'leftFoot' },
+  { name: '右足', bone: 'rightFoot' },
+];
 const MinDist = 0.4;
 const MaxDist = 12;
 const MinPitch = deg(-80);
@@ -122,6 +132,7 @@ const st = {
   yaw: 0,
   pitch: deg(6),
   dist: 3.3,
+  focusIndex: 0,
   showHud: true,
 };
 
@@ -210,6 +221,12 @@ function applyCamera(): void {
   const center = hips ? hips.getWorldPosition(new THREE.Vector3())
     : vrm ? new THREE.Vector3().setFromMatrixPosition(vrm.scene.matrixWorld) : new THREE.Vector3();
   center.y = THREE.MathUtils.clamp(center.y + 0.1, 0.35, lookHeight);
+  // V で注視点を手・足・頭へ切り替えられる（指や足首を寄りで見るため）。
+  const focus = focusTargets[st.focusIndex]!;
+  if (focus.bone) {
+    const node = vrm?.humanoid?.getNormalizedBoneNode(focus.bone as VRMHumanBoneName);
+    if (node) node.getWorldPosition(center);
+  }
   const flat = Math.cos(st.pitch) * st.dist;
   camera.position.set(
     center.x + Math.sin(st.yaw) * flat,
@@ -249,10 +266,10 @@ function updateHud(): void {
     `<b style="color:#7fd4ff">SANDBOX</b>${ready ? '' : ' (読み込み中…)'}  frame ${frameCount}  t=${time.toFixed(2)}s\n` +
     `見せる状態 : <b>${wanted}</b>${variantText()}\n` +
     `実際の状態 : ${actual}\n` +
-    `速度 ${st.speed.toFixed(2)}x${st.paused ? '  【停止】' : ''}   カメラ 向き ${Math.round(THREE.MathUtils.radToDeg(st.yaw))}° / 見下ろし ${Math.round(THREE.MathUtils.radToDeg(st.pitch))}° / 距離 ${st.dist.toFixed(2)}m\n` +
+    `速度 ${st.speed.toFixed(2)}x${st.paused ? '  【停止】' : ''}   カメラ 向き ${Math.round(THREE.MathUtils.radToDeg(st.yaw))}° / 見下ろし ${Math.round(THREE.MathUtils.radToDeg(st.pitch))}° / 距離 ${st.dist.toFixed(2)}m / 注視 ${focusTargets[st.focusIndex]!.name}\n` +
     (notes.length ? notes.join('\n') + '\n' : '') +
     `\n1-8 状態  J/K/L 攻撃  T 怯み段階  F ダウン向き  G 掴み  S もがき  R やり直し\n` +
-    `Space 停止  [/] 速度  . コマ送り  C カメラ  Z ズーム  H HUD
+    `Space 停止  [/] 速度  . コマ送り  C カメラ  Z ズーム  V 注視点  H HUD
 ` +
     `ホイール ズーム  ドラッグ 回転</div>`;
 }
@@ -302,6 +319,11 @@ window.addEventListener('keydown', (e) => {
     case 'KeyC': applyCamPreset(st.camIndex + 1); break;
     case 'KeyZ': applyZoomPreset(st.zoomIndex + 1); break;
     case 'KeyH': st.showHud = !st.showHud; break;
+    case 'KeyV':
+      st.focusIndex = (st.focusIndex + 1) % focusTargets.length;
+      // 手・足へ寄せるときは近づける（腰の距離のままだと小さくて見えない）。
+      if (focusTargets[st.focusIndex]!.bone && st.dist > 1.2) st.dist = 0.8;
+      break;
     default: break;
   }
   updateHud();
@@ -392,6 +414,12 @@ requestAnimationFrame(loop);
   setPaused(v: boolean) { st.paused = v; updateHud(); },
   setCamera(i: number) { applyCamPreset(i); render(); updateHud(); },
   setZoom(i: number) { applyZoomPreset(i); render(); updateHud(); },
+  /** 注視点を切り替える（'腰' / '頭' / '左手' / '右手' / '左足' / '右足' か番号）。 */
+  setFocus(nameOrIndex: string | number) {
+    const i = typeof nameOrIndex === 'number' ? nameOrIndex : focusTargets.findIndex(f => f.name === nameOrIndex);
+    st.focusIndex = Math.max(0, i) % focusTargets.length;
+    render(); updateHud();
+  },
   /** 軌道カメラを直接置く（度・度・m）。 */
   setOrbit(yawDeg: number, pitchDeg: number, dist?: number) {
     st.yaw = deg(yawDeg);

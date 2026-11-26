@@ -29,8 +29,22 @@ const RIGHT = bonesOf('Right');
 export const CurlDegrees = [95, 105, 65];
 /** 親指を人差し指の中節へ向ける強さ。0 = 曲げだけ（突き出る）/ 1 = 完全に狙い付け。 */
 export const ThumbAim = 1;
+/**
+ * 握りが浅いとき（0.3〜0.6 の脱力した手）でも、親指を人差し指へ寄せる最低の割合。
+ * 寄せを握りの量に比例させるだけだと、0.55 で半分しか寄らず、T ポーズ由来の外へ開いた親指が残って
+ * 「親指だけ反っている」ように見えた（歩きの手、2026-11-26）。開いた手（0）と握り拳（1）は変えない。
+ */
+export const ThumbRelaxedAim = 0.8;
+/**
+ * 脱力した手の指の曲げの差（人差し指・中指・薬指・小指）。自然に下ろした手は小指側ほど丸まる。
+ * 中間の握りでだけ効かせ、握り拳（1）と開いた手（0）では差を付けない。
+ */
+export const FingerCascade = [-0.25, 0, 0.15, 0.30];
 
 export class ProceduralRig {
+  /** 浅い握りで、親指の狙いを人差し指から親指側へずらす距離（m）。親指が人差し指の上に乗らないように。 */
+  static ThumbRelaxedSide = 0.016;
+
   Hips: UTransform | null = null;
   Spine: UTransform | null = null;
   Chest: UTransform | null = null;
@@ -57,6 +71,9 @@ export class ProceduralRig {
   RestFootL = v3();
   RestFootR = v3();
   RestHips = v3();
+  /** 初期姿勢（T ポーズ）の肩の位置（root のローカル）。腕の「外へ」の向きを、体のねじれに左右されずに決めるのに使う。 */
+  RestLUpperArm = v3();
+  RestRUpperArm = v3();
 
   /** 指を握る向きの保険値。通常は capture 時に形態から求めた軸を使う。 */
   LeftFingerAxis = v3(0, 0, 1);
@@ -124,6 +141,8 @@ export class ProceduralRig {
     this.RestFootL = this.root.inverseTransformPoint(this.LFoot!.position);
     this.RestFootR = this.root.inverseTransformPoint(this.RFoot!.position);
     this.RestHips = this.root.inverseTransformPoint(this.Hips!.position);
+    if (this.LUpperArm) this.RestLUpperArm = this.root.inverseTransformPoint(this.LUpperArm.position);
+    if (this.RUpperArm) this.RestRUpperArm = this.root.inverseTransformPoint(this.RUpperArm.position);
 
     this.captureFingers();
     const l = this.tryCaptureWristBasis(true);
@@ -334,7 +353,10 @@ export class ProceduralRig {
   curlFingers(left: boolean, amount: number): void {
     amount = Mathf.clamp01(amount);
     const set = left ? LEFT : RIGHT;
-    set.fingers.forEach((b, i) => this.curlOneComputed(b, CurlDegrees[i % 3] * amount, left));
+    // 指は 3 関節ずつ並ぶ（i / 3 が人差し指〜小指）。中間の握りでだけ小指側ほど深く曲げる。
+    const relaxed = 4 * amount * (1 - amount);
+    set.fingers.forEach((b, i) => this.curlOneComputed(b,
+      CurlDegrees[i % 3] * amount * (1 + FingerCascade[Math.floor(i / 3)]! * relaxed), left));
     // 親指は向きが違うので控えめに。ただし緩すぎると拳から親指だけ突き出て「猫の手」に見えるので、指の根元と同じくらいまで曲げる。
     for (const b of set.thumb) this.curlOneComputed(b, 65 * amount, left);
     this.adductThumb(left, amount);
@@ -369,6 +391,8 @@ export class ProceduralRig {
   /** 親指を人差し指の中節へ向ける（拳の前に親指を載せる）。狙い点へ向けてから Slerp で混ぜる。 */
   private adductThumb(left: boolean, amount: number): void {
     if (amount <= 0.05) return;
+    // 浅い握りでも親指は人差し指の脇へ寄せる（ThumbRelaxedAim）。開いた手から 0.3 までで寄せ始める。
+    const aim = Mathf.lerp(ThumbRelaxedAim, 1, amount) * Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.05, 0.3, amount));
     const thumb = (left ? LEFT : RIGHT).thumb;
     const prox = this.bone(thumb[0]);
     const dist = this.bone(thumb[2]);
@@ -376,7 +400,18 @@ export class ProceduralRig {
     if (!prox || !dist || !indexMid || !prox.parent) return;
 
     const palm = this.palmNormalWorld(left);
-    const target = add(indexMid.position, mul(palm, 0.006));
+    // 握り拳は親指を人差し指の中節の上へ載せる。浅い握りで同じ点を狙うと、親指が人差し指に重なって見えた
+    // （歩きの手、2026-11-26）。浅いほど人差し指の脇（親指の付け根の側）へずらし、指の上に乗せない。
+    let target = add(indexMid.position, mul(palm, 0.006));
+    const indexProx = this.bone(left ? 'LeftIndexProximal' : 'RightIndexProximal');
+    if (indexProx) {
+      const along = normalized(sub(indexMid.position, indexProx.position));
+      const toThumb = projectOnPlane(sub(prox.position, indexProx.position), along);
+      if (toThumb.lengthSq() > 1e-8) {
+        const side = Mathf.lerp(ProceduralRig.ThumbRelaxedSide, 0, Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.55, 0.9, amount)));
+        target = add(target, mul(normalized(toThumb), side));
+      }
+    }
     const cur = sub(dist.position, prox.position);
     const want = sub(target, prox.position);
     if (cur.lengthSq() < 1e-8 || want.lengthSq() < 1e-8) return;
@@ -384,7 +419,7 @@ export class ProceduralRig {
     const delta = fromToRotation(cur.normalize(), want.normalize());
     const aimedWorld = qMul(delta, prox.rotation);
     const aimedLocal = qMul(qInv(prox.parent.rotation), aimedWorld);
-    prox.localRotation = slerp(prox.localRotation, aimedLocal, Mathf.clamp01(ThumbAim * amount));
+    prox.localRotation = slerp(prox.localRotation, aimedLocal, Mathf.clamp01(ThumbAim * aim));
   }
 
   /** 指を中指へ寄せる（開きを閉じる）。曲げるだけだと指の間が開いたままで「かぎ爪」に見える。 */
