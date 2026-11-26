@@ -67,7 +67,7 @@ function pairUp(spikeDir) {
     pairs.push({ unity: { index: m, t: +uT.toFixed(3), file: findFrame(unity.dir, m) },
       spike: s ? { index: s.index, t: s.t, file: path.join(spikeDir, frames[s.index].file ?? pngName(s.index)), state: s.row } : null });
   }
-  return { key, cap, unity, interval, pairs };
+  return { key, cap, unity, interval, pairs, dir: spikeDir };
 }
 
 function stateLabel(st) {
@@ -100,9 +100,45 @@ function html(job) {
   </style><h1>${job.key} — 左: spike（seed ${job.cap.seed ?? 'なし'}） / 右: Unity（${path.basename(job.unity.dir)}、${job.unity.frames} 枚 × ${job.interval} 秒）</h1>${body}`;
 }
 
+/**
+ * motionseq を場面ごとに並べる。Unity の連番（motionseq-20261125-001954）は先頭が読み込み中で、場面 k は
+ * #93 + 70 × (k − 1) から始まる（2026-11-26 に画とフレーム差で確認: #93 / #163 の大きな差、#233 frontpin・#303 wallpin・
+ * #443 足取り・#513 引き起こし・#653 馬乗りの始まり）。場面 10 は #723 から #759 までしか無い。
+ * spike は capture.json の motion（1〜10）と localStep（1/60 秒）で場面の中の時刻を取る。
+ */
+const UnityMotionSeqStart = 93;
+const UnityMotionSeqPeriod = 70;
+const MotionSeqLocalTimes = [1.0, 2.75];
+function motionSeqHtml(job) {
+  const frames = job.cap.frames;
+  const keys = Object.fromEntries((job.cap.motions ?? []).map((m) => [m.id, m.key]));
+  const cell = (src, label) => `<div class="c">${src ? `<img src="${src}">` : '<div class="na">無し</div>'}<span>${label}</span></div>`;
+  let body = '';
+  for (let k = 1; k <= 10; k++) {
+    let row = '';
+    for (const lt of MotionSeqLocalTimes) {
+      const inScene = frames.filter((f) => f.motion === k);
+      const s = inScene.length ? inScene.reduce((b, f) => (Math.abs(f.localStep / 60 - lt) < Math.abs(b.localStep / 60 - lt) ? f : b)) : null;
+      const m = UnityMotionSeqStart + UnityMotionSeqPeriod * (k - 1) + Math.round(lt / 0.05);
+      const uFile = findFrame(job.unity.dir, m);
+      row += cell(s ? dataUrl(path.join(job.dir, s.file)) : null, `spike ${k} ${keys[k] ?? ''} ${(s.localStep / 60).toFixed(2)}s ${stateLabel(s)}`);
+      row += cell(uFile ? dataUrl(uFile) : null, `Unity ${k} #${m} ${lt.toFixed(2)}s`);
+    }
+    body += `<div class="r">${row}</div>`;
+  }
+  return `<!doctype html><meta charset="utf-8"><style>
+    body{margin:0;background:#111;font:12px sans-serif;color:#fff}
+    h1{font-size:14px;margin:6px 8px}
+    .r{display:flex}.c{position:relative;width:320px;height:180px;border:1px solid #333}
+    .c img{width:320px;height:180px;display:block}
+    .c span{position:absolute;left:3px;top:3px;background:rgba(0,0,0,.7);color:#ff0;padding:1px 3px}
+    .na{width:320px;height:180px;display:flex;align-items:center;justify-content:center;color:#888}
+  </style><h1>motionseq（場面ごと）— 各行: spike ${MotionSeqLocalTimes[0]}s | Unity ${MotionSeqLocalTimes[0]}s | spike ${MotionSeqLocalTimes[1]}s | Unity ${MotionSeqLocalTimes[1]}s（場面の始まりからの秒）</h1>${body}`;
+}
+
 const browser = await chromium.launch({ headless: true, ...(fs.existsSync(EXE) ? { executablePath: EXE } : {}) });
 try {
-  const page = await browser.newPage({ viewport: { width: 964, height: 400 }, deviceScaleFactor: 1 });
+  const page = await browser.newPage({ viewport: { width: 1290, height: 400 }, deviceScaleFactor: 1 });
   for (const dir of dirs) {
     const job = pairUp(dir);
     await page.setContent(html(job), { waitUntil: 'load' });
@@ -114,6 +150,12 @@ try {
     }, null, 2));
     const missing = job.pairs.filter((p) => !p.spike).length;
     console.log(`${job.key}: ${out}${missing ? `（範囲外 ${missing}/${rows}）` : ''}`);
+    if (job.key === 'motionseq') {
+      await page.setContent(motionSeqHtml(job), { waitUntil: 'load' });
+      const outScenes = path.join(dir, 'compare-scenes.png');
+      await page.screenshot({ path: outScenes, fullPage: true });
+      console.log(`motionseq（場面ごと）: ${outScenes}`);
+    }
   }
 } finally {
   await browser.close();
