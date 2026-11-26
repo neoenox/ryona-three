@@ -85,7 +85,8 @@ const setupAnkle = () => {
 /** 引き起こし（仰向け false / うつ伏せ true）。馬乗りは止める。 */
 const setupHaul = (args) => {
   const s = window.__game.session;
-  s.mount.update = () => {}; // 馬乗りが先に始まらないようにする（GameSession は馬乗り → 引き起こしの順に見る）
+  // 引き起こしの判定は馬乗りの相手探しの中にある（Unity の FindAttacker）。shouldHaul を常に true にすれば、
+  // 最初の探索で必ず引き起こしになる（Unity の -haultest の Forced と同じ）。馬乗りの更新は止めない。
   s.haul.shouldHaul = () => true;
   const e = s.enemies[0];
   e.resetForMotionPreview();

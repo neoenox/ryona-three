@@ -37,6 +37,30 @@ function setup(downIsForward = false) {
   return { c, stats, env, advance: adv };
 }
 
+describe('GroundMountController の引き起こしの判定（Unity の FindAttacker 内の ShouldHaul）', () => {
+  it('判定は探索 1 回につき選んだ 1 体だけ、倒れて 0.75 秒たってから 0.2 秒ごと', () => {
+    const { c, env, advance } = setup();
+    const tryHaul = vi.fn(() => false);
+    env.tryHaul = tryHaul;
+    const near = attacker();
+    const far = { ...attacker(), position: { x: 2.5, y: 0, z: 0 } };
+    advance(0.5, [near, far]);
+    expect(tryHaul).not.toHaveBeenCalled(); // 毎フレーム・全員に振らない
+    advance(0.3, [near, far]);
+    expect(tryHaul).toHaveBeenCalledTimes(1);
+    expect(tryHaul).toHaveBeenCalledWith(near); // いちばん近い 1 体
+    expect(c.active).toBe(true); // false なら馬乗りへ進む
+  });
+
+  it('引き起こしへ渡したら馬乗りは始めない', () => {
+    const { c, env, advance } = setup();
+    env.tryHaul = vi.fn(() => true);
+    advance(0.8, [attacker()]);
+    expect(env.tryHaul).toHaveBeenCalledTimes(1);
+    expect(c.active).toBe(false);
+  });
+});
+
 describe('GroundMountController', () => {
   it('倒れて 0.75 秒たつと攻撃者を探し、Approach → Mount → Windup と進む', () => {
     const { c, advance } = setup();

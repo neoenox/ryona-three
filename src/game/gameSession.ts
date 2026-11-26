@@ -322,6 +322,12 @@ export class GameSession {
     // どちらも PlayerStats.groundMount を触るので、最後に統合した口を設定する。
     const mountEnv = {
       now: () => this.time,
+      // 馬乗りの相手探し（倒れて 0.75 秒後から 0.2 秒ごと、いちばん近い 1 体）の中で引き起こしを判定する（Unity の FindAttacker）。
+      tryHaul: (e: MountAttacker) => {
+        if (!this.haul.shouldHaul(e as unknown as HaulAttacker)) return false;
+        this.haul.begin(e as unknown as HaulAttacker);
+        return true;
+      },
       targetRigReady: () => !!this.onRigReady?.() && this.enemies.some(e => e.canMountDownedPlayer),
       // 馬乗り・引き起こしは、倒れた彼女の腰・頭の骨の位置へ寄る（Unity の TargetRig.Hips / Head）。骨が無い間は体の位置で代用する。
       hips: () => this.rigBones?.hips() ?? this.body.position.clone().setY(this.body.position.y + 0.2),
@@ -525,11 +531,9 @@ export class GameSession {
     if (this.stats.isDown && !this.stats.isDead) {
       const candidates = this.enemies.filter(e => e.isAlive && e.isActiveAndEnabled && e.canMountDownedPlayer);
       // 引き起こし中は馬乗りの検索をしない（Unity: GroundMountAttack の検索条件 !Haul.Active）。両方が同じ敵にかかると、引き起こしの姿勢が勝つ。
+      // 引き起こしの判定は馬乗りの相手探しの中（mountEnv.tryHaul）。以前はここで毎フレーム・候補全員に確率 0.35 を振っていたので、
+      // 倒れた 1 フレーム後にほぼ必ず引き起こしになり、Unity のように馬乗りへ進むことがなかった。
       if (!this.haul.active || this.mount.active) this.mount.update(dt, candidates as MountAttacker[]);
-      if (!this.haul.active && this.mount.active === false) {
-        const hauler = candidates.find(e => this.haul.shouldHaul(e as HaulAttacker));
-        if (hauler) this.haul.begin(hauler as HaulAttacker);
-      }
       this.haul.update(dt);
       // 打撃の当たり判定（拳から頭までの距離は描画側の骨が分かったときに渡す）。
       if (!this.mountStrikeExternal) this.resolveMountStrike();

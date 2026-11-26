@@ -43,6 +43,11 @@ export interface MountEnv {
   onPunch?(info: { zone: 'face'; left: boolean; damage: number }): void;
   /** 脱出・終了の通知。 */
   onEnd?(escaped: boolean): void;
+  /**
+   * 選んだ敵が、寝技の代わりに引き起こすか（Unity の FindAttacker 内の Haul.ShouldHaul → Haul.Begin）。
+   * true なら引き起こしへ渡したので、馬乗りは始めない。
+   */
+  tryHaul?(enemy: MountAttacker): boolean;
   log?(message: string): void;
 }
 
@@ -133,7 +138,10 @@ export class GroundMountController {
       best = d;
       this.attacker = e;
     }
-    if (this.attacker) this.beginApproach();
+    if (!this.attacker) return;
+    // 寝技の代わりに引き起こす（Unity: GroundMountAttack.cs:335-341）。判定は探索 1 回につき、選んだ 1 体だけ。
+    if (this.env.tryHaul?.(this.attacker)) { this.attacker = null; return; }
+    this.beginApproach();
   }
 
   /** 彼女の腰から頭への水平の向き（C# の BodyAxis）。 */
