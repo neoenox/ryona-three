@@ -64,6 +64,24 @@ describe('HeldBellyPunchDirector のトドメ', () => {
     expect(env.forceDownForFinisher).toHaveBeenCalled();
   });
 
+  it('トドメのダウンは、拘束役を 0.55 秒止めて拘束を解いてから（Unity の ReleaseWithFinisherDown と同じ順）', () => {
+    // 解かないと、ダウンと馬乗りが進む間も彼女が後ろから抱えられた立ち姿のまま残った（facemount #469〜#1139）。
+    const env = baseEnv();
+    env.tryOrderFinisherAttack.mockReturnValue(false);
+    const d = new HeldBellyPunchDirector(env as any);
+    const captor = { lockForHandOff: vi.fn() };
+    const grapple = { isGrappled: true, captor, release: vi.fn(() => { grapple.isGrappled = false; }) };
+    d.onGrappleStarted(grapple as any);
+    enterCombo(d);
+    for (let i = 0; i < 5; i++) d.onHit(PunchZone.Body);
+    for (let i = 0; i < 6; i++) d.update(0.6, grapple as any);
+    expect(env.forceDownForFinisher).toHaveBeenCalled();
+    expect(grapple.release).toHaveBeenCalledTimes(1);
+    expect(captor.lockForHandOff).toHaveBeenCalledWith(0.55);
+    expect(grapple.release.mock.invocationCallOrder[0]!)
+      .toBeLessThan(env.forceDownForFinisher.mock.invocationCallOrder[0]!);
+  });
+
   it('顔トドメは拘束役を退かせて崩れかからせる', () => {
     const env = baseEnv();
     // comboPuncher が予備動作の終わり際にいる想定

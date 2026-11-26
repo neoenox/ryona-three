@@ -208,8 +208,12 @@ export class HeldBellyPunchDirector {
     if (this.zone === PunchZone.Body) anim?.playThrowLead();
   }
 
+  /** 直近の update に渡された拘束（releaseWithFinisherDown が解放に使う）。 */
+  private lastGrapple: PlayerGrapple<any> | null = null;
+
   /** 毎フレーム。 */
   update(dt: number, grapple: PlayerGrapple<any> | null): void {
+    this.lastGrapple = grapple;
     if (this.cooldown > 0) this.cooldown = Math.max(0, this.cooldown - dt);
     if (this.guardTimer > 0) this.guardTimer = Math.max(0, this.guardTimer - dt);
     this.env.coroutines.update();
@@ -521,6 +525,14 @@ export class HeldBellyPunchDirector {
   }
 
   private releaseWithFinisherDown(): void {
+    // Unity の ReleaseWithFinisherDown（HeldBellyPunchDirector.cs:1122-1165）と同じ順: 拘束役を 0.55 秒止めて拘束を解き、
+    // それからダウンさせる。解かないと、ダウンと馬乗りが進む間も彼女が後ろから抱えられた立ち姿のまま残る
+    // （facemount #469 以降 grappled=true のまま、#600 / #1091 で立った彼女の足元で馬乗りが進んでいた）。
+    const grapple = this.lastGrapple;
+    if (grapple?.isGrappled) {
+      (grapple.captor as { lockForHandOff?(seconds: number): void } | null)?.lockForHandOff?.(0.55);
+      grapple.release();
+    }
     this.env.forceDownForFinisher?.(this.zone, this.settings.finisherLaunchDistance, this.settings.finisherLaunchHeight);
     this.env.log?.(`[HeldPunch] finisher → down (${this.zone === PunchZone.Face ? 'face' : 'belly'})`);
     this.reset();
