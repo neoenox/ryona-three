@@ -111,7 +111,7 @@ Unity と同じく **`stage === 8`（Held）のフレームだけ**を数えた�
 
 ## M5 の結果
 
-`RESIDUALS.md` に、Unity 値 / spike 値 / 判定の表としてまとめた（2026-11-26）。残る要対応: haulprone の引き起こし後の隠れ（readable 13%）、mountprone のカメラの往復（25 回）。
+`RESIDUALS.md` に、Unity 値 / spike 値 / 判定の表としてまとめた（2026-11-26）。残る要対応: haulprone の引き起こし後の隠れ（readable 13%）。mountprone のカメラの往復（25 回）は、腕を避ける `backOffFromLens` によるもので Unity と同じ処理（揺れの大きさの比較は Unity のログが無く未確定）。
 
 ## 守るべきこと
 
