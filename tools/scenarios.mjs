@@ -88,24 +88,36 @@ const setupHaul = (args) => {
   // 引き起こしの判定は馬乗りの相手探しの中にある（Unity の FindAttacker）。shouldHaul を常に true にすれば、
   // 最初の探索で必ず引き起こしになる（Unity の -haultest の Forced と同じ）。馬乗りの更新は止めない。
   s.haul.shouldHaul = () => true;
-  const e = s.enemies[0];
-  e.resetForMotionPreview();
+  // Unity の GroundMountTestDriver（-mountburst）と同じ手順: 2 秒進めて敵を寄せ、4m 以内でいちばん近い敵を正面 1.15m に置いて
+  // 8 秒のダウン。撮影は引き起こしが始まった瞬間から（Haul.Active）。それまでのコマは保存しない。
+  for (let i = 0; i < 120; i++) window.__game.step(1 / 60);
+  const her = s.body.position;
+  const e = s.enemies.filter((x) => x.isAlive).sort((a, b) => a.pos.distanceTo(her) - b.pos.distanceTo(her))[0];
+  const nearest = e.pos.distanceTo(her);
   window.__cap.placeFront(e, s, 1.15);
-  // ほかの敵は固定しない（Unity の GrappleTestDriver も固定しない。固定すると二人目・殴り役・引き起こしの加勢が来ない）。
-  window.__cap.forceDown(s, e, args.prone);
-  return { down: s.stats.isDown, forward: s.stats.downIsForward, haulActive: s.haul.active };
+  s.stats.forceDown({ seconds: 8, reason: 'mounttest', attacker: { position: e.pos }, forward: !!args.prone });
+  let waited = 0;
+  while (!s.haul.active && waited < 600) { window.__game.step(1 / 60); waited++; }
+  return { down: s.stats.isDown, forward: s.stats.downIsForward, haulActive: s.haul.active, nearest: +nearest.toFixed(2), waitedFrames: waited,
+    near2m: s.enemies.filter((x) => x.pos.distanceTo(her) < 2).length };
 };
 
 /** 地面マウント（仰向け false / うつ伏せ true）。引き起こしを止める。 */
 const setupMount = (args) => {
   const s = window.__game.session;
   s.haul.shouldHaul = () => false;
-  const e = s.enemies[0];
-  e.resetForMotionPreview();
+  // Unity の GroundMountTestDriver と同じ手順（setupHaul を参照）。撮影は馬乗りが Mount 以上 Dismount 未満になった瞬間から。
+  for (let i = 0; i < 120; i++) window.__game.step(1 / 60);
+  const her = s.body.position;
+  const e = s.enemies.filter((x) => x.isAlive).sort((a, b) => a.pos.distanceTo(her) - b.pos.distanceTo(her))[0];
+  const nearest = e.pos.distanceTo(her);
   window.__cap.placeFront(e, s, 1.15);
-  // ほかの敵は固定しない（Unity の GrappleTestDriver も固定しない。固定すると二人目・殴り役・引き起こしの加勢が来ない）。
-  window.__cap.forceDown(s, e, args.prone);
-  return { down: s.stats.isDown, forward: s.stats.downIsForward };
+  s.stats.forceDown({ seconds: 8, reason: 'mounttest', attacker: { position: e.pos }, forward: !!args.prone });
+  let waited = 0;
+  const mounted = () => s.mount.s.stage >= 2 && s.mount.s.stage < 7; // MountBeat.Mount 〜 Dismount の手前
+  while (!mounted() && waited < 600) { window.__game.step(1 / 60); waited++; }
+  return { down: s.stats.isDown, forward: s.stats.downIsForward, mountStage: s.mount.s.stage, nearest: +nearest.toFixed(2), waitedFrames: waited,
+    near2m: s.enemies.filter((x) => x.pos.distanceTo(her) < 2).length };
 };
 
 /** 放っておく（入力なし）。 */
