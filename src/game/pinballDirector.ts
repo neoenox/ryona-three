@@ -306,6 +306,11 @@ export class PinballDirector {
       this.sandwichBlow = 0;
       this.inputUsed = true;   // C# の Sandwich 冒頭: 挟み撃ちの間は踏みとどまりも効かない
       this.env.log?.('[Pinball] sandwich begin');
+      // 開始時の固定（4 秒）は挟み撃ちの途中で切れ、残りの敵が歩いて来て前後の敵のあいだに割り込む。締めまで固定し直す
+      // （Unity の Sandwich :413-419。spike の撮影 #524 / #656 で 3 体目が割り込んでいた）。
+      for (const e of this.env.enemies()) {
+        if (e && e !== this.front && e !== this.rear) e.lockForHandOff(SandwichBlows * 1.8 + 3);
+      }
       // finishPending はここでは立てない（Unity の Sandwich :406-419 も立てない。立てるのは締めの構え :539 だけ）。
       // 立てると、前の敵が当てた挟み撃ちの 1 発目を onFinishHit が締めと取り違えて倒していた。
       this.roundsRunning = false;

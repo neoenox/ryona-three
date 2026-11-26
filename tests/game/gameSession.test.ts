@@ -273,6 +273,21 @@ describe('GameSession -pinballtest の通し', () => {
     expect(downAt).toBeGreaterThan(12);
     expect(downAt).toBeLessThan(16);
   });
+
+  it('挟み撃ちの間、前後の 2 体以外は固定し直される（Unity の Sandwich :413-419。3 体目が割り込まない）', () => {
+    const s = new GameSession({ launch: new LaunchOptions(['-pinballtest']), random: () => 0.5 });
+    let checked = false;
+    for (let i = 0; i < 60 * 12 && !checked; i++) {
+      s.update(1 / 60, {});
+      if (s.pinball.isInSandwich && s.pinball.sandwichLandedCount >= 2) {
+        const others = s.enemies.filter(e => e !== s.pinball.frontEnemy && e !== s.pinball.rearEnemy);
+        expect(others.length).toBeGreaterThan(0);
+        expect(others.every(e => e.isHandOffLocked)).toBe(true);
+        checked = true;
+      }
+    }
+    expect(checked).toBe(true);
+  });
 });
 
 describe('GameSession -nowallpin の配線', () => {
