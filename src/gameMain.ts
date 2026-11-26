@@ -149,6 +149,13 @@ const figures = session.enemies.map((brain, i) => {
 /** three.js の位置（x 反転）→ Unity 空間。 */
 const toUnity = (p: THREE.Vector3) => new THREE.Vector3(-p.x, p.y, p.z);
 /** 敵の骨格のプリミティブを、FaceVisibility の遮蔽判定が使う形（球・カプセル・箱）に写す。Unity 空間の点を受け取る。 */
+/**
+ * 敵の体の部品の逆行列のキャッシュの世代。敵の Object3D が動くのは enemyFigureRunner の更新だけなので、
+ * frame() の頭と、runner の更新の直後に進める（同じ世代の間は部品の行列が変わらない）。
+ * 馬乗りのカメラは跨った瞬間に 200 候補 × 顔の 5 点 × 全部品を測り、毎回の updateWorldMatrix(true) と逆行列で
+ * 1 フレーム 2.3 秒止まっていた（「マウントパンチで固まる」）。
+ */
+let proxyVersion = 0;
 function bodyProxies(root: THREE.Object3D): BodyProxy[] {
   const list: BodyProxy[] = [];
   root.traverse(o => {
@@ -159,14 +166,23 @@ function bodyProxies(root: THREE.Object3D): BodyProxy[] {
       : g instanceof THREE.CapsuleGeometry ? Shape.Capsule
         : g instanceof THREE.BoxGeometry ? Shape.Cube : null;
     if (shape === null) return;
+    const inverse = new THREE.Matrix4();
+    const scale = new THREE.Vector3();
+    let stamp = -1;
+    const refresh = () => {
+      if (stamp === proxyVersion) return;
+      m.updateWorldMatrix(true, false);
+      inverse.copy(m.matrixWorld).invert();
+      m.getWorldScale(scale);
+      stamp = proxyVersion;
+    };
     list.push({
       shape,
       get active() { return m.visible; },
-      get lossyScale() { m.updateWorldMatrix(true, false); return m.getWorldScale(new THREE.Vector3()); },
+      get lossyScale() { refresh(); return scale.clone(); },
       inverseTransformPoint(w: THREE.Vector3) {
-        m.updateWorldMatrix(true, false);
-        const l = m.worldToLocal(w.clone());
-        return l;
+        refresh();
+        return w.clone().applyMatrix4(inverse);
       },
     });
   });
@@ -494,6 +510,7 @@ const faceLog: Array<{
   facingAngle: number; readable: boolean; blocker: string | null;
 }> = [];
 function frame() {
+  proxyVersion++;
   if (!(window as unknown as { __manualFrames?: boolean }).__manualFrames) requestAnimationFrame(frame);
   const raw = manualDt ?? Math.min(clock.getDelta(), 1 / 20);
   const now = performance.now() / 1000;
@@ -541,6 +558,8 @@ function frame() {
     for (const f of figures) {
       f.runner.update(f.brain, { herPos: session.body.position, herForward: session.body.forward, time: session.now, random: 0.5, targetRig, wall: session.wall, groundMount: session.mount, groundHaul: session.haul }, dt);
     }
+    // 敵の体が動いたので、部品の逆行列のキャッシュを捨てる（bodyProxies）。
+    proxyVersion++;
     // 馬乗りの拳の当たり判定: 打つ側の拳（偶数発は右、奇数発は左）から彼女の頭までの距離（Unity の `Vector3.Distance(Fist(LeftPunch), Head)`）。
     const mountFigure = figures.find(f => f.brain === (session.mount.attacker as unknown));
     if (mountFigure && playerRig?.Head) {
@@ -633,6 +652,7 @@ function frame() {
   // 撮影・実プレイ QA が「顔が見えていたか」を数値で判定できるようにする。
   // RequiredRatio との比較は呼び出し側（テスト・撮影スクリプト）が行う。
   faceLog.length = 0;
+  proxyVersion++; // 退避（fades）などで敵の体が変わったあとに測る
   const fr = faceReading();
   const sess = session.grapple.session;
   faceLog.push({
