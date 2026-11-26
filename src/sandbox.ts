@@ -17,6 +17,8 @@
  *   [ / ]     再生速度 0.25 刻み（0.25〜2.0）
  *   .         1 コマ進める（停止中に使う）
  *   C         カメラ（正面 / 斜め前 / 横 / 背中）
+ *   ホイール  ズーム
+ *   Ctrl + 左ドラッグ  腰を中心に回り込む（横で左右、縦で見下ろし / 見上げ）
  *   Z         ズーム（寄り / 標準 / 引き）
  *   H         HUD 表示切り替え
  *
@@ -89,27 +91,50 @@ const grabNames: Record<number, string> = {
 };
 const grabCycle = [GrappleKind.Back, GrappleKind.Pin, GrappleKind.BearHug, GrappleKind.AnkleGrab];
 
-// カメラは彼女の位置からの相対（歩きで動いても画面から外れない）。three.js の空間で、+Z が彼女の正面。
+// カメラは彼女の腰を中心に回る（軌道カメラ）。歩きで動いても画面から外れない。
+// yaw は three.js 空間の水平角（0 = +Z = 彼女の正面）、pitch は見下ろしの角度、dist は注視点からの距離。
+// マウス: ホイールでズーム、Ctrl を押しながら左ドラッグで回り込む。C / Z はショートカット。
+const deg = THREE.MathUtils.degToRad;
 const camPresets = [
-  { name: '正面', pos: new THREE.Vector3(0, 1.35, 3.2) },
-  { name: '斜め前', pos: new THREE.Vector3(2.2, 1.5, 2.6) },
-  { name: '横', pos: new THREE.Vector3(3.4, 1.2, 0) },
-  { name: '背中', pos: new THREE.Vector3(0, 1.4, -3.2) },
+  { name: '正面', yaw: 0, pitch: deg(6) },
+  { name: '斜め前', yaw: deg(40), pitch: deg(9) },
+  { name: '横', yaw: deg(90), pitch: deg(3) },
+  { name: '背中', yaw: deg(180), pitch: deg(7) },
 ];
 const zoomPresets = [
-  { name: '寄り', scale: 0.62 },
-  { name: '標準', scale: 1.0 },
-  { name: '引き', scale: 1.5 },
+  { name: '寄り', dist: 2.0 },
+  { name: '標準', dist: 3.3 },
+  { name: '引き', dist: 5.0 },
 ];
 const lookHeight = 1.0;
+const MinDist = 0.4;
+const MaxDist = 12;
+const MinPitch = deg(-80);
+const MaxPitch = deg(85);
+/** ドラッグ 1px あたりの回転（ラジアン）。画面の幅 1000px で約 1 周弱。 */
+const DragRadPerPixel = 0.006;
 
 const st = {
   speed: 1,
   paused: false,
   camIndex: 0,
   zoomIndex: 1,
+  yaw: 0,
+  pitch: deg(6),
+  dist: 3.3,
   showHud: true,
 };
+
+function applyCamPreset(i: number): void {
+  st.camIndex = i % camPresets.length;
+  st.yaw = camPresets[st.camIndex]!.yaw;
+  st.pitch = camPresets[st.camIndex]!.pitch;
+}
+
+function applyZoomPreset(i: number): void {
+  st.zoomIndex = i % zoomPresets.length;
+  st.dist = zoomPresets[st.zoomIndex]!.dist;
+}
 let initialState = AnimState.Idle;
 let initialAttack = ATTACK_LIGHT;
 
@@ -120,7 +145,7 @@ if (params.get('state')) {
 if (params.get('kind')) initialAttack = Math.max(0, Math.min(2, Number(params.get('kind')) || 0));
 if (params.get('speed')) st.speed = Math.max(0.25, Math.min(2, Number(params.get('speed')) || 1));
 if (params.get('paused') === '1') st.paused = true;
-if (params.get('cam')) st.camIndex = Math.max(0, Math.min(camPresets.length - 1, Number(params.get('cam')) || 0));
+if (params.get('cam')) applyCamPreset(Math.max(0, Math.min(camPresets.length - 1, Number(params.get('cam')) || 0)));
 
 // ---- 彼女（VRM） -------------------------------------------------------
 
@@ -179,14 +204,18 @@ function tick(dt: number): void {
 }
 
 function applyCamera(): void {
-  const zoom = zoomPresets[st.zoomIndex]!.scale;
   // 彼女の腰（three.js 空間）を注視して、相対位置にカメラを置く。根元（足元の基準点）を見ると、
   // 倒れた体が画面の外へ伸びて切れる（前へ崩れるダウンで実測）。高さは立ち姿で 1.0、倒れると床近くまで下げる。
   const hips = vrm?.humanoid?.getNormalizedBoneNode('hips' as VRMHumanBoneName);
   const center = hips ? hips.getWorldPosition(new THREE.Vector3())
     : vrm ? new THREE.Vector3().setFromMatrixPosition(vrm.scene.matrixWorld) : new THREE.Vector3();
   center.y = THREE.MathUtils.clamp(center.y + 0.1, 0.35, lookHeight);
-  camera.position.copy(camPresets[st.camIndex]!.pos).multiplyScalar(zoom).add(new THREE.Vector3(center.x, 0, center.z));
+  const flat = Math.cos(st.pitch) * st.dist;
+  camera.position.set(
+    center.x + Math.sin(st.yaw) * flat,
+    center.y + Math.sin(st.pitch) * st.dist,
+    center.z + Math.cos(st.yaw) * flat,
+  );
   camera.lookAt(center);
 }
 
@@ -220,10 +249,12 @@ function updateHud(): void {
     `<b style="color:#7fd4ff">SANDBOX</b>${ready ? '' : ' (読み込み中…)'}  frame ${frameCount}  t=${time.toFixed(2)}s\n` +
     `見せる状態 : <b>${wanted}</b>${variantText()}\n` +
     `実際の状態 : ${actual}\n` +
-    `速度 ${st.speed.toFixed(2)}x${st.paused ? '  【停止】' : ''}   カメラ ${camPresets[st.camIndex]!.name} / ${zoomPresets[st.zoomIndex]!.name}\n` +
+    `速度 ${st.speed.toFixed(2)}x${st.paused ? '  【停止】' : ''}   カメラ 向き ${Math.round(THREE.MathUtils.radToDeg(st.yaw))}° / 見下ろし ${Math.round(THREE.MathUtils.radToDeg(st.pitch))}° / 距離 ${st.dist.toFixed(2)}m\n` +
     (notes.length ? notes.join('\n') + '\n' : '') +
     `\n1-8 状態  J/K/L 攻撃  T 怯み段階  F ダウン向き  G 掴み  S もがき  R やり直し\n` +
-    `Space 停止  [/] 速度  . コマ送り  C カメラ  Z ズーム  H HUD</div>`;
+    `Space 停止  [/] 速度  . コマ送り  C カメラ  Z ズーム  H HUD
+` +
+    `ホイール ズーム  Ctrl+ドラッグ 回転</div>`;
 }
 
 // ---- 入力 --------------------------------------------------------------
@@ -268,13 +299,60 @@ window.addEventListener('keydown', (e) => {
     case 'BracketLeft': st.speed = Math.max(0.25, st.speed - 0.25); break;
     case 'BracketRight': st.speed = Math.min(2, st.speed + 0.25); break;
     case 'Period': tick(fixedDt); render(); break;
-    case 'KeyC': st.camIndex = (st.camIndex + 1) % camPresets.length; break;
-    case 'KeyZ': st.zoomIndex = (st.zoomIndex + 1) % zoomPresets.length; break;
+    case 'KeyC': applyCamPreset(st.camIndex + 1); break;
+    case 'KeyZ': applyZoomPreset(st.zoomIndex + 1); break;
     case 'KeyH': st.showHud = !st.showHud; break;
     default: break;
   }
   updateHud();
 });
+
+// ---- マウス（ズームと回転） -------------------------------------------
+
+const canvasEl = renderer.domElement;
+
+// ホイールでズーム。距離に比例して変えるので、寄っても引いても同じ手触りになる。
+canvasEl.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  st.dist = THREE.MathUtils.clamp(st.dist * Math.exp(e.deltaY * 0.0012), MinDist, MaxDist);
+  updateHud();
+}, { passive: false });
+
+// Ctrl を押しながら左ボタンでドラッグすると、腰を中心に回り込む。
+// 画面は左右反転（scaleX(-1)）しているので、横の向きはその分を打ち消す。右へドラッグすると彼女が右へ回って見える
+// （カメラは左へ回り込む）。縦は下へドラッグすると上から見下ろす。
+let dragging = false;
+let lastX = 0;
+let lastY = 0;
+canvasEl.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || !e.ctrlKey) return;
+  dragging = true;
+  lastX = e.clientX;
+  lastY = e.clientY;
+  canvasEl.setPointerCapture(e.pointerId);
+  canvasEl.style.cursor = 'grabbing';
+  e.preventDefault();
+});
+canvasEl.addEventListener('pointermove', (e) => {
+  if (!dragging) return;
+  const dx = e.clientX - lastX;
+  const dy = e.clientY - lastY;
+  lastX = e.clientX;
+  lastY = e.clientY;
+  st.yaw += dx * DragRadPerPixel;
+  st.pitch = THREE.MathUtils.clamp(st.pitch + dy * DragRadPerPixel, MinPitch, MaxPitch);
+  updateHud();
+});
+const endDrag = (e: PointerEvent): void => {
+  if (!dragging) return;
+  dragging = false;
+  if (canvasEl.hasPointerCapture(e.pointerId)) canvasEl.releasePointerCapture(e.pointerId);
+  canvasEl.style.cursor = '';
+};
+canvasEl.addEventListener('pointerup', endDrag);
+canvasEl.addEventListener('pointercancel', endDrag);
+// Ctrl+クリックで出る右クリック相当のメニュー（macOS）を出さない。
+canvasEl.addEventListener('contextmenu', (e) => { if (e.ctrlKey) e.preventDefault(); });
 
 // ---- 起動 --------------------------------------------------------------
 
@@ -314,8 +392,18 @@ requestAnimationFrame(loop);
   struggle() { puppet?.struggle(); },
   setSpeed(v: number) { st.speed = Math.max(0.25, Math.min(2, v)); updateHud(); },
   setPaused(v: boolean) { st.paused = v; updateHud(); },
-  setCamera(i: number) { st.camIndex = i % camPresets.length; render(); updateHud(); },
-  setZoom(i: number) { st.zoomIndex = i % zoomPresets.length; render(); updateHud(); },
+  setCamera(i: number) { applyCamPreset(i); render(); updateHud(); },
+  setZoom(i: number) { applyZoomPreset(i); render(); updateHud(); },
+  /** 軌道カメラを直接置く（度・度・m）。 */
+  setOrbit(yawDeg: number, pitchDeg: number, dist?: number) {
+    st.yaw = deg(yawDeg);
+    st.pitch = THREE.MathUtils.clamp(deg(pitchDeg), MinPitch, MaxPitch);
+    if (dist !== undefined) st.dist = THREE.MathUtils.clamp(dist, MinDist, MaxDist);
+    render(); updateHud();
+  },
+  get orbit() {
+    return { yaw: +THREE.MathUtils.radToDeg(st.yaw).toFixed(1), pitch: +THREE.MathUtils.radToDeg(st.pitch).toFixed(1), dist: +st.dist.toFixed(3) };
+  },
   get state() {
     return {
       motion: puppet?.motion ?? initialState,
