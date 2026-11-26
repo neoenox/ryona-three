@@ -122,8 +122,11 @@ spike の保存フレーム `f_n` のゲーム内時刻は、今回の撮影で�
   `__game.session` の公開 API で段階の入口へ直接置く。自然にその場面になるのを待つ撮り方ではないので、
   **「AI が選ぶまでの間合い・順序」は Unity と違う**。姿勢・カメラ・段階の比較には使えるが、
   「その場面に入るまでの時間」の比較には使わない。
-- `?nowallpin` は Unity の `-nowallpin` と同名だが、いまの spike では `GameSession` の
-  `world.noWallPin` に渡っていない（`forceStartPin(false)` は壁を経由しないので、この撮影では不要）。
+- `?nowallpin` は Unity の `-nowallpin` と同名。`8a2d449` で `GameSession` の `world.noWallPin` に渡るようになった
+  （`forceStartPin(false)` は壁を経由しないので、frontpin の撮影には不要）。
+- （2026-11-26 追記）setup はほかの敵を固定しない（Unity の `GrappleTestDriver` も固定しない）。`-grappletest` に当たる
+  場面は、拘束の前に保存しない 90 コマ（Unity の最初の指示までの 1.5 秒）を進める。idle は死亡 2 秒後に自動復帰する
+  （Unity の `IdleCaptureDriver`）。facemount は `-nohaul` に当たる `noHaul` を使う。
 
 ### motionseq の構成
 
@@ -162,8 +165,14 @@ Unity の `-motionseq=1..10` は `MotionShortcut.cs` の Entries 1〜10:
 
 固定しない（比較時に考慮する）:
 
-- **乱数**: `Math.random` は固定していない。AI の掴みの種類・タイミング・引き起こしの抽選は実行ごとに変わる。
-  「同じフレーム番号で同じ段階」を保証するものではない。必要なときは `capture.json` の `stage` / `mount` / `haul` を見る。
+- **乱数**: 既定では固定しない。`capture.mjs --seed N` で `Math.random` を xorshift32 に固定できる（2026-11-26 追加）。
+  seed 12345 で 2 回撮ると、pinball / wristlock / wristpull / wristpullcounter の全フレームで状態（拘束・段階・ダウン・
+  馬乗り・引き起こし・HP）が一致した。PNG は wristpullcounter が 300/300 一致、pinball は 827/921。画素だけ違うのは、
+  カメラシェイクが実時間（`gameMain.ts` の `shake.apply(camera, now, raw)`、`now = performance.now()`）を使うため。
+- **時刻の合わせ方**（2026-11-26 訂正）: `capture.json` の `t` はゲーム内時刻でヒットストップ中は止まる。Unity の連番は
+  実時間なので、並置は spike の保存番号の実時間（`(k × every + 1) / 60`）で合わせる（`tools/compare.mjs`）。
+  Unity の連番には欠番がある場面（bellybody / motionseq / bearhug / belly / facemount）があり、番号を時刻のマス目とみなす。
+  Unity の motionseq / bearhug / idle は先頭に「読み込み中」のコマを含む。
 - **ページ読み込み直後の 1 フレーム**: `frame()` が 1 回走る（最大 1/20 秒）。`capture.json` の `t` を正とする。
 - **描画**: spike は WebGL の three.js、Unity は URP。ライティング・影・ポスト処理・背景・敵モデルが違う。
   画素の完全一致は最初から期待しない。

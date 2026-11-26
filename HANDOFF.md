@@ -91,7 +91,14 @@ Unity と同じく **`stage === 8`（Held）のフレームだけ**を数えた�
    - `wallSplitGuard:97` の高さ 1.00 を**1 点だけ**下げる／横へ逃がして再計測する（同時に複数触らない。効いたか切り分けられなくなる）
    - 再計測は `node Verify/qa/measure-phases-v2.mjs` 相当で、Held のみ・4200 フレーム
 3. **M4 第2回: 実リグの角度を Unity の実測レンジと突き合わせて差分をリスト化**（rig-port の担当。まだ未実施）
-4. **M3: 19 場面の撮影と compare.png**（verifier。`tools/capture.mjs` と `tools/motion_audit.mjs` がある）
+4. **M3: 19 場面の撮影と compare.png** → 2026-11-26 に撮影（seed 12345、Unity と同じ実時間の長さ）。成果物は gitignore 対象のローカルのみ:
+   - `Verify/preview/m3-seed12345-v3/<場面>-*/`（f_*.png・capture.json・inventory.json（全場面 frozen=true）・compare.png・compare.json・motion_audit.json）
+   - `Verify/compare.csv`（19 場面: spike / Unity の avg・peak・ratio、要因ラベル、メモ）。ラベルの元は `Verify/qa/m3-labels.json`
+   - 再現: `bash Verify/qa/run-m3.sh <出力先>` → `node tools/compare.mjs <出力先>/*` → `node Verify/qa/make-compare-csv.mjs <出力先> Verify/qa/m3-labels.json`
+   - spike の avg はほぼ全場面で Unity より低い。背景・敵が単純で、フレーム間の差が小さく出るため（全場面に共通の「背景」要因。ラベルには各場面で主な要因だけを書いた）
+   - 見えた差（compare.png で確認）: 多くの場面で spike は敵の到着が 1.5〜4 秒遅い（wristlock / wristpull / wallsplit / belly 系）。ダウン後は spike が引き起こし、Unity が馬乗りになりがち（抽選）。motionseq は Unity の場面の切れ目がずれていて時刻では並べられない
+   - 要確認: facemount #1091（18.20 秒）は状態が down mount5 なのに、画では立って後ろから抱えられて見える
+   - 未: haul / mount の setup に待ちの 90 コマが無い（Unity は敵 2〜3 体が寄るが spike は 1 体）。motionseq を場面単位で並べ直す。並置は 8 段の抜き出しで、全コマの見比べではない
 5. ~~game-port の M1 REPORT 修正文の残り~~ → `4f5128d` で 5 行（1283・1305・1320・1330・1352）に根拠付きの訂正を付けた。再マウント待ちと Haul の Finish は既に「直した」と書かれていた
 
 ## 守るべきこと
