@@ -707,7 +707,7 @@ export class GameSession {
     if (!p.isActive && this.time < this.pinballHoldFrameUntil) {
       this.cameraRig.holdFocus(PinballFinishDistanceScale, 0, this.body.position.x, PinballShotSeconds);
     }
-    if (this.pinballTest) { p.updateTest(this.grapple, cfg.CooldownSeconds, this.stats.isDown); return; }
+    if (this.pinballTest) { p.updateTest(this.grapple, cfg.CooldownSeconds, this.stats.isDown, dt); return; }
     p.update(dt, this.grapple, cfg.Chance, cfg.CooldownSeconds);
   }
 

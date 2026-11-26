@@ -256,6 +256,25 @@ describe('GameSession 結合', () => {
   });
 });
 
+describe('GameSession -pinballtest の通し', () => {
+  it('挟み撃ちの 4 発が前後交互に入り、締めのあと 12〜16 秒でダウンする（Unity は約 14 秒）', () => {
+    // 以前は updateTest が dt=0 を渡して StepIn が進まず、挟み撃ちの手前で止まった（23 秒の時間切れでダウン）。
+    // さらに挟み撃ちの開始で finishPending を立てていたので、1 発目を締めと取り違えて 7.07 秒で倒していた。
+    const logs: string[] = [];
+    const s = new GameSession({ launch: new LaunchOptions(['-pinballtest']), random: () => 0.5, log: m => logs.push(m) });
+    let downAt = -1;
+    for (let i = 0; i < 60 * 20 && downAt < 0; i++) {
+      s.update(1 / 60, {});
+      if (s.stats.isDown) downAt = (i + 1) / 60;
+    }
+    const blows = logs.filter(m => m.startsWith('[Pinball] sandwich blow landed by'));
+    expect(blows.map(m => m.slice(-1))).toEqual(['A', 'B', 'A', 'B']);
+    expect(logs.some(m => m.startsWith('[Pinball] finish punch windup'))).toBe(true);
+    expect(downAt).toBeGreaterThan(12);
+    expect(downAt).toBeLessThan(16);
+  });
+});
+
 describe('GameSession -nowallpin の配線', () => {
   it('-nowallpin を付けたときだけ、敵の world.noWallPin が立つ（壁探しを飛ばす）', () => {
     expect(make(['-nowallpin']).enemies.every((e) => e.world.noWallPin === true)).toBe(true);

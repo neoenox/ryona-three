@@ -118,9 +118,11 @@ export class PinballDirector {
    * 検証用（-pinballtest）: 敵が前後に揃うのを待たず、自分で並べて必ず始める。
    * 開始直後に敵がまだ湧いていないこともあるので、成功するまで再試行する（C# の Update の該当部分）。
    */
-  updateTest(grapple: PlayerGrapple<any>, cooldownSeconds: number, down: boolean): void {
+  updateTest(grapple: PlayerGrapple<any>, cooldownSeconds: number, down: boolean, dt = 1 / 60): void {
     this.now = this.env.time();
-    if (this.active) { this.update(0, grapple, 0, cooldownSeconds); return; }
+    // dt を 0 で渡すと、挟み撃ち・締めの StepIn（elapsed += dt）が進まず、挟み撃ちの最初の一発の手前で止まる
+    // （?pinballtest の撮影で #272 の sandwich begin のあと、前の敵が 1.91m 先で止まったままだった）。
+    if (this.active) { this.update(dt, grapple, 0, cooldownSeconds); return; }
     if (this.testArranged || this.now < 2 || grapple.isGrappled || down) return;
     const pair = this.arrangeTestPair();
     if (pair) { this.testArranged = true; this.startPinball(pair.front, pair.rear, grapple, cooldownSeconds); }
@@ -304,7 +306,8 @@ export class PinballDirector {
       this.sandwichBlow = 0;
       this.inputUsed = true;   // C# の Sandwich 冒頭: 挟み撃ちの間は踏みとどまりも効かない
       this.env.log?.('[Pinball] sandwich begin');
-      this.finishPending = true;
+      // finishPending はここでは立てない（Unity の Sandwich :406-419 も立てない。立てるのは締めの構え :539 だけ）。
+      // 立てると、前の敵が当てた挟み撃ちの 1 発目を onFinishHit が締めと取り違えて倒していた。
       this.roundsRunning = false;
       return;
     }
