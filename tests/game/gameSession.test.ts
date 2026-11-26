@@ -7,7 +7,7 @@ import { EnemyPhase } from '../../src/game/enemyBrain';
 import { StartX } from '../../src/game/encounterDirector';
 import { WallStage } from '../../src/game/grappleSession';
 import { WallFaceZ } from '../../src/game/gameSession';
-import { GrappleKind } from '../../src/core';
+import { CombatConstants, GrappleKind } from '../../src/core';
 
 // 数千フレームぶんの AI を回すので、全件を並列で回す負荷の中でも 5 秒の既定では足りない（実測 7.4 秒で時間切れ）。
 vi.setConfig({ testTimeout: 60000 });
@@ -253,6 +253,31 @@ describe('GameSession 結合', () => {
     if (!s.stats.isDead) return; // 致死ダメージ API が無い構成では、ここで終える
     s.update(DT, { restart: true });
     expect(s.stats.isDead).toBe(false);
+  });
+});
+
+describe('GameSession 引き起こしの後の拘束の間合い', () => {
+  it('うつ伏せからの引き起こしのあと、正面拘束の間合いは GrabStandoff（0.60m）になる（Unity の SnapToCaptor）', () => {
+    // 以前は haul.update の中の begin → snapToCaptor で寄せた位置を、直後の syncBody が motor の古い位置で上書きし、
+    // 間合いが引き起こし中の 0.34m のまま残った。拘束役の体が顔の前に入り、haulprone の readable が 13% だった。
+    const s = new GameSession({ launch: new LaunchOptions([]), random: () => 0.5 });
+    s.onRigReady = () => true;
+    s.haul.shouldHaul = () => true;
+    for (let i = 0; i < 120; i++) s.update(1 / 60, {});
+    const her = s.body.position;
+    const e = [...s.enemies].sort((a, b) => a.pos.distanceTo(her) - b.pos.distanceTo(her))[0]!;
+    e.place(new THREE.Vector3(her.x + 1.15, 0, her.z), -Math.PI / 2);
+    s.stats.forceDown({ seconds: 8, reason: 'test', attacker: { position: e.pos }, forward: true });
+    let dist = -1;
+    for (let i = 0; i < 60 * 10 && dist < 0; i++) {
+      s.update(1 / 60, {});
+      if (s.grapple.isGrappled && s.grapple.kind === GrappleKind.Pin && !s.stats.isDown) {
+        const c = s.grapple.captor as unknown as { pos: THREE.Vector3 };
+        dist = Math.hypot(c.pos.x - s.body.position.x, c.pos.z - s.body.position.z);
+      }
+    }
+    expect(dist).toBeGreaterThan(0);
+    expect(dist).toBeCloseTo(CombatConstants.GrabStandoff, 2);
   });
 });
 

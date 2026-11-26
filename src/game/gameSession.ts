@@ -375,6 +375,11 @@ export class GameSession {
           if (this.grapple.begin(brain, kind)) {
             this.grapple.haulHandoffSource = true;
             brain.takeOverHold(Infinity);
+            // begin の snapToCaptor が体を拘束の間合い（Pin は GrabStandoff 0.60m）へ寄せる。ここは haul.update の中で、
+            // 直後の syncBody が motor の古い位置で体を上書きするので、寄せた位置を motor へ書き戻す（Unity は transform ひとつ）。
+            // 書き戻さないと間合いが引き起こし中の 0.34m のまま残り、拘束役の体が顔の前に入った（haulprone の readable 13%）。
+            const b = this.body.position;
+            this.motor.position.x = b.x; this.motor.position.y = b.y; this.motor.position.z = b.z;
           }
         }
       },
