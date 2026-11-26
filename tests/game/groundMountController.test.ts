@@ -113,6 +113,31 @@ describe('GroundMountController', () => {
     expect(c.s.punches).toBe(MaxPunches - 1);
   });
 
+  it('降りたら殴った回数を戻し、2 回目の馬乗りも 5 発打つ（Unity の End() の _punches = 0）', () => {
+    const { c, advance } = setup();
+    const a = attacker();
+    let strikes = 0;
+    const run = () => {
+      let dismounted = false;
+      for (let i = 0; i < 60 * 30; i++) {
+        c.update(DT, [a]);
+        if (c.stage === MountBeat.Strike && c.s.elapsed >= c.s.duration) { c.lateUpdate(0.1, false); strikes++; }
+        if (c.stage === MountBeat.Dismount) dismounted = true;
+        if (dismounted && c.stage === MountBeat.Idle) return;
+      }
+    };
+    advance(0.8, [a]);
+    run();
+    expect(strikes).toBe(MaxPunches);
+    expect(c.s.punches).toBe(0);
+    expect(c.s.reactionAge).toBe(Infinity);
+    strikes = 0;
+    advance(3, [a]); // RemountDelay 2.5 秒のあとに、もう一度跨る
+    expect(c.stage).toBeGreaterThanOrEqual(MountBeat.Mount);
+    run();
+    expect(strikes).toBe(MaxPunches);
+  });
+
   it('うつ伏せなら Mount のあと Roll を経由する', () => {
     const { c, advance } = setup(true);
     advance(0.8, [attacker()]);

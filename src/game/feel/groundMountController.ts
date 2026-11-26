@@ -122,7 +122,14 @@ export class GroundMountController {
     this.escaped = false;
     this.hasTakenPunch = false;
     this.resettling = false;
+    // Unity の End()（GroundMountAttack.cs:1147-1153）と同じく、殴った回数・反応・もがき・当たった側も戻す。
+    // 戻さないと 2 回目以降の馬乗りが 1 発で降り（punches が MaxPunches のまま）、顔は気絶のまま残る。
+    this.s.punches = 0;
     this.s.struggles = 0;
+    this.s.reactionAge = Infinity;
+    this.strugglePulse = 0;
+    this.impactSide = 1;
+    this.impactWasLeftPunch = false;
     this.env.onEnd?.(escaped);
   }
 
