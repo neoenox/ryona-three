@@ -182,9 +182,15 @@ export class SandboxPuppet {
 
   private hit(): void {
     this._timer = 0;
-    const result = new HitResult(0, this.staggerTier);
-    this.stats.addStun(result.stunSeconds);
+    // damage を 0 にすると PlayerFace が表情をスキップする（if (result.damage > 0)）。
+    // 怯みの段階に応じたダメージを入れて、体と顔が一緒に反応するようにする。
+    const damage = this.staggerTier === StaggerTier.Small ? 8
+      : this.staggerTier === StaggerTier.Medium ? 18
+      : this.staggerTier === StaggerTier.Large ? 30 : 42;
+    const result = new HitResult(damage, this.staggerTier);
+    this.stats.addStun(1.2);
     this.stats.staggered.emit(result);
+    this.stats.hitReceived.emit(result);
   }
 
   private swing(): void {

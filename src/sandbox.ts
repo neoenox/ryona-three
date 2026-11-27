@@ -325,11 +325,24 @@ function updateHud(): void {
 
 // ---- 入力 --------------------------------------------------------------
 
+/** 怯み段階に応じた表情の強さ（サンドボックスの固定表示用）。 */
+function hurtPreviewFor(tier: StaggerTier): number {
+  return tier === StaggerTier.Small ? 0.66 : tier === StaggerTier.Medium ? 0.88
+    : tier === StaggerTier.Large ? 1 : 1;
+}
+
 function setMotion(state: AnimState): void {
   frameCount = 0;
   time = 0;
-  // 初期表示で固定した表情を解除し、実際の PlayerFace 処理へ戻す。
-  if (face) { face.previewAmount = -1; face.previewBelly = -1; }
+  if (face) {
+    face.previewAmount = -1; face.previewBelly = -1;
+    // Stagger は PlayerFace の hold が短く 0.4 秒で無表情に戻ってしまうため、
+    // サンドボックスではpreview で固定して「耐える顔」を見せ続ける（3 キーでも反映される）。
+    if (state === AnimState.Stagger) {
+      face.previewAmount = puppet ? hurtPreviewFor(puppet.staggerTier) : 0.88;
+      face.previewBelly = 0;
+    }
+  }
   puppet?.set(state);
 }
 
@@ -349,7 +362,7 @@ window.addEventListener('keydown', (e) => {
       setMotion(AnimState.Attack);
       break;
     case 'KeyT':
-      if (puppet) { puppet.staggerTier = cycle(tierCycle, puppet.staggerTier); setMotion(AnimState.Stagger); time = 0.01; playHurtFace(); }
+      if (puppet) { puppet.staggerTier = cycle(tierCycle, puppet.staggerTier); setMotion(AnimState.Stagger); }
       break;
     case 'KeyF':
       if (puppet) {
@@ -457,7 +470,7 @@ requestAnimationFrame(loop);
     render(); updateHud();
   },
   setAttackKind(kind: number) { if (puppet) puppet.attackKind = kind; setMotion(AnimState.Attack); render(); updateHud(); },
-  setStaggerTier(tier: StaggerTier) { if (puppet) puppet.staggerTier = tier; setMotion(AnimState.Stagger); playHurtFace(); render(); updateHud(); },
+  setStaggerTier(tier: StaggerTier) { if (puppet) puppet.staggerTier = tier; setMotion(AnimState.Stagger); render(); updateHud(); },
   setGrabKind(kind: GrappleKind) { if (puppet) puppet.grabKind = kind; setMotion(AnimState.Grabbed); render(); updateHud(); },
   setDownForward(v: boolean) { if (puppet) puppet.downForward = v; render(); updateHud(); },
   struggle() { puppet?.struggle(); },
@@ -506,6 +519,9 @@ requestAnimationFrame(loop);
   },
   renderer, scene, camera,
 };
+
+
+
 
 
 
