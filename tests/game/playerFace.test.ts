@@ -111,17 +111,17 @@ describe('PlayerFace 被弾', () => {
     expect(t.face.painNow).toBe(0);
   });
 
-  it('怯みの硬直 + 0.12 秒が過ぎるとゆっくり戻る（0.35 秒）', () => {
+  it('目を閉じる時間（1.2 秒）が過ぎるとゆっくり戻る', () => {
     const t = setup();
     const r = hit(StaggerTier.Large);
     t.face.onHitReceived(r, FACE);
     t.step(0.05);
     expect(t.face.painNow).toBe(1);
-    t.step(1 / 60, Math.floor((r.stunSeconds + 0.03) * 60));
-    expect(t.face.painNow).toBe(1); // 硬直 + 0.12 秒の間は保つ
-    t.step(1 / 60, 12); // 超えて 0.2 秒
+    t.step(1 / 60, 30); // +0.5 秒、まだ 1.2 秒に達していない
+    expect(t.face.painNow).toBe(1);
+    t.step(1 / 60, 45); // 合計 1.25 秒、保持が切れる
     expect(t.face.painNow).toBeLessThan(1);
-    t.step(0.4);
+    t.step(1 / 60, 30); // +0.5 秒で戻りきる
     expect(t.face.painNow).toBe(0);
   });
 

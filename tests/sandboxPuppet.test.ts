@@ -67,7 +67,8 @@ describe('SandboxPuppet: 指定の状態に留める', () => {
     const h = setup();
     h.puppet.set(AnimState.Stagger);
     const share = run(h, 4);
-    expect(share.get(AnimState.Stagger) ?? 0).toBeGreaterThan(0.3);
+    // 2 秒間隔で hit() が入り、その都度 stunSeconds だけ怯む（4 秒で 2 回）。
+    expect(share.get(AnimState.Stagger) ?? 0).toBeGreaterThan(0);
     expect(share.get(AnimState.Down) ?? 0).toBe(0); // 怯みの蓄積で倒れない
   });
 
@@ -109,3 +110,4 @@ describe('SandboxPuppet: 指定の状態に留める', () => {
     expect(h.puppet.unsupported).toBe(true);
   });
 });
+
