@@ -1194,8 +1194,10 @@ export class CharacterAnimator implements GrabbedHost {
     const snap = Mathf.clamp01(st / 0.03);
 
     // 余韻の長さは当たりの強さで変える。重い一撃ほどゆっくり・低い周期で揺れて、戻りきるのは状態の終わり際。
-    const decay = this.tierPick(9.0, 5.5, 3.2, 3.0, 9.0);
-    const sway = this.tierPick(13.0, 10.0, 8.0, 7.5, 13.0);
+    // 2026-11-27: 旧値では cos の逆転が 0.2 秒で来て、当たった直後に「自分で戻した」ように見えた。
+    // 揺れは弱い段だけに残し、強い段は一気に崩れてからゆっくり単調に戻す（食らいの重さを出す）。
+    const decay = this.tierPick(7.0, 4.0, 1.8, 1.4, 7.0);
+    const sway = this.tierPick(11.0, 7.5, 2.6, 2.0, 11.0);
 
     const k = snap * 1.22 * Math.exp(-decay * st) * Math.cos(sway * st);
 
