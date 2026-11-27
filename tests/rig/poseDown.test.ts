@@ -188,6 +188,54 @@ describe('PoseDown: 倒れる', () => {
     for (let i = 0; i < 30; i++) { step(h, DT); ys.push(h.sk.rig.Hips!.position.y); }
     expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(0.01);
   });
+
+  test('倒れる途中は拳を顔の横へ保ち、腕を横へ開かない（守る形）', () => {
+    const h = setup();
+    step(h, 0.2);
+    knockDown(h);
+    for (const seconds of [0.4, 0.13]) {
+      step(h, seconds);
+      const r = h.sk.rig;
+      const lh = r.LHand!.position;
+      const rh = r.RHand!.position;
+      const head = r.Head!.position;
+      // 構え 0.30m 程度から離れず、T ポーズのように開かない（実測 0.31m / 0.45m）。
+      expect(Math.max(distance(head, lh), distance(head, rh))).toBeLessThan(0.36);
+      expect(distance(lh, rh)).toBeLessThan(0.55);
+    }
+  });
+
+  test('仰向けで倒れきると、腕は床へ横に広がり、掌が床を向く', () => {
+    // 以前は腕が足の方向へ体に沿って伸び、脇に寄ったまま広がらなかった。掌は空を向いていた（2026-11-27）。
+    const h = setup();
+    step(h, 0.2);
+    knockDown(h);
+    step(h, 1.6);
+    expect(h.anim.current).toBe(AnimState.Down);
+    const r = h.sk.rig;
+    const lh = r.LHand!.position, rh = r.RHand!.position;
+    // 左右へ広がる（脇に寄った以前の形は 0.56m）
+    expect(distance(lh, rh)).toBeGreaterThan(0.85);
+    // 手は床に着いている（潜らず、浮かない）。床は y = 0。
+    for (const hand of [lh, rh]) {
+      expect(hand.y).toBeGreaterThan(-0.01);
+      expect(hand.y).toBeLessThan(0.09);
+    }
+    // 掌が床を向く（palmNormalWorld は掌の側を指す。ひねり 0 のときは +0.73 で空を向いていた）
+    expect(r.palmNormalWorld(true).y).toBeLessThan(-0.3);
+    expect(r.palmNormalWorld(false).y).toBeLessThan(-0.3);
+  });
+
+  test('被弾直後は上体より先に首が跳ね、倒れきる前に収まる', () => {
+    const h = setup();
+    knockDown(h);
+    step(h, 0.083);
+    expect(h.anim.current).toBe(AnimState.Down);
+    expect(h.anim.DebugHeadPitch).toBeGreaterThan(15);
+    expect(h.anim.DebugTorsoPitch).toBeLessThan(8);
+    step(h, 0.317);
+    expect(h.anim.DebugHeadPitch).toBeLessThan(15);
+  });
 });
 
 describe('PoseGetUp: 起き上がり', () => {
