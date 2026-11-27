@@ -1196,6 +1196,11 @@ export class CharacterAnimator implements GrabbedHost {
    * 床側（Z）は手の骨が床から 0.03m になる値（実測）。体を少し横へ倒すので、右（手前）は左より浅い。
    */
   /** 仰向けに倒れる途中の尻もちの腰の高さ（床から、m）と、足首からの後ろへのずれ（m、− が後ろ）。 */
+  /** 仰向けで倒れきったときの首の横向き（度）。0 = 真上。 */
+  DownLieHeadYaw = 0;
+  /** 仰向けで倒れきったとき、首をカメラの側へ向ける割合（カメラの方角 × この値、度）と上限（度）。 */
+  DownLieFaceCamera = 0.25;
+  DownLieFaceCameraMax = 22;
   DownSitHipsY = 0.30;
   DownSitHipsZ = -0.28;
   SupineArmLUpper = v3(0.85, -0.35, -0.13);
@@ -1542,8 +1547,13 @@ export class CharacterAnimator implements GrabbedHost {
     pose.HeadPitch += 13 * arch;
     pose.TorsoYaw += 5 * arch;
 
-    // 首を横に倒す。仰向けのまま正面を向くと、重力で前髪が顔の上に落ちてくる。
-    pose.HeadYaw = Mathf.lerp(7 * settle, 15, fall);
+    // 倒れきったら顔は真上へ向ける。真上なら前髪は重力で額の後ろ（床）へ落ちる。
+    // 以前は「前髪が顔に落ちないように」と 15° 横へ向けていたが、上側になった髪が顔へ流れて目が隠れた
+    // （サンドボックスで寄りを撮って比較、2026-11-27）。
+    // さらにカメラの側へ少しだけ向ける。横から撮ると、カメラと反対へ向いた顔は横の髪で隠れた。
+    // カメラへ向けると低くなるのは反対側の頭なので、髪はそちらへ落ちて顔にかからない。
+    const lieYaw = this.DownLieHeadYaw + this.DownLieFaceCamera * this.cameraYawToMe(90);
+    pose.HeadYaw = Mathf.lerp(7 * settle, Mathf.clamp(lieYaw, -this.DownLieFaceCameraMax, this.DownLieFaceCameraMax), fall);
 
     // 倒れ方を 4 段で作る（2026-11-27）:
     //  1 衝撃 (rise 0〜0.15): 首が先に後ろへ跳ねる。上体と腕はまだ構え。

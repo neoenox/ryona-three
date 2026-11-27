@@ -239,7 +239,8 @@ describe('PlayerFace 平常・倒れている間', () => {
     expect(t.face.blinkAmount()).toBe(0);
   });
 
-  it('ダウン中は濃さ 0.80 を保ち、倒れきる手前（進み 0.38 超）で目を閉じる', () => {
+  it('ダウン中は濃さ 0.80 を保ち、倒れきる手前（進み 0.38 超）で半目になる（閉じきらない）', () => {
+    // 以前は倒れている間ずっと目を閉じていて、顔が読めなかった（2026-11-27）。
     const t = setup();
     t.state.anim = animOf({ state: FaceAnimState.Down, stateTime: 0.2, stateDuration: 1 });
     t.step(0.05, 20);
@@ -247,15 +248,20 @@ describe('PlayerFace 平常・倒れている間', () => {
     expect(t.face.eyeCloseWeight).toBe(0);
     t.state.anim = animOf({ state: FaceAnimState.Down, stateTime: 0.5, stateDuration: 1 });
     t.step(0.05, 6);
-    expect(t.face.eyeCloseWeight).toBe(1);
+    expect(t.face.eyeCloseWeight).toBeCloseTo(t.face.downEyeLid, 6);
+    expect(t.face.downEyeLid).toBeLessThan(0.5);
+    // 実際にまぶたへ書き込まれる値も閉じきらない（苦痛の表情の「目を閉じる」も半目で止める）。
+    const sink = t.sink as FakeSink;
+    const lid = Math.max(sink.exp.blink ?? 0, sink.exp.blinkLeft ?? 0, sink.exp.blinkRight ?? 0);
+    expect(lid).toBeLessThan(0.6);
   });
 
-  it('立ち上がり: 濃さ 0.45、進み 0.55 未満は閉じたまま、過ぎたら開ける', () => {
+  it('立ち上がり: 濃さ 0.45、進み 0.55 未満は半目、過ぎたら開ける', () => {
     const t = setup();
     t.state.anim = animOf({ state: FaceAnimState.GetUp, stateTime: 0.3, stateDuration: 1 });
     t.step(0.05, 10);
     expect(t.face.painNow).toBeCloseTo(0.45, 3);
-    expect(t.face.eyeCloseWeight).toBe(1);
+    expect(t.face.eyeCloseWeight).toBeCloseTo(t.face.downEyeLid, 6);
     t.state.anim = animOf({ state: FaceAnimState.GetUp, stateTime: 0.7, stateDuration: 1 });
     t.step(0.05, 8);
     expect(t.face.eyeCloseWeight).toBe(0);

@@ -207,6 +207,12 @@ export class PlayerFace {
   /** 最後にダメージを受けてから、この秒数は目を閉じたままにする。 */
   hurtEyesClosedSeconds = 0.6;
   eyeCloseAtDown = 0.38;
+  /**
+   * 倒れている／起き上がっている間のまぶたの下がり具合（0 = 開く、1 = 閉じる）。殴られた直後（hurtEyesClosedSeconds）は閉じる。
+   * 以前は倒れている間ずっと閉じていた（苦痛の表情の強さ 0.80 で目を閉じる形が上限に達し、さらに eyeCloseAtDown で閉じた）。
+   * 顔が読めないので、半目でぼうっとしている形にする（サンドボックスで指摘、2026-11-27）。
+   */
+  downEyeLid = 0.35;
   eyeOpenAtGetUp = 0.55;
   eyeCloseSeconds = 0.22;
   // --- まばたき ---
@@ -484,8 +490,8 @@ export class PlayerFace {
     let target = 0;
     const anim = this.env.anim();
     if (this.closeEyesWhenDown && anim) {
-      if (anim.state === FaceAnimState.Down) target = this.progress(anim) > this.eyeCloseAtDown ? 1 : 0;
-      else if (anim.state === FaceAnimState.GetUp) target = this.progress(anim) < this.eyeOpenAtGetUp ? 1 : 0;
+      if (anim.state === FaceAnimState.Down) target = this.progress(anim) > this.eyeCloseAtDown ? this.downEyeLid : 0;
+      else if (anim.state === FaceAnimState.GetUp) target = this.progress(anim) < this.eyeOpenAtGetUp ? this.downEyeLid : 0;
     }
     // グロッキー〜抱え上げの間は目を閉じる。半眼のまま殴られ続けるより、意識が遠のいて晒されているように見える。
     if (anim && (anim.heldComboDangle > 0.5 || anim.finisherHoistWeight > 0.4)) target = 1;
@@ -684,7 +690,12 @@ export class PlayerFace {
     amount = Mathf.clamp01(amount);
     const shape = this.currentShape;
     // 痛みの濃さに比例させると、弱い一撃（濃さ 0.66）で 3 分の 2 しか閉じず「半開きで痛がっている」ように見える。ダメージを受けたらギュッと閉じる。
-    const blink = Mathf.clamp01(shape.blink * Mathf.clamp01(amount * 1.45) + this.blinkAmount() * blinkScale);
+    let shapeBlink = shape.blink * Mathf.clamp01(amount * 1.45);
+    // 倒れている間の苦痛の表情は、殴られた直後を除いて目を閉じきらない（downEyeLid）。
+    const anim = this.env.anim();
+    const lying = !!anim && (anim.state === FaceAnimState.Down || anim.state === FaceAnimState.GetUp);
+    if (lying && !this.recentlyHurt) shapeBlink = Math.min(shapeBlink, this.downEyeLid);
+    const blink = Mathf.clamp01(shapeBlink + this.blinkAmount() * blinkScale);
     this.writeShape(shape, amount, Math.max(blink, this.eyeClose));
   }
 
