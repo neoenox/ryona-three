@@ -439,6 +439,16 @@ export class CharacterAnimator implements GrabbedHost {
   /** 位置を瞬間移動したあとに呼ぶ（移動量から作る実際の速さ・歩く向きが跳ねないように、基準の位置を取り直す）。 */
   teleported(): void { this._lastPosition = this.model.position; }
 
+  /** デバッグ用: いまの状態の経過時間を 0 に戻す（サンドボックスで状態を差し替えたときに使う）。 */
+  restartState(): void {
+    this._stateTime = 0;
+    this._blend = 0;
+    this._hitStateNeedsBlend = false;
+    // ここで現在の姿勢を撮り直さないと、blendFromSnapshot が前の状態の古い
+    // スナップショットを参照して、切り替えの 1 フレーム目で腕が飛ぶ。
+    this.rig.snapshotPose();
+  }
+
   /** ダウンの最短時間を待たずに立ち上がりへ移る（次のフレームの更新で）。引きずり起こしを振りほどいたときに使う。 */
   beginQuickGetUp(seconds: number): void { this._pendingQuickGetUp = Math.max(0.2, seconds); }
 
@@ -948,10 +958,10 @@ export class CharacterAnimator implements GrabbedHost {
     const p = zeroPose();
     p.FootL = this.rig.RestFootL.clone();
     p.FootR = this.rig.RestFootR.clone();
-    p.ArmLUpper = ArmIdleUpper.clone();
-    p.ArmLFore = ArmIdleFore.clone();
-    p.ArmRUpper = mirrorX(ArmIdleUpper);
-    p.ArmRFore = mirrorX(ArmIdleFore);
+    p.ArmLUpper = Stance.ArmLUpper.clone();
+    p.ArmLFore = Stance.ArmLFore.clone();
+    p.ArmRUpper = Stance.ArmRUpper.clone();
+    p.ArmRFore = Stance.ArmRFore.clone();
     p.Grip = 0.30;
     return p;
   }
@@ -1526,7 +1536,9 @@ export class CharacterAnimator implements GrabbedHost {
     pose.ArmLUpper.add(v3(0.40 * splay, 0.10 * splay, 0.12 * splay));
     pose.ArmRUpper.add(v3(-0.40 * splay, 0.08 * splay, 0.12 * splay));
 
-    pose.Grip = 0.18;
+    // 握りは倒れ始めは構えの 0.30 を保ち、着地してから脱力させる。
+    // 最初から 0.18 だと 1 フレーム目で拳が開いて手のひらが見える。
+    pose.Grip = Mathf.lerp(0.30, 0.18, settle);
 
     // 吹き飛ばされている間は、体が後ろへ流れて脚が前へ残る。着地した瞬間にこの上乗せを外すので、地面に着いてから崩れる形になる。
     if (this._downLaunched && this.motor?.isAirborne) {
@@ -2183,4 +2195,5 @@ function horizontal(v: THREE.Vector3, fallback: THREE.Vector3): THREE.Vector3 {
   v.y = 0;
   return v.lengthSq() < 1e-6 ? fallback : v.normalize();
 }
+
 

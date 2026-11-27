@@ -311,6 +311,9 @@ function setMotion(state: AnimState): void {
   time = 0;
   if (face) { face.previewAmount = -1; face.previewBelly = -1; }
   puppet?.set(state);
+  // 状態を差し替えても animator の _stateTime が残っていると、倒れ始めの 1 フレーム目から
+  // 途中の姿勢（既に 0.5 秒倒れている形）になっていた。ここで必ず 0 から始める。
+  animator?.restartState();
 }
 
 function cycle<T>(list: readonly T[], current: T): T {
