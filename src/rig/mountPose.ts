@@ -92,6 +92,7 @@ export function applyGroundMount(joints: EnemyJoints, input: MountInput): void {
 
   const lead = mounting ? Math.sin(Math.PI * Mathf.inverseLerp(0.02, 0.56, input.progress)) : 0;
   const trail = mounting ? Math.sin(Math.PI * Mathf.inverseLerp(0.28, 0.86, input.progress)) : 0;
+  // EnemyFigure のプリミティブ骨は Unity と同じ側を指す（hipL が彼女の左）。VRM の鏡像対応は彼女側の骨だけで、敵の脚には当てない。
   mountLeg(joints, false, Math.max(kneel, 0.62 * lead), seated, lead, input);
   mountLeg(joints, true, Math.max(kneel, 0.62 * trail), seated, trail, input);
   input.setWeaponVisible(false);
@@ -176,8 +177,9 @@ function mountLeg(joints: EnemyJoints, left: boolean, kneel: number, seated: num
   const finalHip = restHip.clone().slerp(openHip.clone().slerp(mounted, clamp01(seated)), clamp01(kneel));
   hip.quaternion.copy(finalHip);
   const bendAngle = Math.acos(Mathf.clamp(thigh.dot(shin), -1, 1)) * 180 / Math.PI;
+  const bendFlex = Mathf.lerp(left ? 83 : 111, bendAngle, clamp01(seated));
   const flex = Mathf.lerp(left ? input.kneeLAngle : input.kneeRAngle,
-    bendAngle + 8 * swing, clamp01(kneel));
+    bendFlex + 8 * swing, clamp01(kneel));
   knee.rotation.set(d(Mathf.clamp(flex, 0, 132)), 0, 0);
   ankle.rotation.set(d(-12 * kneel), 0, 0);
 }

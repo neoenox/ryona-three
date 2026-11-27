@@ -72,6 +72,34 @@ describe('馬乗りの脚・腕', () => {
     expect(joints.ankleR.rotation.x).toBeCloseTo(-12 * D, 5);
   });
 
+  test('脚の左右は C# の MountLeg と同じ（Unity 右 = hipR、左 = hipL）', () => {
+    // progress 0.10 では lead ≈ 0.45・trail = 0・kneel/seated = 0。
+    // 敵のプリミティブ骨は VRM ではなく Unity と同じ側なので、lead と legRPitch/kneeRAngle は hipR へ入る。
+    for (const [label, pitch] of [['仰向け', 0], ['うつ伏せ', Math.PI]] as const) {
+      const { joints } = buildEnemyFigure();
+      const holder = new THREE.Group();
+      holder.rotation.set(pitch, 0, 0);
+      holder.add(joints.root);
+      holder.updateWorldMatrix(true, true);
+      const P = (v: THREE.Vector3) => holder.localToWorld(v.clone());
+      const Dir = (v: THREE.Vector3) => v.clone().applyQuaternion(holder.quaternion);
+      applyGroundMount(joints, base({
+        progress: 0.10,
+        myRight: Dir(v3(1, 0, 0)), myForward: Dir(v3(0, 0, 1)), myUp: Dir(v3(0, 1, 0)),
+        strikeTarget: P(v3(0, 1.3, 0)), herHips: P(v3(0, 0.9, 0)), herChest: P(v3(0, 1.2, 0)),
+        herUpperArmL: P(v3(-0.2, 1.3, 0)), herUpperArmR: P(v3(0.2, 1.3, 0)),
+        legRPitch: 50, legLPitch: -30, kneeRAngle: 80, kneeLAngle: 5,
+      }));
+      holder.updateWorldMatrix(true, true);
+      const local = (o: THREE.Object3D) => holder.worldToLocal(o.getWorldPosition(new THREE.Vector3()));
+      expect(joints.hipR.rotation.x, label).toBeGreaterThan(joints.hipL.rotation.x);
+      expect(joints.kneeR.rotation.x, label).toBeGreaterThan(joints.kneeL.rotation.x);
+      // swing で膝が前に出ても、敵の局所で見た左右の並びは入れ替わらない。
+      expect(local(joints.kneeR).x - local(joints.kneeL).x, label).toBeGreaterThan(0);
+      expect(local(joints.ankleR).x - local(joints.ankleL).x, label).toBeGreaterThan(0);
+    }
+  });
+
   test('拳を振りかぶってから頬の外側を通って当てる（Strike）', () => {
     const cock = run(base({ armWindup: 1 }));
     const strike = run(base({ stage: MountBeat.Strike, drive: 1 }));
