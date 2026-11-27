@@ -28,7 +28,6 @@
 import * as THREE from 'three';
 import { VRM, VRMHumanBoneName } from '@pixiv/three-vrm';
 import { GrappleKind, StaggerTier } from './core';
-import { HitResult } from './core/types';
 import { PlayerFace, FaceAnimState, type PlayerFaceEnv } from './game/playerFace';
 import { VrmFaceSink } from './game/vrmFaceSink';
 import { CharacterAnimator, AnimState } from './rig/characterAnimator';
@@ -214,14 +213,9 @@ void slot.load((v) => {
     mount: () => null,
   };
   face = new PlayerFace(env, faceSink);
-  // 起動時に ?state=stagger が指定されていたら、体だけでなく顔も食らい状態にする。
-  // これが無いと「表情が反映されていない」ように見える（T キーを押すまで無表情）。
-  // time=0 のまま onHitReceived を呼ぶと holdUntil が 0 のままで pain が立ち上がらないため、
-  // 初期表示は previewAmount で直接固定する（ユーザーが操作した瞬間に実処理へ戻る）。
-  if (initialState === AnimState.Stagger) {
-    face.previewAmount = 0.9;
-    face.previewBelly = 0;
-  }
+  // Puppet が hit() を出したら表情も反応させる（gameMain と同じ結線）。
+  // preview 固定は使わないので、これが無いと 3 キーで体だけが怯む。
+  puppet?.stats.hitReceived.on(r => face?.onHitReceived(r, { belly: false, attackerIsCaptor: false }));
   v.scene.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (mesh.isMesh) { mesh.castShadow = true; mesh.receiveShadow = true; }
@@ -248,19 +242,6 @@ function tick(dt: number): void {
   face?.update(dt);
   faceSink?.flush();
   frameCount += 1;
-}
-
-/** 食らい顔を出す。怯みの段階に応じて HitResult を作り、PlayerFace へ渡す。 */
-function playHurtFace(): void {
-  if (!face) return;
-  const tier = puppet?.staggerTier ?? 1;
-  const stagger = tier === 1 ? StaggerTier.Small : tier === 2 ? StaggerTier.Medium
-    : tier === 3 ? StaggerTier.Large : StaggerTier.GuardBreak;
-  const damage = tier === 1 ? 8 : tier === 2 ? 18 : tier === 3 ? 30 : 42;
-  face.onHitReceived(new HitResult(damage, stagger), {
-    belly: false,
-    attackerIsCaptor: false,
-  });
 }
 
 function applyCamera(): void {
@@ -325,24 +306,10 @@ function updateHud(): void {
 
 // ---- 入力 --------------------------------------------------------------
 
-/** 怯み段階に応じた表情の強さ（サンドボックスの固定表示用）。 */
-function hurtPreviewFor(tier: StaggerTier): number {
-  return tier === StaggerTier.Small ? 0.66 : tier === StaggerTier.Medium ? 0.88
-    : tier === StaggerTier.Large ? 1 : 1;
-}
-
 function setMotion(state: AnimState): void {
   frameCount = 0;
   time = 0;
-  if (face) {
-    face.previewAmount = -1; face.previewBelly = -1;
-    // Stagger は PlayerFace の hold が短く 0.4 秒で無表情に戻ってしまうため、
-    // サンドボックスではpreview で固定して「耐える顔」を見せ続ける（3 キーでも反映される）。
-    if (state === AnimState.Stagger) {
-      face.previewAmount = puppet ? hurtPreviewFor(puppet.staggerTier) : 0.88;
-      face.previewBelly = 0;
-    }
-  }
+  if (face) { face.previewAmount = -1; face.previewBelly = -1; }
   puppet?.set(state);
 }
 
@@ -519,6 +486,7 @@ requestAnimationFrame(loop);
   },
   renderer, scene, camera,
 };
+
 
 
 
