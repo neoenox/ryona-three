@@ -14,8 +14,8 @@ import type { SfxAudioBuffer } from './feel/webAudioSfx';
 // ---------------------------------------------------------------- 配合
 export interface PainShape { angry: number; sad: number; mouth: number; grit: number; blink: number }
 
-/** 顔を殴られたときの既定の配合。目は強くつぶり、口をわずかに開けて歯を食いしばる。 */
-export const DefaultFacePain: PainShape = { angry: 0.85, sad: 0.62, mouth: 0.20, grit: 0.95, blink: 1.00 };
+/** 顔を殴られたときの既定の配合。目を強くつぶり、眉を下げて寄せ、口を結んで歯を食いしばる（苦痛に耐える顔）。 */
+export const DefaultFacePain: PainShape = { angry: 0.95, sad: 0.18, mouth: 0.10, grit: 1.00, blink: 1.00 };
 /** 腹パンの既定の配合。眉を寄せたまま口を開け、目を強くつぶって息を漏らす。 */
 export const DefaultBellyPain: PainShape = { angry: 0.93, sad: 0.24, mouth: 0.52, grit: 0.40, blink: 1.00 };
 

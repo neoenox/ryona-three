@@ -48,11 +48,12 @@ const BELLY = { belly: true, attackerIsCaptor: false };
 
 describe('PainShape', () => {
   it('既定の配合と lerp', () => {
-    expect(DefaultFacePain).toEqual({ angry: 0.85, sad: 0.62, mouth: 0.20, grit: 0.95, blink: 1 });
+    // 2026-11-27: 苦痛に耐える顔へ変更（眉を下げて寄せ、口を結び、歯を食いしばる）。
+    expect(DefaultFacePain).toEqual({ angry: 0.95, sad: 0.18, mouth: 0.10, grit: 1.00, blink: 1 });
     expect(DefaultBellyPain).toEqual({ angry: 0.93, sad: 0.24, mouth: 0.52, grit: 0.40, blink: 1 });
     const m = lerpPain(DefaultFacePain, DefaultBellyPain, 0.5);
-    expect(m.angry).toBeCloseTo(0.89, 6);
-    expect(m.mouth).toBeCloseTo(0.36, 6);
+    expect(m.angry).toBeCloseTo(0.94, 6);
+    expect(m.mouth).toBeCloseTo(0.31, 6);
     expect(lerpPain(DefaultFacePain, DefaultBellyPain, 5)).toEqual(DefaultBellyPain);
   });
   it('表情シートは 8 種で、閉じるだけ以外は目に力が入る', () => {
