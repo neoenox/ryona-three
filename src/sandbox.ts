@@ -214,6 +214,14 @@ void slot.load((v) => {
     mount: () => null,
   };
   face = new PlayerFace(env, faceSink);
+  // 起動時に ?state=stagger が指定されていたら、体だけでなく顔も食らい状態にする。
+  // これが無いと「表情が反映されていない」ように見える（T キーを押すまで無表情）。
+  // time=0 のまま onHitReceived を呼ぶと holdUntil が 0 のままで pain が立ち上がらないため、
+  // 初期表示は previewAmount で直接固定する（ユーザーが操作した瞬間に実処理へ戻る）。
+  if (initialState === AnimState.Stagger) {
+    face.previewAmount = 0.9;
+    face.previewBelly = 0;
+  }
   v.scene.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (mesh.isMesh) { mesh.castShadow = true; mesh.receiveShadow = true; }
@@ -320,6 +328,8 @@ function updateHud(): void {
 function setMotion(state: AnimState): void {
   frameCount = 0;
   time = 0;
+  // 初期表示で固定した表情を解除し、実際の PlayerFace 処理へ戻す。
+  if (face) { face.previewAmount = -1; face.previewBelly = -1; }
   puppet?.set(state);
 }
 
@@ -339,7 +349,7 @@ window.addEventListener('keydown', (e) => {
       setMotion(AnimState.Attack);
       break;
     case 'KeyT':
-      if (puppet) { puppet.staggerTier = cycle(tierCycle, puppet.staggerTier); setMotion(AnimState.Stagger); playHurtFace(); }
+      if (puppet) { puppet.staggerTier = cycle(tierCycle, puppet.staggerTier); setMotion(AnimState.Stagger); time = 0.01; playHurtFace(); }
       break;
     case 'KeyF':
       if (puppet) {
