@@ -28,6 +28,9 @@
 import * as THREE from 'three';
 import { VRM, VRMHumanBoneName } from '@pixiv/three-vrm';
 import { GrappleKind, StaggerTier } from './core';
+import { HitResult } from './core/types';
+import { PlayerFace, FaceAnimState, type PlayerFaceEnv } from './game/playerFace';
+import { VrmFaceSink } from './game/vrmFaceSink';
 import { CharacterAnimator, AnimState } from './rig/characterAnimator';
 import { ProceduralRig } from './rig/proceduralRig';
 import { UTransform } from './unity/transform';
@@ -164,7 +167,11 @@ let vrm: VRM | null = null;
 let model: UTransform | null = null;
 let animator: CharacterAnimator | null = null;
 let puppet: SandboxPuppet | null = null;
+let face: PlayerFace | null = null;
+let faceSink: VrmFaceSink | null = null;
 let ready = false;
+
+/** いまの怯み段階。Stagger に入ったときに食らい顔を出すのに使う。 */
 
 const slot = new VrmCharacterSlot(scene, {
   fileName: 'mio_v1.vrm',
@@ -188,6 +195,25 @@ void slot.load((v) => {
   puppet = new SandboxPuppet(animator, model);
   puppet.attackKind = initialAttack;
   puppet.set(initialState);
+  // 表情を接続する。無いと体だけ反応して顔が無表情のままになる。
+  faceSink = new VrmFaceSink(v);
+  const env: PlayerFaceEnv = {
+    now: () => time,
+    random: Math.random,
+    get isDead() { return false; },
+    grapple: () => null,
+    anim: () => ({
+      state: puppet && animator && animator.current === AnimState.Down ? FaceAnimState.Down : FaceAnimState.Other,
+      stateTime: animator?.stateTime ?? 0,
+      stateDuration: animator?.stateDuration ?? 1,
+      heldFacePunchImpulse: 0, heldFacePunchBrace: 0, heldComboDangle: 0,
+      isHeldBellyPunch: false, isHeldFacePunch: false,
+      heldBellyPunchFold: 0, heldBellyPunchAge: 0, heldBellyPunchFatigue: 0,
+      heldBellyCaptorLift: 0, heldFacePunchFatigue: 0, dreadLook: 0, finisherHoistWeight: 0,
+    }),
+    mount: () => null,
+  };
+  face = new PlayerFace(env, faceSink);
   v.scene.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (mesh.isMesh) { mesh.castShadow = true; mesh.receiveShadow = true; }
@@ -211,7 +237,22 @@ function tick(dt: number): void {
   animator.lateUpdate({ time, deltaTime: dt, unscaledTime: time, unscaledDeltaTime: dt, hitStopActive: false });
   // 正規化ボーンに入れた姿勢を、実際のメッシュ（と揺れ物）へ流す。呼ばないと T ポーズのまま映る（gameMain と同じ順）。
   vrm?.update(dt);
+  face?.update(dt);
+  faceSink?.flush();
   frameCount += 1;
+}
+
+/** 食らい顔を出す。怯みの段階に応じて HitResult を作り、PlayerFace へ渡す。 */
+function playHurtFace(): void {
+  if (!face) return;
+  const tier = puppet?.staggerTier ?? 1;
+  const stagger = tier === 1 ? StaggerTier.Small : tier === 2 ? StaggerTier.Medium
+    : tier === 3 ? StaggerTier.Large : StaggerTier.GuardBreak;
+  const damage = tier === 1 ? 8 : tier === 2 ? 18 : tier === 3 ? 30 : 42;
+  face.onHitReceived(new HitResult(damage, stagger), {
+    belly: false,
+    attackerIsCaptor: false,
+  });
 }
 
 function applyCamera(): void {
@@ -298,7 +339,7 @@ window.addEventListener('keydown', (e) => {
       setMotion(AnimState.Attack);
       break;
     case 'KeyT':
-      if (puppet) { puppet.staggerTier = cycle(tierCycle, puppet.staggerTier); setMotion(AnimState.Stagger); }
+      if (puppet) { puppet.staggerTier = cycle(tierCycle, puppet.staggerTier); setMotion(AnimState.Stagger); playHurtFace(); }
       break;
     case 'KeyF':
       if (puppet) {
@@ -406,7 +447,7 @@ requestAnimationFrame(loop);
     render(); updateHud();
   },
   setAttackKind(kind: number) { if (puppet) puppet.attackKind = kind; setMotion(AnimState.Attack); render(); updateHud(); },
-  setStaggerTier(tier: StaggerTier) { if (puppet) puppet.staggerTier = tier; setMotion(AnimState.Stagger); render(); updateHud(); },
+  setStaggerTier(tier: StaggerTier) { if (puppet) puppet.staggerTier = tier; setMotion(AnimState.Stagger); playHurtFace(); render(); updateHud(); },
   setGrabKind(kind: GrappleKind) { if (puppet) puppet.grabKind = kind; setMotion(AnimState.Grabbed); render(); updateHud(); },
   setDownForward(v: boolean) { if (puppet) puppet.downForward = v; render(); updateHud(); },
   struggle() { puppet?.struggle(); },
@@ -446,6 +487,7 @@ requestAnimationFrame(loop);
   },
   get animator() { return animator; },
   get puppet() { return puppet; },
+  get face() { return face; },
   get bone() {
     return (name: string) => {
       const b = vrm?.humanoid?.getNormalizedBoneNode(name as VRMHumanBoneName);
@@ -454,3 +496,6 @@ requestAnimationFrame(loop);
   },
   renderer, scene, camera,
 };
+
+
+
