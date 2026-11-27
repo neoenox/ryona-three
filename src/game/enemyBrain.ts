@@ -1260,8 +1260,8 @@ export class EnemyBrain implements WallEnemy, GroupMember {
   }
 
   /** この敵の効果音。位置を持たせて「どこから鳴ったか」が分かるようにする。 */
-  sfx?: (id: 'tell' | 'tellHeavy' | 'swing', volume: number) => void;
-  protected playSfx(id: 'tell' | 'tellHeavy' | 'swing', volume: number): void { this.sfx?.(id, volume); }
+  sfx?: (id: 'tell' | 'tellHeavy' | 'swing' | 'impact', volume: number) => void;
+  protected playSfx(id: 'tell' | 'tellHeavy' | 'swing' | 'impact', volume: number): void { this.sfx?.(id, volume); }
 
   protected dataOf(id: AttackId): AttackData | null {
     switch (id) {
@@ -1750,7 +1750,7 @@ export class EnemyBrain implements WallEnemy, GroupMember {
     });
     this.player.lastHitZone = PunchZone.Body;
     this.player.receiveHit(this.state, squeeze, { position: { x: this.pos.x, y: this.pos.y, z: this.pos.z }, brain: this });
-    this.world.log?.('[sfx] impact 0.55');
+    this.playSfx('impact', 0.55);
   }
 
   /** 押さえつけ中の膝蹴り。彼女は掴まれたままなので姿勢は崩れずダメージだけ入る。 */
@@ -1765,7 +1765,7 @@ export class EnemyBrain implements WallEnemy, GroupMember {
     this.player.lastHitZone = PunchZone.Body;
     this.player.receiveHit(this.state, knee, { position: { x: this.pos.x, y: this.pos.y, z: this.pos.z }, brain: this }, C.HeldKneeBellyDamage);
     grapple.kickKnee();
-    this.world.log?.('[sfx] impact 0.85');
+    this.playSfx('impact', 0.85);
     this.world.log?.(`[Pin] knee ${this.name} left=${this.pinKneesLeft} hp=${this.player.state.hp.toFixed(0)}`);
 
     if (this.pinKneesLeft === 0 && grapple.captor === this) {
@@ -1785,7 +1785,7 @@ export class EnemyBrain implements WallEnemy, GroupMember {
     this.player.lastHitZone = zone;
     this.player.receiveHit(this.state, punch, { position: { x: this.pos.x, y: this.pos.y, z: this.pos.z }, brain: this },
       zone === PunchZone.Body ? C.WallSplitPunchBelly * scale : 0);
-    this.world.log?.(`[sfx] impact ${Mathf.clamp01(0.7 + 0.1 * scale).toFixed(2)}`);
+    this.playSfx('impact', Mathf.clamp01(0.7 + 0.1 * scale));
     this.world.log?.(`[WallSplit] punch ${this.name} hp=${this.player.state.hp.toFixed(0)} belly=${this.player.heldBellyDamage.toFixed(0)}`);
   }
 

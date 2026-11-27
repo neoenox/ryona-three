@@ -20,6 +20,7 @@ import { MountCamera, type MountCameraDeps } from './feel/mountCamera';
 import { WallPinCamera } from './feel/wallPinCamera';
 import { progress as mountProgress, fear as mountFear, blocksGetUp } from './feel/groundMount';
 import { blocksGetUp as haulBlocksGetUp, EscapeInputs as HaulEscapeInputs } from './feel/groundHaul';
+import { SfxId } from './feel/proceduralSfx';
 import { WallDirector, type WallPinSite } from './wallDirector';
 import { WallStage } from './grappleSession';
 import { ThirdPersonCamera, type CameraTarget, type CameraWorld, type CameraFrame } from './thirdPersonCamera';
@@ -62,6 +63,12 @@ export interface SessionInput {
   unscaledDeltaTime?: number;
 }
 
+/** 効果音の出口。位置がある音は 3D で鳴らす（C# の PlayAt 相当）。 */
+export interface SessionSfx {
+  play(id: SfxId, volume: number): void;
+  playAt(id: SfxId, volume: number, position: THREE.Vector3): void;
+}
+
 export interface GameSessionOptions {
   launch?: LaunchOptions;
   /** 敵の数（既定 3）。名前は A, B, C… 背丈の指定が無いので役割は名前順。 */
@@ -80,6 +87,12 @@ export interface GameSessionOptions {
   heightOf?: (brain: EnemyBrain) => number;
   /** 壁の押し出し先。無ければ各アリーナの奥に 1 つずつ（見た目なし）。 */
   sites?: WallPinSite[];
+  /** 壁の叩きつけ・投げ捨ての音。描画側の WebAudio から渡す（無ければ無音）。 */
+  wallSfx?: (id: 'impact' | 'stagger' | 'hurtBelly' | 'swing' | 'bodyDrop', volume: number) => void;
+  /** 掴み・敵の予備動作・遭遇の効果音。描画側の WebAudio から渡す（無ければ無音）。 */
+  sfx?: SessionSfx;
+  /** 壁の叩きつけ・二人がかりの演出（CombatFeel.wallFeel を渡す）。 */
+  wallFeel?: { onWallSlam?(): void; onWallSplitFinisher?(): void; onWallGangHit?(strength: number): void };
   log?: (message: string) => void;
 }
 
@@ -168,8 +181,6 @@ export class GameSession {
   readonly wallCamera: WallPinCamera;
   private wallCameraActive = false;
   private kneesReported = false;
-  /** 馬乗りの打撃音。 */
-  mountSfx: ((info: { zone: 'face'; left: boolean; damage: number }) => void) | null = null;
   /** 馬乗りの拳から彼女の頭までの距離（描画側が毎フレーム設定する）。null なら当たり判定しない。 */
   mountFistDistance: number | null = null;
   /**
@@ -192,6 +203,7 @@ export class GameSession {
     const launch = opts.launch ?? LaunchOptions.current;
     this.random = opts.random ?? Math.random;
     const log = opts.log ?? (() => {});
+    const sfx = opts.sfx;
 
     this.stats = new PlayerStats<EnemyBrain>(launch);
     this.motor = new PlayerMotor(this.stats);
@@ -200,6 +212,9 @@ export class GameSession {
 
     this.body.faceTowards = d => { if (d.lengthSq() > 1e-6) this.body.yaw = Math.atan2(d.x, d.z); };
     this.grapple = new PlayerGrapple<EnemyBrain>(this.stats, this.body, { AnkleStandoff: 0.85, AnkleLimitSeconds: 1.6, AnkleMashInputs: 8 });
+    if (sfx) {
+      this.grapple.hooks.playSfx = (id, v) => sfx.play(id === 'impact' ? SfxId.Impact : SfxId.Guard, v);
+    }
 
     // 手首ロック。掴まれたとき輪を外して「必要入力数の倍率」を残す（PlayerGrapple.Hold.cs）。
     this.wristLock = new PlayerWristLock({
@@ -232,6 +247,9 @@ export class GameSession {
       camera: this.camera,
       screenLock: this.lock,
       heightOf: opts.heightOf,
+      playBodyDrop: (position, volume) => sfx?.playAt(SfxId.BodyDrop, volume, position),
+      playEntry: (position, volume) => sfx?.playAt(SfxId.TellHeavy, volume, position),
+      playClear: () => sfx?.play(SfxId.Clear, 1),
       log,
     }, launch);
 
@@ -239,6 +257,7 @@ export class GameSession {
     this.sites = opts.sites ?? Array.from({ length: 5 }, (_, k) => new PlainWallSite(StartX + 10 * k));
     this.wall = new WallDirector<EnemyBrain>(this.grapple, {
       enemies: () => this.enemies, sites: this.sites, motor: this.motor, random: this.random, log,
+      sfx: opts.wallSfx, feel: opts.wallFeel,
       // 壁の腹パン・顔パンの被弾姿勢（PlayerGrapple.Wall の PlayHeldBellyPunch / PlayHeldFacePunch）。
       animator: {
         playHeldBellyPunch: (seconds, fatigue, impact) => this.heldAnim?.playBellyPunch(seconds, fatigue, impact, 0.14, false, false),
@@ -284,7 +303,7 @@ export class GameSession {
       const b = new EnemyBrain(world, RyonaConfig.instance.Enemy, this.group);
       b.name = String.fromCharCode(65 + i);
       b.role = EnemyRole.Striker;
-      b.place(new THREE.Vector3(100 + i * 2, 0, 0), -Math.PI / 2);
+      if (sfx) b.sfx = (id, v) => sfx.playAt(id === 'tell' ? SfxId.Tell : id === 'tellHeavy' ? SfxId.TellHeavy : id === 'impact' ? SfxId.Impact : SfxId.Swing, v, b.pos);
       b.registerGroup();
       this.enemies.push(b);
     }
@@ -342,13 +361,12 @@ export class GameSession {
       getUpRequested: () => this.stats.getUpRequested,
       requestGetUp: () => this.stats.requestGetUp(),
       strugglePressed: () => false,
-      onPunch: (info: { zone: 'face'; left: boolean; damage: number }) => {
+      onPunch: () => {
         const enemy = this.mount.attacker as unknown as EnemyBrain | null;
         if (!enemy) return;
         const punch = AttackLibrary.light();
         punch.flinch = 0;
         this.stats.receiveHit(enemy.state, punch, { position: enemy.position, brain: enemy });
-        this.mountSfx?.(info);
       },
       onEnd: () => {},
     };

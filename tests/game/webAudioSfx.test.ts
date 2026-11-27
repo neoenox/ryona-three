@@ -8,7 +8,9 @@ interface Started { buffer: SfxAudioBuffer | null; rate: number; gain: number; p
 function fakeContext() {
   const started: Started[] = [];
   const destination = { name: 'destination' };
+  const listener = { positionX: { value: 0 }, positionY: { value: 0 }, positionZ: { value: 0 } };
   const ctx: SfxAudioContext = {
+    listener,
     sampleRate: 44100,
     destination,
     createBuffer(_ch, length, sr) {
@@ -95,6 +97,33 @@ describe('再生（Play）', () => {
     expect(started[0].gain).toBeCloseTo(0.70 * 0.4, 6);
   });
 
+  test('suspended な AudioContext は resume を 1 回だけ呼び、再開後に鳴らす（競合しても同じ Promise）', async () => {
+    const { ctx: base, started } = fakeContext();
+    let state = 'suspended';
+    let release: (() => void) | undefined;
+    const ctx = {
+      ...base,
+      get state() { return state; },
+      resume: () => {
+        let resolve!: () => void;
+        const promise = new Promise<void>(r => { resolve = r; });
+        release = () => { state = 'running'; resolve(); };
+        return promise;
+      },
+    } as SfxAudioContext;
+    const sfx = new WebAudioSfx(ctx, fixed(0.5));
+    sfx.play(SfxId.Swing);
+    sfx.play(SfxId.Impact);
+    expect(sfx.resumeCount).toBe(1);
+    expect(started.length).toBe(0); // 再開前は鳴らさない
+    const first = sfx.resume();
+    expect(first).toBe(sfx.resume());
+    expect(sfx.resumeCount).toBe(1);
+    release?.();
+    await first;
+    expect(started.length).toBe(2);
+  });
+
   test('被弾の声を鳴らすと、声の種類・素材・高さが通知される（表情が口を合わせるのに使う）。他の音では通知しない', () => {
     const { ctx } = fakeContext();
     const sfx = new WebAudioSfx(ctx, fixed(0.5));
@@ -129,6 +158,13 @@ describe('再生（Play）', () => {
     expect(Voices).toBe(6);
     expect(SpatialVoices).toBe(4);
     expect([SfxId.Swing, SfxId.Impact, SfxId.WallSlam, SfxId.Stagger].map(gain)).toEqual([0.38, 0.95, 1.35, 1.00]);
+  });
+  test('AudioListener を彼女の位置へ動かす（後半のアリーナでも 3D 音が減衰しない）', () => {
+    const { ctx, sfx } = (() => { const h = fakeContext(); return { ...h, sfx: new WebAudioSfx(h.ctx, fixed(0.5)) }; })();
+    sfx.setListener({ x: -34, y: 1.2, z: 0.5 });
+    expect(ctx.listener?.positionX?.value).toBe(-34);
+    expect(ctx.listener?.positionY?.value).toBe(1.2);
+    expect(ctx.listener?.positionZ?.value).toBe(0.5);
   });
 });
 

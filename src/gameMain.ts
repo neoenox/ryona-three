@@ -127,9 +127,24 @@ const fovHandle = { get: () => camera.fov, set: (v: number) => { camera.fov = v;
 // 敵の背丈（Unity のシーンの敵は 3 体で背丈が違う: Grappler 1.85 / Tools 1.79 / Striker 1.72。壁拘束の拘束役は最も高い敵）。
 // 壁カメラの寄せ方（shortT）が拘束役の背丈で変わる。腕の狙い（aimArm）の不具合を直したあとで、顔の読める割合が崩れないことを確認して入れた（REPORT.md の「拘束・膝」）。
 const EnemyHeights = [1.85, 1.79, 1.72];
+
+const WallSfxId = {
+  impact: SfxId.Impact, stagger: SfxId.Stagger, hurtBelly: SfxId.HurtBelly,
+  swing: SfxId.Swing, bodyDrop: SfxId.BodyDrop,
+} as const;
+/** 音は最初のキー入力のあとに作る（ブラウザの自動再生ポリシー）。GameSession の構築時に sfx の出口が呼ばれるので宣言は前へ置く。 */
+let sfx: WebAudioSfx | null = null;
+let voicesLoaded = false;
+
 const session = new GameSession({
   launch: opts, camera: beltCamera, sites: wallSites, heightOf: b => EnemyHeights[(b.name.charCodeAt(0) - 65) % EnemyHeights.length],
   project: projectUnity, fov: fovHandle,
+  wallSfx: (id, v) => sfx?.play(WallSfxId[id], v),
+  sfx: {
+    play: (id, volume) => sfx?.play(id, volume),
+    // ゲーム座標（x 反転）を Unity 空間へ戻してから 3D 再生する。
+    playAt: (id, volume, position) => sfx?.playAt({ x: -position.x, y: position.y, z: position.z }, id, volume),
+  },
   log: m => { if (opts.has('gamelog')) console.log(m); },
 });
 beltCamera.currentX = session.body.position.x;
@@ -372,6 +387,16 @@ void vrmSlot.load(v => {
     mount: () => mountView(),
   });
   animator.teleported();
+  // 足音・着地音（Unity の FootstepSfx）。足の接地と体が床に着いた瞬間に合わせる。
+  animator.footstep.on(side => {
+    if (session.stats.isDead || session.stats.isDown || session.stats.isStunned) return;
+    const speed = Math.min(1, Math.max(0, ((animator?.planarSpeed ?? 1.5) - 0.5) / 4));
+    sfx?.play(SfxId.Step, 0.45 + 0.55 * speed, side === 0 ? 1.03 : 0.97);
+  });
+  animator.bodyLanded.on(strength => {
+    sfx?.play(SfxId.BodyDrop, 0.7 + 0.3 * strength);
+    shake.shake(0.05 * strength, 0.14);
+  });
   // 被弾の姿勢（折れ・首の反動・グロッキー）を、腹パンの演出と壁の二人がかり・三人がかりから起動する。
   const anim = animator;
   session.heldAnim = {
@@ -426,9 +451,6 @@ const hitStop = new HitStop({
 });
 const shake = new CameraShake();
 const flash = new HitFlash();
-let sfx: WebAudioSfx | null = null;
-/** 音は最初のキー入力のあとに作る（ブラウザの自動再生ポリシー）。 */
-let voicesLoaded = false;
 /** 被弾の声（Unity の Resources/Voice/*.wav）。最初のキー入力でdecodeして登録する。 */
 const loadVoices = async () => {
   if (!sfx || voicesLoaded) return;
@@ -452,9 +474,10 @@ const startAudio = () => {
   if (!sfx) {
     sfx = createBrowserSfx();
     sfx?.hurtVoicePlayed.on(v => face?.onHurtVoice(v.id, v.clip, v.pitch));
+    if (sfx && opts.has('sfxlog')) sfx.log = m => console.log(m);
     void loadVoices();
   }
-  void (sfx?.ctx as unknown as { resume?: () => Promise<void> } | undefined)?.resume?.();
+  void sfx?.resume();
 };
 addEventListener('keydown', startAudio);
 const feel = new CombatFeel({
@@ -514,6 +537,8 @@ function frame() {
   if (!(window as unknown as { __manualFrames?: boolean }).__manualFrames) requestAnimationFrame(frame);
   const raw = manualDt ?? Math.min(clock.getDelta(), 1 / 20);
   const now = performance.now() / 1000;
+  // 3D 音の基準を彼女の位置（Unity 空間）へ。リスナーを原点のままにすると後半のアリーナで音が距離減衰して消える。
+  sfx?.setListener({ x: -session.body.position.x, y: session.body.position.y + 1.2, z: session.body.position.z });
   const anyKey = pressed.size > 0;
 
   if (title && !title.finished) {
