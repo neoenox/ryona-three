@@ -1169,10 +1169,12 @@ export class CharacterAnimator implements GrabbedHost {
   private _downEndHipsZ = -0.87;
 
   /** 倒れたときの腕（仰向け。立ち姿勢のローカル方向、−Y が下）。 */
-  DownArmLUpper = v3(0.42, -0.82, 0.18);
-  DownArmLFore = v3(0.28, -0.45, 0.78);
-  DownArmRUpper = v3(-0.32, -0.86, 0.28);
-  DownArmRFore = v3(0.55, -0.20, 0.76);
+  // 仰向けで倒れたあとの腕。前腕の Z を前に出すと手が胸の前で浮くので、
+  // 横へ開きつつ Y を下げて、手のひらが床に着く形にする（2026-11-27）。
+  DownArmLUpper = v3(0.42, -0.90, 0.10);
+  DownArmLFore = v3(0.34, -0.92, 0.14);
+  DownArmRUpper = v3(-0.42, -0.90, 0.10);
+  DownArmRFore = v3(-0.34, -0.92, 0.14);
 
   private tierPick<T>(small: T, medium: T, large: T, guardBreak: T = large, none: T = small): T {
     switch (this._tier) {
@@ -1457,8 +1459,10 @@ export class CharacterAnimator implements GrabbedHost {
     }
 
     // 仰向けに倒す（-90 で完全に水平）。体ごと横向きに倒すと、前髪は顔の横（床）へ落ちるので顔が見える。
+    // 横倒しの角度。30° だと頭と足が左右に 0.5m ずれて「斜めに倒れた」ように見えるので
+    // 小さくする（前髪が床側へ落ちる程度の 10° で十分）。
     pose.LayAngle = this._downEndLay * fall;
-    pose.LaySide = -30 * fall;
+    pose.LaySide = -10 * fall;
 
     // 空中はまだ倒しきらない。着地してから水平になる（0.25 秒で寄せる）。空中で -92° まで回すと、板のように飛んでいく画になる。
     if (this._downLaunched) {
@@ -1475,10 +1479,11 @@ export class CharacterAnimator implements GrabbedHost {
     pose.FootR.add(mul(normalized(sub(R.RestHips, pose.FootR)), buckle));
 
     // 足は倒れ始めに地面から離れる。山なりに浮いて、倒れきる前に床へ戻る。
+    // 仰向けでは左右へ開きすぎず、浮かせも小さく（旧 0.10/0.15 だと足が V 字に開いて浮いた）。
     const liftL = Math.sin(Mathf.clamp01((rise - 0.05) / 0.62) * Math.PI);
     const liftR = Math.sin(Mathf.clamp01((rise - 0.14) / 0.64) * Math.PI);
-    pose.FootL.add(v3(0, 0.10 * liftL, 0.10 * liftL));
-    pose.FootR.add(v3(0, 0.15 * liftR, 0.13 * liftR));
+    pose.FootL.add(v3(0, 0.04 * liftL, 0.06 * liftL));
+    pose.FootR.add(v3(0, 0.05 * liftR, 0.07 * liftR));
 
     // 支点は倒れ始めの足元で固定する（浮いた足を支点にすると腰の軌道が途中で折れて「宙返り」に見える）。
     const pivot = mul(add(R.RestFootL, R.RestFootR), 0.5);
@@ -1508,12 +1513,13 @@ export class CharacterAnimator implements GrabbedHost {
     pose.ArmRUpper = lerpV(Stance.ArmRUpper, this.DownArmRUpper, settle);
     pose.ArmRFore = lerpV(Stance.ArmRFore, this.DownArmRFore, settle);
 
-    // 二次動作: 被弾で腕が前へ振られ、倒れるにつれて横へ開いて流れる。
+    // 二次動作: 被弾で腕が少し反応するが、前に振り出すと「手を突いて倒れる」ように見える。
+    // 倒れる方向へ流す程度に抑える（2026-11-27）。
     const whip = Math.sin(Mathf.clamp01(rise / 0.42) * Math.PI);
-    pose.ArmLUpper.add(v3(0.10 * whip, 0.30 * whip, 0.50 * whip));
-    pose.ArmRUpper.add(v3(0.12 * whip, 0.10 * whip, 0.34 * whip));
-    pose.ArmLFore.add(v3(0, 0.16 * whip, 0.20 * whip));
-    pose.ArmRFore.add(v3(0.30 * whip, 0.45 * whip, 0.24 * whip));
+    pose.ArmLUpper.add(v3(0.10 * whip, 0.30 * whip, 0.10 * whip));
+    pose.ArmRUpper.add(v3(0.12 * whip, 0.10 * whip, 0.08 * whip));
+    pose.ArmLFore.add(v3(0, 0.16 * whip, 0.04 * whip));
+    pose.ArmRFore.add(v3(0.30 * whip, 0.45 * whip, 0.04 * whip));
 
     // 倒れる途中で腕が横へ開く（体から離れて流れる＝力が抜けた画）
     const splay = Math.sin(Mathf.clamp01(fall) * Math.PI);
@@ -1562,7 +1568,8 @@ export class CharacterAnimator implements GrabbedHost {
     }
 
     // 床下がりのクランプは最後に 1 回だけ（先に掛けると、着地の沈みと呼吸で背中が床を突き抜けたり、腰の軌道が折れたりする）。
-    pose.HipsOffset.y = Math.max(pose.HipsOffset.y, 0.11 - R.RestHips.y);
+    // 0.11 だと背中が床から 11cm 浮いて見えるので、体の厚み分だけ下げる（2026-11-27）。
+    pose.HipsOffset.y = Math.max(pose.HipsOffset.y, 0.06 - R.RestHips.y);
 
     // 立ち上がりはこの位置から始める（固定値だと倒れた位置と合わない）。
     this._downEndHipsY = pose.HipsOffset.y;
