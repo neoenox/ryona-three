@@ -205,7 +205,7 @@ export class PlayerFace {
   /** ダメージを受けたあとの表情は目を閉じるのを標準にする（ユーザー指定 2026-11-23）。 */
   closeEyesWhenHurt = true;
   /** 最後にダメージを受けてから、この秒数は目を閉じたままにする。 */
-  hurtEyesClosedSeconds = 1.2;
+  hurtEyesClosedSeconds = 0.6;
   eyeCloseAtDown = 0.38;
   eyeOpenAtGetUp = 0.55;
   eyeCloseSeconds = 0.22;
@@ -379,10 +379,9 @@ export class PlayerFace {
       case StaggerTier.Large: peak = 1; break;
       default: peak = 0.45;
     }
-    // 目を閉じている時間（closeEyesWhenHurt）より短いと、痛みが引いた直後に
-    // 目が開いて「耐えていた」感じが途切れる。顔の表情も同じ長さまで保持する。
-    let hold = Math.max(result.stunSeconds + this.holdExtraSeconds,
-      this.closeEyesWhenHurt ? this.hurtEyesClosedSeconds : 0);
+    // 表情の保持は硬直＋0.12 秒。目を閉じる時間（closeEyesWhenHurt）より長くすると
+    // 「痛みが引いたのに顔が耐えたまま」になるので、自然な方を選ぶ。
+    let hold = result.stunSeconds + this.holdExtraSeconds;
 
     // 腹パンは同じ段でも重く見せる。
     if (belly) { peak += this.bellyPeakBonus; hold += this.bellyHoldExtraSeconds; }

@@ -30,7 +30,7 @@ const attackFactories: Record<number, () => AttackData> = {
 /** 攻撃を 1 回振り終えてから、次を振るまでの間（秒）。 */
 const AttackGapSeconds = 0.45;
 /** 怯みが解けてから、次の被弾までの間（秒）。 */
-const StaggerGapSeconds = 2.0;
+const StaggerGapSeconds = 1.2;
 /** 倒れる動きを繰り返し見るときの 1 周（秒）。倒れ終えて床に留まる姿も見えるだけ取る。 */
 const DownCycleSeconds = 3.5;
 /** 起き上がりを見るとき、倒れてから起き上がりを頼むまで（秒）。 */
