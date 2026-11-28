@@ -165,9 +165,12 @@ function mountLeg(joints: EnemyJoints, left: boolean, kneel: number, seated: num
     .addScaledVector(input.myUp, -0.06).normalize();
   const bend = shin.clone().projectOnPlane(thigh);
   const parentQ = hip.parent ? hip.parent.getWorldQuaternion(new THREE.Quaternion()) : new THREE.Quaternion();
+  // C# は Quaternion.LookRotation(-bendDirection, -thighDirection)（ローカル +Z = -bend、+Y = -thigh）。
+  // three の Matrix4.lookAt は +Z が eye - target を向くので、target に +bend を渡して +Z = -bend にする。
+  // -bend を渡すと屈曲平面が太ももの周りで鏡映され、脛が体の内側（胸・顔の上）へ跳ね上がる。
   const mounted = parentQ.clone().invert().multiply(
     new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(
-      new THREE.Vector3(), bend.clone().negate(), thigh.clone().negate())));
+      new THREE.Vector3(), bend.clone(), thigh.clone().negate())));
   const openHip = new THREE.Quaternion().setFromEuler(new THREE.Euler(
     d((left ? -57 : -27) - 23 * swing),
     d(sign * (12 + 18 * swing)),

@@ -31,10 +31,11 @@ export function poseHauled(a: CharacterAnimator, haul: HaulView): PoseValues {
   pose.LaySide = 0;
   pose.TorsoRoll = 0;
 
-  // 腕は脇の下に入った敵の前腕に押し上げられ、二の腕が横へ開いて肘から先が垂れる。
+  // 腕は脇の下に入った敵の前腕に押し上げられ、二の腕が横へ開く。前腕は力なく垂れるが、
+  // 肘を軽く曲げて手が腿の前（自分の体側）へ寄る（真っ直ぐ下ろすとマネキンに見える。2026-11-28）。
   const limp = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.0, 0.35, lift));
   const hangLUpper = v3(0.66, -0.70, 0.12);
-  const hangLFore = v3(0.22, -0.95, 0.16);
+  const hangLFore = v3(0.06, -0.95, 0.38);
   pose.ArmLUpper = lerpV(a.DownArmLUpper, hangLUpper, limp);
   pose.ArmLFore = lerpV(a.DownArmLFore, hangLFore, limp);
   pose.ArmRUpper = lerpV(a.DownArmRUpper, mirrorX(hangLUpper), limp);
@@ -84,10 +85,11 @@ export function proneHauledArmDirections(haul: HaulView, now: number, fwd: THREE
   const downForeR = comb(0.58, 0.52, -0.26);
 
   // 正面から脇の下へ腕を差し込まれているので、二の腕は横へ開いて敵の前腕に乗る。
+  // 前腕は肘を曲げて体の前へ巻き込み、手が腿の前でぶら下がる（真っ直ぐ下ろすとマネキンに見える。2026-11-28）。
   let hangUpperL = comb(0.12, 0.66, -0.70);
-  const hangForeL = comb(0.16, 0.22, -0.95);
+  const hangForeL = comb(0.30, -0.30, -0.90);
   let hangUpperR = comb(0.12, -0.66, -0.70);
-  const hangForeR = comb(0.16, -0.22, -0.95);
+  const hangForeR = comb(0.30, 0.30, -0.90);
 
   const pulse = Mathf.clamp01(haul.strugglePulse);
   if (pulse > 0.001) {
@@ -104,9 +106,10 @@ export function proneHauledArmDirections(haul: HaulView, now: number, fwd: THREE
 /** 相手の腕を掴み返さず腕を下ろす（引き起こしから直接入った拘束の間）。 */
 export function applyHaulDaze(pose: PoseValues): void {
   pose.ArmLUpper = lerpV(pose.ArmLUpper, v3(0.18, -0.96, 0.04), 0.85);
-  pose.ArmLFore = lerpV(pose.ArmLFore, v3(0.06, -0.95, 0.15), 0.85);
+  // 前腕は肘を曲げて体の前へ（手が腿の前に来る）。真っ直ぐ下ろすと棒のように見える。
+  pose.ArmLFore = lerpV(pose.ArmLFore, v3(0.04, -0.82, 0.56), 0.85);
   pose.ArmRUpper = lerpV(pose.ArmRUpper, v3(-0.18, -0.96, 0.04), 0.85);
-  pose.ArmRFore = lerpV(pose.ArmRFore, v3(-0.06, -0.95, 0.15), 0.85);
+  pose.ArmRFore = lerpV(pose.ArmRFore, v3(-0.04, -0.82, 0.56), 0.85);
   pose.TorsoPitch = Mathf.lerp(pose.TorsoPitch, 12, 0.6);
   pose.HeadPitch = Mathf.lerp(pose.HeadPitch, 14, 0.6);
 }

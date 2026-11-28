@@ -135,6 +135,26 @@ describe('HeldPunch: 顔パン', () => {
     expect(Math.sign(fromRight.anim.DebugHeadYaw)).toBe(-Math.sign(fromLeft.anim.DebugHeadYaw));
   });
 
+  test('殴られた側の腕は羽交い締めのまま畳まれ、手首が胸・顔の側へ寄る（横へ突っ張らない）', () => {
+    const calm = setup(view(GrappleKind.Back));
+    const hit = setup(view(GrappleKind.Back));
+    step(calm, 1.0); step(hit, 1.0);
+    hit.anim.playHeldFacePunch(0.5, v3(1, 0, 0), 1);
+    step(hit, 0.05);
+    expect(hit.anim.held.HeldFacePunchImpulse).toBeGreaterThan(0.8);
+
+    const lateral = (h: H) => [Math.abs(h.anim.DebugArmLUpper.x), Math.abs(h.anim.DebugArmRUpper.x)];
+    const calmLat = lateral(calm);
+    const hitLat = lateral(hit);
+    // 片腕だけ上腕が横から前へ落ちる。もう片腕は羽交い締めのまま横へ開いている。
+    expect(Math.min(...hitLat)).toBeLessThan(Math.min(...calmLat) - 0.3);
+    expect(Math.max(...hitLat)).toBeGreaterThan(0.85);
+    const foldedLeft = hitLat[0] < hitLat[1];
+    const wrist = (h: H) => (foldedLeft ? h.sk.rig.LHand! : h.sk.rig.RHand!).position;
+    const near = (h: H) => Math.min(wrist(h).distanceTo(h.sk.rig.Chest!.position), wrist(h).distanceTo(h.sk.rig.Head!.position));
+    expect(near(hit)).toBeLessThan(near(calm) - 0.03);
+  });
+
   test('パンチの強さ（strength）は 0.2〜1.5 に丸める。衝撃は 0.034 秒で振り切って戻る', () => {
     const s = new HeldPunchState();
     s.playFacePunch(0.5, 1, null, 9);

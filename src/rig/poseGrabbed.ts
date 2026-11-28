@@ -583,6 +583,24 @@ function poseBack(host: GrabbedHost, G: GrappleView, pose: PoseValues, pull: num
     pose.ArmRUpper.y += 0.025 * faceImpulse;
     pose.Grip = Mathf.lerp(1, 0.20, comboDangle);
 
+    // 殴られた側の腕は、羽交い締めを解かれないまま肘が曲がり、前腕が胸の前へ畳まれる。
+    // 横へ突っ張ったままの腕は体から浮いて見える（2026-11-28）。手首は胸〜顎の高さへ寄せる。
+    // 顔が振れる側と反対の腕を畳む（同じ側だと前腕が顔を隠す）。
+    const fold = Mathf.clamp01(faceImpulse * 1.15);
+    if (fold > 0.001) {
+      const foldLeft = lateral < 0;
+      const up = foldLeft ? pose.ArmLUpper : pose.ArmRUpper;
+      const fore = foldLeft ? pose.ArmLFore : pose.ArmRFore;
+      // 上腕は横から前へ落ち、肘は開いたまま（相手の腕に預けた形は崩さない）。
+      up.x = Mathf.lerp(up.x, 0.22, fold);
+      up.y = Mathf.lerp(up.y, 0.08, fold);
+      up.z = Mathf.lerp(up.z, 0.45, fold);
+      // 前腕を内側へ巻き上げる（x は「外へ」の大きさなので 0 に近づけるほど体側へ寄る）。
+      fore.x = Mathf.lerp(Math.abs(fore.x), 0.05, fold);
+      fore.y = Mathf.lerp(fore.y, 0.90, fold);
+      fore.z = Mathf.lerp(fore.z, 0.20, fold);
+    }
+
     // 踏ん張り: 序盤は相手を見つめて怯え、打数が進むほど首が据わらなくなり傾く。
     // グロッキー中の通常顔パンでは、弾かれたあと警戒姿勢に戻らずすぐグロッキーへ落とす。
     const ff = hv.HeldFacePunchFatigue;

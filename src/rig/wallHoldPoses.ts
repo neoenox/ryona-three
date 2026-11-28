@@ -47,13 +47,24 @@ function aimArm(joints: EnemyJoints, left: boolean, goal: THREE.Vector3,
 
 // ------------------------------------------------------------------ WallSplitArm
 
+/**
+ * 打たない間の空き手（Guard）と、パンチの溜め位置。同じ点を使う（溜めから構えへ戻るときに手が跳ばない）。
+ *
+ * 以前は up 1.00 / front 0.56 / 側方 0.30 だった。肩の高さが彼女の頭と同じなので、
+ * 側方 0.30（相手の中心寄り）へ構えると上腕〜前腕が彼女の顔の前を横切っていた（実測）。
+ * 手を脇へ下げ、彼女から見て外側（敵自身の側）へ張り出す。
+ */
+function wallSplitChamber(her: THREE.Vector3, front: THREE.Vector3, side: number): THREE.Vector3 {
+  return her.clone().addScaledVector(vup, 0.90).addScaledVector(front, 0.46)
+    .addScaledVector(vright, side * 0.52);
+}
+
 /** 二体がかりの腹パン。拳が届く時刻 = ダメージが入る時刻。 */
 export function wallSplitPunch(joints: EnemyJoints, left: boolean, her: THREE.Vector3,
   front: THREE.Vector3, side: number, age: number, windupSeconds: number, weight: number,
   bodyRight: THREE.Vector3, face = false, faceTarget: THREE.Vector3 | null = null,
   torso: { pitch: number; yaw: number; roll: number; headPitch: number } | null = null): void {
-  let windup = her.clone().addScaledVector(vup, 1.00).addScaledVector(front, 0.56)
-    .addScaledVector(vright, side * 0.30);
+  let windup = wallSplitChamber(her, front, side);
   let belly = her.clone().addScaledVector(vup, 0.88).addScaledVector(front, 0.12);
   if (face) {
     belly = faceTarget ?? her.clone().addScaledVector(vup, 1.45).addScaledVector(front, 0.12);
@@ -91,14 +102,14 @@ export function wallSplitRelax(joints: EnemyJoints, left: boolean, weight: numbe
   aimArm(joints, left, goal, pole, bodyRight, weight);
 }
 
-/** 打たない間の空き手。脇へ下ろして構える。 */
+/** 打たない間の空き手。脇へ下ろして構える。脇を締めず、肘も彼女の顔の線から外へ逃がす。 */
 export function wallSplitGuard(joints: EnemyJoints, left: boolean, her: THREE.Vector3,
   front: THREE.Vector3, side: number, weight: number, bodyRight: THREE.Vector3): void {
-  const goal = her.clone().addScaledVector(vup, 1.00).addScaledVector(front, 0.56)
-    .addScaledVector(vright, side * 0.30);
+  const goal = wallSplitChamber(her, front, side);
   const upper = left ? joints.shoulderL : joints.shoulderR;
-  const pole = upper.getWorldPosition(new THREE.Vector3()).addScaledVector(vup, -0.45)
-    .addScaledVector(front, 0.10);
+  // 肘は真下ではなく彼女から見て外側（敵自身の側）へ開く。前に出すと肘が彼女の顔の前に残る。
+  const pole = upper.getWorldPosition(new THREE.Vector3()).addScaledVector(vup, -0.42)
+    .addScaledVector(vright, side * 0.34).addScaledVector(front, 0.04);
   aimArm(joints, left, goal, pole, bodyRight, weight);
 }
 
