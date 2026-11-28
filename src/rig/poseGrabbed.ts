@@ -354,6 +354,15 @@ function poseBack(host: GrabbedHost, G: GrappleView, pose: PoseValues, pull: num
   const hv = host.held;
   const time = host.now;
   const toCamera = host.cameraYawToMe();
+  // カメラ側（画面手前）の腕。カメラが左なら左、右なら右。カメラ指定が無いテストでは左を手前とみなす。
+  const nearLeft = toCamera <= 0;
+  // 手前の前腕だけを「肘を曲げて前へ」送る。x は開きの大きさなので負を渡さない。
+  const reachNearFore = (left: boolean, x: number, y: number, z: number, w: number) => {
+    const fore = left ? pose.ArmLFore : pose.ArmRFore;
+    fore.x = Mathf.lerp(fore.x, Math.abs(x), w);
+    fore.y = Mathf.lerp(fore.y, y, w);
+    fore.z = Mathf.lerp(fore.z, z, w);
+  };
   const comboDangle = hv.HeldComboDangle;
 
   // 羽交い締め。相手の腕が首に回り、上体を後ろへ反らされる。腰は相手側（後ろ）へ引かれ、膝を折って踏ん張る。
@@ -444,6 +453,8 @@ function poseBack(host: GrabbedHost, G: GrappleView, pose: PoseValues, pull: num
     pose.ArmRUpper = lerpV(pose.ArmRUpper, dangleUpper, comboDangle);
     pose.ArmLFore = lerpV(pose.ArmLFore, dangleFore, comboDangle);
     pose.ArmRFore = lerpV(pose.ArmRFore, dangleFore, comboDangle);
+    // グロッキーでも手前の腕はだらりと下ろさず、肘を曲げて胸の前へ残す（Unity の belly / face の画）。
+    reachNearFore(nearLeft, 0.10, -0.55, 0.85, comboDangle);
     pose.FootPitchL = Mathf.lerp(pose.FootPitchL, 28, comboDangle);
     pose.FootPitchR = Mathf.lerp(pose.FootPitchR, 22, comboDangle);
     pose.Grip = Mathf.lerp(pose.Grip, 0.12, comboDangle);
@@ -469,6 +480,8 @@ function poseBack(host: GrabbedHost, G: GrappleView, pose: PoseValues, pull: num
     pose.ArmRUpper = lerpV(pose.ArmRUpper, v3(0.95, 0.28, 0.14), hoist);
     pose.ArmLFore = lerpV(pose.ArmLFore, v3(0.08, -0.86, 0.44), hoist);
     pose.ArmRFore = lerpV(pose.ArmRFore, v3(0.08, -0.86, 0.44), hoist);
+    // 引き起こし晒しでも、手前の腕だけは前に出しておく（垂らしたままだと腿の横にだらりと見える）。
+    reachNearFore(nearLeft, 0.10, -0.50, 0.88, hoist);
     pose.FootPitchL = Mathf.lerp(pose.FootPitchL, 34, hoist);
     pose.FootPitchR = Mathf.lerp(pose.FootPitchR, 28, hoist);
   }
@@ -530,6 +543,9 @@ function poseBack(host: GrabbedHost, G: GrappleView, pose: PoseValues, pull: num
     pose.ArmRUpper.add(v3(0.08 * lift, armLift, -0.18 * lift));
     pose.ArmLFore = lerpV(pose.ArmLFore, v3(-0.28, -0.82, 0.42), lift);
     pose.ArmRFore = lerpV(pose.ArmRFore, v3(-0.28, -0.82, 0.42), lift);
+    // 腹で折れると肩も 1.4 倍回って前腕が腿の横へ回り込む。手前の腕は肩の回転を見越して上へ向け、
+    // 着地した向きが胸の高さの前方になるようにする（他方の腕は羽交い締めのまま変えない）。
+    reachNearFore(nearLeft, 0.10, 0.85, 0.40, fold);
 
     // 腹パンの合間は苦悶しながらも、しゃがみ込む敵と低い拳を下向きに見つめる（天井を仰がない）。
     if (bodyCombo && hv.hasDreadAngles && comboDangle < 0.99) {
@@ -587,8 +603,8 @@ function poseBack(host: GrabbedHost, G: GrappleView, pose: PoseValues, pull: num
     // 横へ突っ張ったままの腕は体から浮いて見える（2026-11-28）。手首は胸〜顎の高さへ寄せる。
     // 顔が振れる側と反対の腕を畳む（同じ側だと前腕が顔を隠す）。
     const fold = Mathf.clamp01(faceImpulse * 1.15);
+    const foldLeft = lateral < 0;
     if (fold > 0.001) {
-      const foldLeft = lateral < 0;
       const up = foldLeft ? pose.ArmLUpper : pose.ArmRUpper;
       const fore = foldLeft ? pose.ArmLFore : pose.ArmRFore;
       // 上腕は横から前へ落ち、肘は開いたまま（相手の腕に預けた形は崩さない）。
@@ -599,6 +615,15 @@ function poseBack(host: GrabbedHost, G: GrappleView, pose: PoseValues, pull: num
       fore.x = Mathf.lerp(Math.abs(fore.x), 0.05, fold);
       fore.y = Mathf.lerp(fore.y, 0.90, fold);
       fore.z = Mathf.lerp(fore.z, 0.20, fold);
+    }
+    // 畳んだ側と反対（画面手前）の腕も前腕を下へ垂らさず、胸の前へ向ける。
+    // 畳んだ側の分岐は上のまま優先し、ここでは触らない（2026-11-28 の修正を壊さない）。
+    if (!(fold > 0.001 && foldLeft === nearLeft)) {
+      // 肘も横ではなく前へ落とす。開き（x）は羽交い締めのままにして、畳んだ腕のテストを壊さない。
+      const up = nearLeft ? pose.ArmLUpper : pose.ArmRUpper;
+      up.y = Mathf.lerp(up.y, 0.06, fold);
+      up.z = Mathf.lerp(up.z, 0.50, fold);
+      reachNearFore(nearLeft, 0.10, -0.55, 0.85, fold);
     }
 
     // 踏ん張り: 序盤は相手を見つめて怯え、打数が進むほど首が据わらなくなり傾く。

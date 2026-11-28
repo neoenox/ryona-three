@@ -121,6 +121,31 @@ describe('HeldPunch: 腹パン', () => {
     step(h, 0.2);
     expect(h.anim.held.IsHeldBellyPunch).toBe(false);
   });
+
+  test('手前の腕は腹の折れで腿へ垂れず、肘を曲げて胸の高さの前方へ伸びる', () => {
+    const h = setup(view(GrappleKind.Back), () => v3(0, 1.5, -3)); // カメラは彼女の右側 → 手前は右腕
+    step(h, 1.0);
+    h.anim.playHeldBellyPunch(0.5, 0, 1.2, 0.14);
+    step(h, 0.05);
+    const hand = h.sk.rig.RHand!.position;
+    const chest = h.sk.rig.Chest!.position;
+    expect(h.anim.cameraYawToMe()).toBeGreaterThan(0);
+    expect(h.anim.DebugArmRFore.z).toBeGreaterThan(0.6);
+    expect(hand.z - chest.z).toBeGreaterThan(0.25);
+    expect(hand.y).toBeGreaterThan(chest.y);
+    // 奥の腕は羽交い締めのまま（変更しない）
+    expect(h.sk.rig.LHand!.position.z).toBeLessThan(hand.z - 0.2);
+  });
+
+  test('最終打後のグロッキーでも手前の腕は前に残り、真下へ垂れない', () => {
+    const h = setup(view(GrappleKind.Back), () => v3(0, 1.5, -3));
+    step(h, 1.0);
+    h.anim.playHeldBellyPunch(0.8, 0.5, 1.2, 0.14, true);
+    step(h, 0.7);
+    expect(h.anim.held.HeldComboDangle).toBeGreaterThan(0.95);
+    expect(h.anim.DebugArmRFore.z).toBeGreaterThan(0.5);
+    expect(h.sk.rig.RHand!.position.z - h.sk.rig.Chest!.position.z).toBeGreaterThan(0.10);
+  });
 });
 
 describe('HeldPunch: 顔パン', () => {
@@ -173,6 +198,18 @@ describe('HeldPunch: 顔パン', () => {
     expect(s.faceElapsed).toBe(0);
     s.tick(0.1, { frameCount: 11, backHold: false, released: false, buckling: false });
     expect(s.faceElapsed).toBeCloseTo(0.1, 5);
+  });
+  test('畳んでいない手前の腕も胸の前へ向き、畳んだ腕の分岐は壊さない', () => {
+    const h = setup(view(GrappleKind.Back), () => v3(0, 1.5, -3));
+    step(h, 1.0);
+    h.anim.playHeldFacePunch(0.5, v3(-1, 0, 0), 1); // 左から殴る → 左腕を畳み、手前の右腕が自由
+    step(h, 0.05);
+    expect(h.anim.DebugArmLFore.y).toBeGreaterThan(0.8); // 畳んだ腕は従来どおり上へ
+    expect(Math.abs(h.anim.DebugArmLUpper.x)).toBeLessThan(0.7);
+    const hand = h.sk.rig.RHand!.position;
+    const chest = h.sk.rig.Chest!.position;
+    expect(h.anim.DebugArmRFore.z).toBeGreaterThan(0.7);
+    expect(hand.z - chest.z).toBeGreaterThan(0.20);
   });
 });
 
