@@ -124,6 +124,20 @@ describe('OcclusionFade update / apply', () => {
     }
   });
 
+  it('顔を半分以上覆っている（faceOccluder）なら、拘束役・壁拘束中でも透かす', () => {
+    for (const o of [{ heldParticipant: true }, { wallShot: true, isWallCaptor: true }]) {
+      const f = new OcclusionFade();
+      f.fadeSeconds = 0;
+      f.update(0.016, input(v(0, 0, -2), { ...o, faceOccluder: true }));
+      expect(f.currentAlpha).toBe(f.minAlpha);
+    }
+    // 馬乗りの攻撃役だけは従来どおり守る（拳と体が重なる画を消さない）。
+    const f = new OcclusionFade();
+    f.fadeSeconds = 0;
+    f.update(0.016, input(v(0, 0, -2), { inMountShot: true, faceOccluder: true }));
+    expect(f.currentAlpha).toBe(1);
+  });
+
   it('壁ショットで手前に居る敵は即座に消える（alpha 0 → forceOff）', () => {
     const f = new OcclusionFade();
     const { r, log } = fakeRenderer(true);

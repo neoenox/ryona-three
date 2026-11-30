@@ -45,6 +45,11 @@ export interface OcclusionInput {
   readonly wallCaptorPosition: THREE.Vector3 | null;
   /** 拘束中の拘束役と殴打役。消すと腹パン／顔パンの演出が成立しないので近接フェードから守る。 */
   readonly heldParticipant: boolean;
+  /**
+   * この敵が彼女の顔を実際に覆っている（フェードの有無を無視した幾何判定）。
+   * 拘束役・殴打役・壁ショットの除外より優先する。顔が読めることを既定の要件にしているため。
+   */
+  readonly faceOccluder?: boolean;
 }
 
 export class OcclusionFade {
@@ -83,7 +88,12 @@ export class OcclusionFade {
     const inFrontOfWallShot = input.wallShot && !input.isWallCaptor && !input.splitShot && this.inFrontOfWallShot(input);
 
     let target = inFrontOfWallShot ? 0 : 1;
-    if (!input.heldParticipant && !input.wallShot && !input.inMountShot && this.isOccluding(input)) target = this.minAlpha;
+    // 顔を覆っているなら、拘束役・殴打役・壁ショットでも透かす。それ以外は従来どおり
+    // 演出の当事者（heldParticipant / wallShot / inMountShot）をフェードから守る。
+    const blocksFace = input.faceOccluder === true;
+    if (!input.inMountShot && (blocksFace || (!input.heldParticipant && !input.wallShot && this.isOccluding(input)))) {
+      target = this.minAlpha;
+    }
     if (Math.abs(target - this._alpha) < 1e-5 && this.applied) return;
 
     this._alpha = inFrontOfWallShot || input.inMountShot || this.fadeSeconds <= 0.001
