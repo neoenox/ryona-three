@@ -11,7 +11,10 @@ import { AttackData, AttackKind, BodyPart, CombatConstants as C, CombatState, Gr
 import { GrappleSession, SessionBrain, WallStage } from './grappleSession';
 import { Mathf } from './mathf';
 import { PlayerMotor } from './playerMotor';
+import { ThrowExitSeconds, WallAdhereSeconds } from './playerGrapple';
 import { PlayerStats, PunchZone, Vec3 } from './playerStats';
+
+export { WallAdhereSeconds };
 
 export interface WallBrain extends SessionBrain {
   readonly name: string;
@@ -32,9 +35,6 @@ export const WallStageSeconds: Partial<Record<WallStage, number>> = {
   [WallStage.Restrain]: 0.52,
 };
 
-/** 壁へ貼り付いた手首が立ち上がるまでの秒（PlayerGrapple.WallAdhereSeconds）。 */
-export const WallAdhereSeconds = 0.40;
-
 /**
  * 二体目が彼女の横へ着くまでの秒。Unity は敵が歩いて来るので約 3 秒（実際の移動に依存）。
  * この試作は敵の歩きを持たないので、位置を補間する時間として持つ。
@@ -50,8 +50,6 @@ export const CONTACT_SPOT: Vec3 = { x: 0, y: 0, z: 0.10 };
 
 /** 投げ捨ての引き上げ（TossWindup）の長さ（PlayerGrapple.TickWallToss）。 */
 export const TossWindupSeconds = 0.26;
-/** 投げ捨てで壁からレーンへ抜けるまでの秒（滞空より短くする）。通常の戻りは WallExitSeconds（0.25）。 */
-export const ThrowExitSeconds = 0.34;
 /** 投げ捨ての飛距離・高さ（PlayerStats.forceDown に渡す値）。 */
 export const TossLaunchDistance = 1.7;
 export const TossLaunchHeight = 0.95;

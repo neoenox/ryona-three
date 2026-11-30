@@ -7,7 +7,7 @@ import { WallStage } from '../../src/game/grappleSession';
 import { LaunchOptions } from '../../src/game/launchOptions';
 import { GrappleBody, PlayerGrapple } from '../../src/game/playerGrapple';
 import { PlayerStats, PunchZone } from '../../src/game/playerStats';
-import { WallDirector, WallEnemy, WallPinSite } from '../../src/game/wallDirector';
+import { WallDirector, WallEnemy, WallGangThirdSlot, WallPauseAfterKneesSeconds, WallPinSite } from '../../src/game/wallDirector';
 import { v3 } from '../../src/unity/math';
 
 const DT = 1 / 60;
@@ -186,18 +186,51 @@ describe('膝 → 二体目の登場 → 猶予 → 二人がかり', () => {
     h.d.onWallKneesFinished();
     h.run(DT * 2);
     expect(h.d.isWallEntranceCalled).toBe(true);
-    expect(h.d.isWallEntranceWalking).toBe(false); // 0.40 秒の溜め
+    expect(h.d.isWallEntranceWalking).toBe(false); // 0.18 秒の溜め
     expect(h.g.session.wallPauseActive).toBe(true);
     expect(h.g.requiredInputs).toBe(C.WallPauseInputsAfterKnees);
     h.run(0.5);
     expect(h.d.isWallEntranceWalking).toBe(true);
   });
 
-  test('猶予（1.5 秒）のあと二人がかりが始まる。必要入力数は WallSplitEscapeInputs に入れ直される', () => {
+  test('最初の膝で二体目を呼び、膝が終わる前に歩かせ始める（unity の順番は膝 → 呼び出し → 猶予 → 二人がかり）', () => {
+    const h = setup();
+    toHeld(h);
+    h.g.kneeCount = 1;
+    h.run(DT * 2);
+    expect(h.d.isWallEntranceCalled).toBe(true);
+    expect(h.d.isWallEntranceWalking).toBe(false);
+    expect(h.g.session.wallPauseActive).toBe(false); // 膝はまだ続いている
+    h.run(0.3);
+    expect(h.d.isWallEntranceWalking).toBe(true);
+    h.d.onWallKneesFinished();
+    h.run(DT * 2);
+    expect(h.g.session.wallPauseActive).toBe(true);
+    expect(h.g.session.limitRemaining).toBeLessThan(C.WallPauseSeconds); // 膝後の猶予だけ短い
+  });
+
+  test('膝完了の通知が来なくても 5 発目の膝で進み、タイムアウト（約 7.5 秒）まで待たない', () => {
+    const h = setup();
+    toHeld(h);
+    h.g.kneeCount = C.PinKneeCount;
+    h.run(DT * 2);
+    expect(h.d.isWallEntranceCalled).toBe(true);
+    expect(h.g.session.wallPauseActive).toBe(true);
+  });
+
+  test('膝が 0 発のときは通知を受けてから呼ぶ（二体目の呼び忘れがない）', () => {
     const h = setup();
     toHeld(h);
     h.d.onWallKneesFinished();
-    h.run(C.WallPauseSeconds + 0.1);
+    h.run(DT * 2);
+    expect(h.d.isWallEntranceCalled).toBe(true);
+  });
+
+  test('膝後の短い猶予（0.9 秒）のあと二人がかりが始まる。必要入力数は WallSplitEscapeInputs に入れ直される', () => {
+    const h = setup();
+    toHeld(h);
+    h.d.onWallKneesFinished();
+    h.run(WallPauseAfterKneesSeconds + 0.05);
     expect(h.g.session.splitStarted).toBe(true);
     expect(h.g.session.assist).not.toBeNull();
     expect(h.g.requiredInputs).toBeCloseTo(C.WallSplitEscapeInputs, 6);
@@ -331,7 +364,7 @@ describe('3 人がかり → 投げ捨て', () => {
 
   test('3 人がかりの持ち場: 3 人目は右手前の外側、拘束役は奥へ下がる。アシストは二人がかりのまま', () => {
     const h = toGang();
-    expect(h.d.tryGetWallGangSlot(h.third)).toEqual({ lateral: C.WallGangThirdLateral, depth: C.WallGangThirdDepth });
+    expect(h.d.tryGetWallGangSlot(h.third)).toEqual(WallGangThirdSlot);
     expect(h.d.tryGetWallGangSlot(h.captor)).toEqual({ lateral: C.WallGangCaptorLateral, depth: C.WallGangCaptorDepth });
     expect(h.d.tryGetWallGangSlot(h.assist)).toBeNull();
   });
