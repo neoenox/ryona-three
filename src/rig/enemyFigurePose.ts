@@ -235,6 +235,9 @@ export function buildPhasePose(pose: PoseTarget, input: PoseInput, motion: Figur
 
       const guard = clamp(1 - amp * 2, 0, 1);
       if (guard > 0) {
+        // 立ち止まりは脚を真っ直ぐにする。Knee=10 のままだと、すねが前へ出て膝が前折れに見える。
+        pose.KneeR = 0;
+        pose.KneeL = 0;
         pose.ArmRPitch += -20 * guard;
         pose.ElbowR += 30 * guard;
         pose.ArmLPitch += -13 * guard;
@@ -279,8 +282,9 @@ export function buildPhasePose(pose: PoseTarget, input: PoseInput, motion: Figur
       }
       pose.LegRPitch = lerp(0, 8, k);
       pose.LegLPitch = lerp(0, -10, k);
-      pose.KneeR = lerp(10, 24, k);
-      pose.KneeL = lerp(10, 26, k);
+      // Windup→Attack→Recover で膝の符号を揃える。正だとすねが前へ出る。
+      pose.KneeR = lerp(0, -24, k);
+      pose.KneeL = lerp(0, -26, k);
       const release = clamp((t - 0.88) / 0.12, 0, 1);
       if (release > 0) {
         pose.ArmRPitch = lerp(pose.ArmRPitch, Strike.Arm(attack), release);
@@ -309,7 +313,8 @@ export function buildPhasePose(pose: PoseTarget, input: PoseInput, motion: Figur
       if (breakAttack) { pose.ArmLPitch = -70; pose.ElbowL = 10; }
       else { pose.ArmLPitch = -34; pose.ElbowL = 86; }
       pose.LegRPitch = -6; pose.LegLPitch = 12;
-      pose.KneeR = 14; pose.KneeL = 12;
+      // 攻撃中は踏み込み脚の膝を後ろへ折る（正のままだとすねが前へ出る）。
+      pose.KneeR = -14; pose.KneeL = -12;
       break;
     }
     case EnemyPhase.Recover: {
@@ -335,7 +340,7 @@ export function buildPhasePose(pose: PoseTarget, input: PoseInput, motion: Figur
         pose.ArmLPitch = lerp(-26, -34, s); pose.ElbowL = lerp(70, 86, s);
       }
       pose.LegRPitch = lerp(8, -6, s); pose.LegLPitch = lerp(-10, 12, s);
-      pose.KneeR = lerp(24, 14, s); pose.KneeL = lerp(26, 12, s);
+      pose.KneeR = lerp(-24, -14, s); pose.KneeL = lerp(-26, -12, s);
       break;
     }
     case EnemyPhase.Stagger: {

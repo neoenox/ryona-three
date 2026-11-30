@@ -7,6 +7,7 @@ import type { EnemyJoints } from './enemyFigure';
 
 const clamp01 = Mathf.clamp01;
 const smooth = (t: number) => Mathf.smoothStep(0, 1, t);
+const vup = new THREE.Vector3(0, 1, 0);
 
 /**
  * ワールドの回転差 delta を、ノードへ掛ける（C# の `transform.rotation = delta * transform.rotation`）。
@@ -126,17 +127,36 @@ export function solveWallKneeStrike(joints: EnemyJoints, herPos: THREE.Vector3, 
   if (thrust <= 0.02) return;
   const BellyHeight = 0.86;
   const BellyFront = 0.19;
+  /** 蹴りは足裏を彼女の表面へ止める。腹の半径（約 0.20）＋足の厚みぶん手前を狙う。 */
+  const KickSurface = 0.30;
   const front = herForward.clone().setY(0).normalize();
-  const belly = herPos.clone().add(new THREE.Vector3(0, BellyHeight, 0))
-    .addScaledVector(front, kick ? 0.14 : BellyFront);
   const hipL = joints.hipL.getWorldPosition(new THREE.Vector3());
   const hipR = joints.hipR.getWorldPosition(new THREE.Vector3());
   const left = hipL.distanceToSquared(herPos) < hipR.distanceToSquared(herPos);
   const hip = left ? joints.hipL : joints.hipR;
-  const knee = kick ? (left ? joints.ankleL : joints.ankleR) : (left ? joints.kneeL : joints.kneeR);
+  const knee = left ? joints.kneeL : joints.kneeR;
+  const ankle = left ? joints.ankleL : joints.ankleR;
   hip.updateWorldMatrix(true, true);
-  const current = knee.getWorldPosition(new THREE.Vector3()).sub(hip.getWorldPosition(new THREE.Vector3()));
-  const wanted = belly.clone().sub(hip.getWorldPosition(new THREE.Vector3()));
+  const hipPos = hip.getWorldPosition(new THREE.Vector3());
+
+  if (kick) {
+    // 三人目は彼女の斜め横に立つ。腹の中心（front * 0.14）を狙うと腿の長さぶん足が行き過ぎて腹を突き抜ける。
+    // 狙いを「彼女から見た蹴り手の側の表面」へ変え、2 骨 IK で足首をその点に止める。
+    const outward = hipPos.clone().sub(herPos);
+    outward.y = 0;
+    if (outward.lengthSq() < 1e-4) outward.copy(front);
+    outward.normalize();
+    const surface = herPos.clone().addScaledVector(vup, BellyHeight).addScaledVector(outward, KickSurface);
+    const current = ankle.getWorldPosition(new THREE.Vector3());
+    const goal = current.lerp(surface, smooth(clamp01(thrust)));
+    const pole = hipPos.clone().addScaledVector(outward, 0.20).addScaledVector(front, 0.35);
+    solveTwoBone(hip, knee, ankle, goal, pole, vup);
+    return;
+  }
+
+  const current = knee.getWorldPosition(new THREE.Vector3()).sub(hipPos);
+  const wanted = herPos.clone().addScaledVector(vup, BellyHeight)
+    .addScaledVector(front, BellyFront).sub(hipPos);
   if (current.lengthSq() < 1e-6 || wanted.lengthSq() < 1e-6) return;
   const aim = new THREE.Quaternion().setFromUnitVectors(current.clone().normalize(), wanted.clone().normalize());
   const weight = smooth(clamp01(thrust));

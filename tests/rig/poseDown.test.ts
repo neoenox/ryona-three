@@ -205,8 +205,8 @@ describe('PoseDown: 倒れる', () => {
     }
   });
 
-  test('仰向けで倒れきると、腕は床へ横に広がり、掌が床を向く', () => {
-    // 以前は腕が足の方向へ体に沿って伸び、脇に寄ったまま広がらなかった。掌は空を向いていた（2026-11-27）。
+  test('仰向けで倒れきると、腕は肘を曲げて脇腹の横に落ち、掌が床を向く', () => {
+    // 真横へ伸ばすと T ポーズに見えるため、肘を曲げて手を脇腹の横へ落とす（2026-11-30）。
     const h = setup();
     step(h, 0.2);
     knockDown(h);
@@ -214,8 +214,9 @@ describe('PoseDown: 倒れる', () => {
     expect(h.anim.current).toBe(AnimState.Down);
     const r = h.sk.rig;
     const lh = r.LHand!.position, rh = r.RHand!.position;
-    // 左右へ広がる（脇に寄った以前の形は 0.56m）
-    expect(distance(lh, rh)).toBeGreaterThan(0.85);
+    // 脇に密着させず、かつ T ポーズのように横一直線にしない。
+    expect(distance(lh, rh)).toBeGreaterThan(0.60);
+    expect(distance(lh, rh)).toBeLessThan(0.95);
     // 手は床に着いている（潜らず、浮かない）。床は y = 0。
     for (const hand of [lh, rh]) {
       expect(hand.y).toBeGreaterThan(-0.01);

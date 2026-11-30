@@ -310,6 +310,15 @@ describe('PoseGrabbed: 壁と突き飛ばし', () => {
     expect(h.anim.DebugTorsoPitch).toBeCloseTo(10.4, 0);
     expect(h.anim.DebugHeadPitch).toBeCloseTo(9.2, 0);
   });
+
+  test('引き起こし直後でも腹パンが入ればダメージ姿勢へ切り替わる', () => {
+    const h = setup(view(GrappleKind.Back, { haulHandoff: true }));
+    step(h, 0.6);
+    h.anim.playHeldBellyPunch(0.54, 0.35, 1.08, 0.14);
+    step(h, 0.07);
+    expect(h.anim.DebugTorsoPitch).toBeGreaterThan(28);
+    expect(h.anim.DebugHeadPitch).toBeLessThan(-30);
+  });
 });
 
 describe('顔トドメ回避の崩れ（Buckle）', () => {

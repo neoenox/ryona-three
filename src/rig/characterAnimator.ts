@@ -19,7 +19,7 @@ import {
   rotate, rotateTowards, slerpV, sub, v3, Vec,
 } from '../unity/math';
 import { UTransform } from '../unity/transform';
-import { PoseValues, ArmIdleFore, ArmIdleUpper, DownFallSeconds, ShoveSeconds, Stance, mirrorX, zeroPose } from './poseValues';
+import { PoseValues, DownFallSeconds, ShoveSeconds, Stance, mirrorX, zeroPose } from './poseValues';
 import { ProceduralRig } from './proceduralRig';
 import { HeldPunchState, PunchDirectorView } from './heldPunch';
 import { GrabbedHost, poseFinisherBuckle, poseGrabbed } from './poseGrabbed';
@@ -944,7 +944,8 @@ export class CharacterAnimator implements GrabbedHost {
     // 顔トドメ回避中は拘束が解けていても崩れかかりを保つ。
     if (this.isBuckling) pose = poseFinisherBuckle(this, this._buckleRemaining, this._buckleTotal, this._buckleDepth);
 
-    if (this._state === AnimState.Grabbed && (this.time < this._haulDazeUntil || this.grapple?.haulHandoff)) applyHaulDaze(pose);
+    if (this._state === AnimState.Grabbed && !this.held.IsHeldBellyPunch && !this.held.IsHeldFacePunch
+      && (this.time < this._haulDazeUntil || this.grapple?.haulHandoff)) applyHaulDaze(pose);
 
     // 壁から戻るあいだは掴みが解けて Idle などへ移っている。壁の反りは重みで抜く。倒れ姿勢には掛けない。
     if (this._state !== AnimState.Grabbed && this._state !== AnimState.Down && this._state !== AnimState.GetUp && this.grapple)
@@ -986,10 +987,11 @@ export class CharacterAnimator implements GrabbedHost {
     pose.FootPitchR += 6 * w;
   }
 
-  /** 立ち（ファイティングスタンス）。呼吸と体重移動だけを足す。 */
+  /** 立ち（自然体）。半身の構えは作らず、呼吸と体重移動だけを足す。 */
   poseIdle(): PoseValues {
     const pose = this.poseDefaults();
-    // ファイティングスタンス。左足を半歩前、右足を後ろに引いた半身。呼吸・体重移動・膝の細かい上下だけを足して、止まって見えないようにする。
+    // Stance（構え）は他状態が使うので、ここで自然体の値へ上書きする。腕は体の横へ下ろし、
+    // 肘を軽く曲げて手が腿の前に来るようにする（完全に真っ直ぐだと棒立ちに見える）。
     const t = this.time;
     const shift = Math.sin(t * 0.62);
     const bounce = Math.sin(t * 3.4) * 0.004;
@@ -1005,37 +1007,39 @@ export class CharacterAnimator implements GrabbedHost {
     const breathHips = Math.sin(t * breathRate - 0.30);
     const breathHead = Math.sin(t * breathRate - 0.85);
 
-    // 腰は沈める（膝を曲げる）。腰だけ後ろへ引くと「お尻を突き出した」画になるので、前後はほぼ真下に置き、沈み込みだけで「構えている」を作る。
-    pose.HipsOffset.y = Stance.HipsY + breathHips * 0.006 * breathAmp + bounce - 0.02 * this._tired;
-    pose.HipsOffset.x = shift * 0.010;
-    pose.HipsOffset.z = Stance.HipsZ;
+    // 腰は構え（−0.085）より浅い −0.04。膝を曲げすぎず、体重移動だけを小さく足す。
+    pose.HipsOffset.y = -0.04 + breathHips * 0.006 * breathAmp + bounce - 0.02 * this._tired;
+    pose.HipsOffset.x = shift * 0.006;
+    pose.HipsOffset.z = 0.005;
 
-    pose.TorsoPitch = Stance.TorsoPitch + slowBreath * 0.7 * breathAmp + 5 * this._tired;
-    pose.TorsoYaw = Stance.TorsoYaw + shift * 2.0; // 半身（右肩が前）
-    pose.TorsoRoll = shift * 1.0;
-    pose.HeadYaw = Stance.HeadYaw - shift * 2.0; // 半身の分だけ顔を正面へ戻す
-    pose.HeadPitch = Stance.HeadPitch + breathHead * 0.5 * breathAmp + 4 * this._tired;
+    // 戦う姿勢。半身を少しだけ作り、上体は前へ。後ろ反りにはしない。
+    pose.TorsoPitch = 5 + slowBreath * 0.7 * breathAmp + 4 * this._tired;
+    pose.TorsoYaw = -12 + shift * 1.2;
+    pose.TorsoRoll = shift * 0.6;
+    pose.HeadYaw = 10 - shift * 0.8;
+    pose.HeadPitch = 1 + breathHead * 0.5 * breathAmp + 2 * this._tired;
 
-    // 前の手（右）は胸〜顎の高さから前へ差し出し、後の手（左）は顎の横に引く（Stance）。疲れてくると腕が下がり、拳も開き気味になる。
-    const droop = 0.55 * this._tired;
-    pose.ArmLUpper = lerpV(Stance.ArmLUpper, v3(0.30, -0.98, 0.08), droop);
-    pose.ArmLFore = lerpV(Stance.ArmLFore, v3(0.10, -0.92, 0.30), droop);
-    pose.ArmRUpper = lerpV(Stance.ArmRUpper, v3(-0.30, -0.98, 0.08), droop);
-    pose.ArmRFore = lerpV(Stance.ArmRFore, v3(0.06, -0.90, 0.34), droop);
+    // 腕は下ろしたまま。半身の構えだけ残し、拳は顔の前に上げない。
+    // 肘を軽く曲げ、手は腿の前に置く。疲れるとさらに垂れる。
+    const droop = 0.5 * this._tired;
+    pose.ArmLUpper = lerpV(v3(0.33, -0.98, -0.02), v3(0.30, -1.05, 0.02), droop);
+    pose.ArmLFore = lerpV(v3(0.10, -1, 0.20), v3(0.10, -1.05, 0.22), droop);
+    pose.ArmRUpper = lerpV(v3(-0.33, -0.98, -0.02), v3(-0.30, -1.05, 0.02), droop);
+    pose.ArmRFore = lerpV(v3(-0.10, -1, 0.20), v3(-0.10, -1.05, 0.22), droop);
 
-    // 呼吸で拳がわずかに上下する。腕を完全に止めると「止め絵」に見える。
+    // 呼吸で手がわずかに上下する。腕を完全に止めると「止め絵」に見える。
     const armBreath = slowBreath * 0.013 * breathAmp;
     pose.ArmLUpper.add(v3(0, armBreath, 0));
     pose.ArmLFore.add(v3(0, armBreath * 0.6, 0));
     pose.ArmRUpper.add(v3(0, armBreath * 0.8, 0));
     pose.ArmRFore.add(v3(0, armBreath * 0.5, 0));
 
-    // 掌が前を向くと「両手を上げた」に見えるので、前腕軸まわりにひねって掌を内側（自分の顔）へ向ける。手首も完全には止めない。
-    pose.HandRollL = Stance.HandRollL + Math.sin(t * 0.83) * 2.5;
-    pose.HandRollR = Stance.HandRollR + Math.sin(t * 0.71 + 1.7) * 2.5;
-    pose.Grip = 0.95 - 0.35 * this._tired;
+    // 掌は腿の側へ向ける（構え用の HandRoll は使わない）。手首も完全には止めない。
+    pose.HandRollL = Math.sin(t * 0.83) * 2.5;
+    pose.HandRollR = Math.sin(t * 0.71 + 1.7) * 2.5;
+    pose.Grip = 0.5 - 0.2 * this._tired;
 
-    // 振りほどいた直後は両手で突き放す（構えへ戻る前に 1 拍だけ入れる）。
+    // 振りほどいた直後は両手で突き放す（立ち姿へ戻る前に 1 拍だけ入れる）。
     if (this._shoveTime > 0) {
       // 突き放しは「押し出して、戻る」の 2 段。残り時間をそのまま使うと始まった瞬間に最大まで飛び、戻りが等速になる。
       const since = ShoveSeconds - this._shoveTime;
@@ -1055,9 +1059,10 @@ export class CharacterAnimator implements GrabbedHost {
       pose.Grip = Mathf.lerp(pose.Grip, 0.35, s);
     }
 
-    // 足は左を前、右を後ろへ、肩幅より少し広く。位置だけで半身を作る。
-    pose.FootL.add(Stance.FootL);
-    pose.FootR.add(Stance.FootR);
+    // 左足を半歩前、右足を半歩後ろ。腰幅は保ち、構えほど深くしない。
+    // ローカルの −X が彼女の左。
+    pose.FootL.add(v3(-0.04, 0, -0.10));
+    pose.FootR.add(v3(0.04, 0, 0.08));
     return pose;
   }
 
@@ -1203,10 +1208,12 @@ export class CharacterAnimator implements GrabbedHost {
   DownLieFaceCameraMax = 22;
   DownSitHipsY = 0.30;
   DownSitHipsZ = -0.28;
-  SupineArmLUpper = v3(0.85, -0.35, -0.13);
-  SupineArmLFore = v3(0.80, 0.05, -0.16);
-  SupineArmRUpper = v3(-0.85, -0.35, -0.07);
-  SupineArmRFore = v3(-0.80, 0.05, -0.10);
+  // 仰向けで倒れきった腕。真横へ伸ばすと T ポーズに見えるので、肘を曲げて手を脇腹の横へ落とす。
+  // マウントパンチのガード（肘を外へ開き拳を顔の横）から、この形へ自然に戻る。
+  SupineArmLUpper = v3(0.55, -0.55, -0.05);
+  SupineArmLFore = v3(0.20, 0.40, -0.15);
+  SupineArmRUpper = v3(-0.55, -0.55, -0.04);
+  SupineArmRFore = v3(-0.20, 0.40, -0.12);
   /** 仰向けで倒れきったときの手首のひねり（度）。0 だと掌が空を向く（掌の向きの上下 +0.73、実測）。 */
   SupineHandRollL = -90;
   SupineHandRollR = 90;
@@ -2208,6 +2215,7 @@ export class CharacterAnimator implements GrabbedHost {
     // かかと上げは最後。つま先を床に残したまま足首を回す（IK の解き直しを含む）。
     if (pose.FootPitchL > 0.01) R.raiseHeel(true, pose.FootPitchL, pole);
     if (pose.FootPitchR > 0.01) R.raiseHeel(false, pose.FootPitchR, pole);
+    R.storeAppliedPose();
   }
 
   /** うつ伏せ（前へ崩れる）の腕。左腕は頭の先へ伸ばし、右腕は肘を張って手を顔の横へ。着地で手をつく。起き上がりは両手で床を押す。 */

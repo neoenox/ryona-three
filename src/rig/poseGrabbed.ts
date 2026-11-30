@@ -82,7 +82,9 @@ export function poseGrabbedDazed(host: GrabbedHost): PoseValues {
 
 export function poseGrabbed(host: GrabbedHost): PoseValues {
   const G = host.grapple;
-  if (G?.haulHandoff) return poseGrabbedDazed(host);
+  // 引き起こし直後は腕を下ろした Dazed を保つが、腹パン/顔パンが入ったら
+  // ダメージ姿勢を優先する（Dazed が毎フレーム上書きすると無反応に見える）。
+  if (G?.haulHandoff && !host.held.IsHeldBellyPunch && !host.held.IsHeldFacePunch) return poseGrabbedDazed(host);
 
   const pose = host.poseDefaults();
   if (G && G.isHandingOff) return poseHandOff(host, G, pose);
@@ -710,6 +712,10 @@ function posePin(host: GrabbedHost, G: GrappleView | null, pose: PoseValues, pul
     pose.FootR.add(v3(0, 0.085, -0.075).multiplyScalar(knee));
     // 胸にも前傾が配られるので、その分も首で打ち消して顔を前に残す。
     pose.HeadPitch = Mathf.lerp(pose.HeadPitch, -67, fold);
+    // 膝の間、拘束役の頭・肩が正面に入る。顔をカメラ側へ少し振って、
+    // 後頭部だけでなく目・頬が読める角度を残す（歩幅の向きは変えない）。
+    const toCam = host.cameraYawToMe();
+    pose.HeadYaw = Mathf.lerp(pose.HeadYaw, Mathf.clamp(toCam * 0.6, -30, 30), fold * 0.8);
   }
 
   // 二人目に右手首を掴まれて「えっ？（なにするの？）」と、掴んだ相手へ振り向く。

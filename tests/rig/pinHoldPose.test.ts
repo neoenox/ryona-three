@@ -1,10 +1,11 @@
-// PinHoldPose.cs の姿勢部分の移植のテスト。期待値は C# の式・定数から出した。
+// PinHoldPose.cs の姿勢部分と、壁の三人目の蹴りの到達点のテスト。期待値は C# の式・定数から出した。
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { buildEnemyFigure } from '../../src/rig/enemyFigure';
 import {
   alignPinKnee, bracePinKnee, pinBellyPoint, solvePinHold,
 } from '../../src/rig/pinHoldPose';
+import { solveWallKneeStrike } from '../../src/rig/holdPoseIk';
 import { v3 } from '../../src/unity/math';
 
 const D = Math.PI / 180;
@@ -102,6 +103,33 @@ describe('膝の腹合わせ', () => {
     bracePinKnee(joints, 1, torso);
     expect(joints.chest.rotation.x).toBeCloseTo(-33 * D, 5); // -leanBack
     expect(joints.head.rotation.x).toBeCloseTo(20 * D, 5); // tuckChin
+  });
+});
+
+describe('三人目の蹴りは彼女の腹を突き抜けない', () => {
+  test('斜め横の持ち場から蹴っても、足首は彼女の表面（0.30m）で止まる', () => {
+    const { joints } = buildEnemyFigure();
+    const her = v3(0, 0, 0);
+    const kicker = v3(-0.82, 0, 0.78); // WallGangThirdSlot
+    joints.root.position.copy(kicker);
+    joints.root.rotation.y = Math.atan2(-kicker.x, -kicker.z);
+    joints.root.updateMatrixWorld(true);
+
+    solveWallKneeStrike(joints, her, v3(0, 0, -1), 1, true);
+    joints.root.updateMatrixWorld(true);
+
+    const hipL = joints.hipL.getWorldPosition(new THREE.Vector3());
+    const hipR = joints.hipR.getWorldPosition(new THREE.Vector3());
+    const left = hipL.distanceTo(her) < hipR.distanceTo(her);
+    const ankle = (left ? joints.ankleL : joints.ankleR).getWorldPosition(new THREE.Vector3());
+    const flat = Math.hypot(ankle.x, ankle.z);
+    // 旧式（腹の中心 front*0.14 へ腿の長さぶん伸ばす）では 0.2m を切って腹の中へ入っていた。
+    expect(flat).toBeGreaterThan(0.24);
+    expect(flat).toBeLessThan(0.36);
+    expect(ankle.y).toBeGreaterThan(0.7);
+    expect(ankle.y).toBeLessThan(1.0);
+    // 蹴り手の側から当たっている（反対側へ抜けていない）。
+    expect(ankle.x * kicker.x + ankle.z * kicker.z).toBeGreaterThan(0);
   });
 });
 

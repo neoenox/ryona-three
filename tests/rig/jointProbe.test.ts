@@ -1,17 +1,18 @@
 // JointRomProbe / BodyOverlapProbe の移植のテスト。数式の単体と、移植した姿勢が人体の可動域に収まっているか（診断として使う）。
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
-import { AttackLibrary, GrappleKind } from '../../src/core';
-import { JointRomVerdict } from '../../src/core/jointRom';
+import { AttackLibrary, EnemyRole, GrappleKind } from '../../src/core';
+import { JointId, JointRomVerdict, JointSide } from '../../src/core/jointRom';
 import { LaunchOptions } from '../../src/game/launchOptions';
 import { PlayerStats } from '../../src/game/playerStats';
 import { AnimState, CharacterAnimator, GrappleView } from '../../src/rig/characterAnimator';
 import {
-  bendAngles, buildCapsules, buildJointSkeleton, estimateHeight, measureJoints, measureViolations, planarAngle, twistDegrees, wrapDegrees,
+  bendAngles, buildCapsules, buildEnemyJointSkeleton, buildJointSkeleton, estimateHeight, JointWarningMonitor, measureJoints, measureViolations, planarAngle, twistDegrees, wrapDegrees,
 } from '../../src/rig/jointProbe';
 import { Vec, angleAxis, v3 } from '../../src/unity/math';
 import { UTransform } from '../../src/unity/transform';
 import { buildSkeleton } from './skeleton';
+import { buildEnemyFigure } from '../../src/rig/enemyFigure';
 
 const DT = 1 / 60;
 
@@ -132,4 +133,51 @@ describe('移植した姿勢の一巡: 人体の可動域に収まる', () => {
       expect(bad.map(r => `${r.joint}/${r.side}=${r.degrees.toFixed(0)}`)).toEqual([]);
     });
   }
+});
+
+describe('可動域警告の結線', () => {
+  test('敵のプリミティブ骨格から骨の組を作り、中立姿勢は逸脱しない', () => {
+    const { joints } = buildEnemyFigure(EnemyRole.Striker, 1.75);
+    const s = buildEnemyJointSkeleton(joints)!;
+    expect(s).not.toBeNull();
+    expect(s.hasRestRotations).toBe(true);
+    expect(s.hasHinges).toBe(true);
+    expect(measureJoints(s).filter(r => r.isViolation).map(r => r.describe())).toEqual([]);
+  });
+
+  test('敵のひざを逆方向へ曲げると警告が出て、クールダウン中は繰り返さない', () => {
+    const { joints } = buildEnemyFigure(EnemyRole.Striker, 1.75);
+    const messages: string[] = [];
+    const monitor = new JointWarningMonitor({ cooldownSeconds: 1, warn: m => messages.push(m) });
+    expect(monitor.observe('enemy0', joints, 0)).toEqual([]);
+
+    UTransform.of(joints.kneeR)!.localRotation = angleAxis(-40, Vec.right());
+    const events = monitor.observe('enemy0', joints, 1);
+    expect(events.map(e => `${e.reading.joint}/${e.reading.side}=${e.reading.verdict}`))
+      .toContain(`${JointId.Knee}/${JointSide.Right}=${JointRomVerdict.ReverseBend}`);
+    expect(messages.length).toBe(1);
+    expect(messages[0]).toContain('enemy0');
+    expect(monitor.observe('enemy0', joints, 1.5)).toEqual([]);
+    expect(monitor.timesOf('enemy0', JointId.Knee, JointSide.Right)).toBe(1);
+  });
+
+  test('プレイヤーの ProceduralRig からも同じ API で警告が出る', () => {
+    const sk = buildSkeleton();
+    const s = buildJointSkeleton(sk.rig)!;
+    const monitor = new JointWarningMonitor({ cooldownSeconds: 1 });
+    expect(monitor.observe('player', sk.rig, 0)).toEqual([]);
+
+    s.rLowerArm!.localRotation = angleAxis(-40, s.elbowHingeLocalR);
+    const events = monitor.observe('player', sk.rig, 1);
+    expect(events.map(e => `${e.reading.joint}/${e.reading.side}=${e.reading.verdict}`))
+      .toContain(`${JointId.Elbow}/${JointSide.Right}=${JointRomVerdict.ReverseBend}`);
+    expect(monitor.observe('player', sk.rig, 1.5)).toEqual([]);
+  });
+
+  test('observeAll でプレイヤーと敵を 1 行でまわせる', () => {
+    const sk = buildSkeleton();
+    const { joints } = buildEnemyFigure(EnemyRole.Striker, 1.75);
+    const monitor = new JointWarningMonitor({ cooldownSeconds: 1 });
+    expect(monitor.observeAll([['player', sk.rig], ['enemy0', joints]], 0)).toEqual([]);
+  });
 });

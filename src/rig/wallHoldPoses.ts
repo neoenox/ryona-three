@@ -262,6 +262,7 @@ function wrapArm(joints: EnemyJoints, left: boolean, rig: TargetRig, behind: THR
   const pe = left ? rig.RLowerArm : rig.LLowerArm;
   if (!ps || !upper || !elbow || !wrist) return;
   const arm = pe ? ps.position.clone().lerp(pe.position, 0.55) : ps.position.clone();
+  // ゲーム側の herRight は three 空間では彼女の左側を向く（x が鏡像）。Unity の WrapArm と同じ側へ肘を出すには、そのまま使う。
   const outward = playerRight.clone().multiplyScalar(left ? 1 : -1);
   const pole = upper.getWorldPosition(new THREE.Vector3()).lerp(arm, 0.45)
     .addScaledVector(outward, 0.80).addScaledVector(playerUp, 0.15);

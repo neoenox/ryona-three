@@ -221,7 +221,7 @@ export function solveLegIK(joints: EnemyJoints, pose: PoseTarget, state: EnemyPo
     if (poleDir.lengthSq() < 1e-8) poleDir.set(0, 0, 1);
     poleDir.normalize();
     const axis = new THREE.Vector3().crossVectors(dir, poleDir).normalize();
-    const kneeDir = dir.clone().applyAxisAngle(axis, bend);
+    const kneeDir = dir.clone().applyAxisAngle(axis, -bend);
     knee.position.set(0, -a, 0);
     // kneeDir は上の式でワールド（敵の向き rootWorldYaw ぶん回した値）。knee.quaternion は敵の局所なので、回した分を戻す。
     // （戻さないと、敵が向きを変えるたびに脚の向きが振り回される。親が回っていない向き 0 では従来と同じ。）
