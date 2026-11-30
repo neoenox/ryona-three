@@ -6,7 +6,7 @@
 
 ## 作業対象
 
-`C:\gemini-desktop\ryona-three-spike`（Git 管理下、HEAD `9bdb1f8`（コード。このドキュメントの更新はその次の docs コミット）、作業ツリーに未コミット 0 件）
+`C:\gemini-desktop\ryona-three-spike`（Git 管理下、HEAD `5e10f8f`（コード。このドキュメントの更新はその次の docs コミット）、作業ツリーに未コミット 0 件）
 
 Unity 版（`C:\gemini-desktop\ryona-action\MioPrototype`）を three.js + TypeScript へ移植している。Unity 側は読むだけで、変更しない。
 
@@ -20,6 +20,7 @@ Unity 版（`C:\gemini-desktop\ryona-action\MioPrototype`）を three.js + TypeS
 ## 直近のコミット
 
 ```
+5e10f8f fix(feel): 拘束役が彼女の顔を半分以上覆ったら透かす
 9bdb1f8 fix(game): 状態・設定・演出を gameMain へ結線し、関節の警告と羽交い締めを動かす
 6955e5e fix(hud): HUD の実値化と起動フラグの登録簿を入れる
 ef746f1 fix(mount): 降りる段は顔の寄りから全身の脇へ引く
@@ -46,21 +47,23 @@ d070cf2 fix(wall): 二体目の登場と猶予の尺を詰め、3 人目の持�
 
 ### 1. 顔可視率の実測（verifier の最終計測）
 
-Unity と同じく **`stage === 8`（Held）のフレームだけ**を数えた値。4200 フレーム（70 秒相当）、`gangActive` は frame 1148 で初めて立つ（Held 1388 フレーム）。2026-11-30 に `node tools/face-gate.mjs` で取り直した（HEAD `d8c6297`）。
+Unity と同じく **`stage === 8`（Held）のフレームだけ**を数えた値。4200 フレーム（70 秒相当）、`gangActive` は frame 1148 で初めて立つ（Held 1388 フレーム）。2026-11-30 に `node tools/face-gate.mjs` で取り直した（HEAD `5e10f8f`、**終了コード 0**）。
 
 | 段 (RequiredRatio) | readable 率 | 判定 | turned | hidden |
 |---|---|---|---|---|
-| 拘束・膝 (0.75) | **0.8614** (317/368) | 達（基準 0.8954 より**悪化**・ゲート赤） | 0 | 51 (A:51) |
-| 猶予 (0.75) | **0.8828** (128/145) | 達（基準 0.9341 より**悪化**・ゲート赤） | 0 | 17 (A:12 C:5) |
+| 拘束・膝 (0.75) | **0.9674** (356/368) | 達（基準 0.8954 も上回る） | 0 | 12 (A:12) |
+| 猶予 (0.75) | **0.9586** (139/145) | 達（基準 0.9341 も上回る） | 0 | 6 (A:3 C:3) |
 | 二人がかり (0.90) | **1.0000** (351/351) | 達 | 0 | 0 |
-| 3 人がかり (0.75) | **0.7538** (395/524) | 達（わずか） | 91 | 38 (A:12 B:30) |
+| 3 人がかり (0.75) | **0.7920** (415/524) | 達 | 91 | 18 (A:5 B:17) |
 
 - 4 段すべて `total > 0`
 - Held 前（Grab〜Restrain）は 2812 フレームで readable 0.1003。**参考行に分離済み、集計に混ぜない**
-- 失敗の原因が段で変わる: 拘束・膝と猶予は **hidden（遮蔽、blocker=A 拘束役）**、二人がかりと 3 人がかりは **turned（顔の向き 60° 超）**
-- **ゲートが赤いのは壁の尺（`wallDirector.ts`）が原因**（2026-11-30 の切り分け）。同じ作業ツリーで、二体目の呼び出しを「5 発目の膝のあと」に戻し、猶予を `C.WallPauseSeconds`（1.5 秒）へ戻すと **0.9064（494/545）/ 0.9341（170/182）**、3 人がかりも 0.7615（399/524）で通過した。拘束・膝の hidden は**どの条件でも 51**（blocker=A の遮蔽そのものは増えていない）。尺を詰めたぶん readable な窓が減って率が下がっている
-  - 片方ずつ戻すと足りない: 呼び出しだけ戻して猶予 0.9 秒 → 0.8725（349/400）/ 0.8828（128/145）。猶予だけ 1.5 秒へ戻して呼び出しは 1 発目 → 0.8825（383/434）/ 0.9066（165/182）
-  - 記録: `Verify/qa/face-gate-last.json`（現状）/ `face-gate-unity-timing.json` / `face-gate-unity-entrance.json` / `face-gate-unity-pause.json`
+- 失敗の原因が段で変わる: 拘束・膝と猶予は **hidden（遮蔽、blocker=A 拘束役）**、3 人がかりは **turned（顔の向き 60° 超）**
+- **拘束・膝の hidden 51 は、拘束役を透かす条件の見直しで 12 になった**（`5e10f8f`、`occlusionFade.ts`）。拘束役・殴打役・壁ショットは近接フェードの対象外だったが、フェードの有無を無視した幾何判定で顔の 5 点のうち **3 点以上**が隠れたときだけ透かすようにした。残る 12 はフェードのランプ（0.10 秒）中の 4 コマ×3 回
+  - しきい値の比較（同じ 4200 コマ）: 1 点でも透かす → 拘束・膝 1.0000（hidden 0）だが、**拘束中ずっと拘束役が半透明**になる（`Verify/preview/_audit/fade/f_500.png`。顔は 1 点しか覆われていない）。3 点以上 → 0.9674（hidden 12、`Verify/preview/_audit/fade-half/f_467.png`=ランプ中 / `f_500.png`=通常どおり不透明）。**1 点案は不採用**
+  - 記録: `Verify/qa/face-gate-fade-half.json`（採用）/ `face-gate-fade-face.json`（1 点案）/ `face-gate-last.json`（変更前）
+- **尺の切り分け（変更前の赤の原因）**: 二体目の呼び出しを「5 発目の膝のあと」に戻し、猶予を `C.WallPauseSeconds`（1.5 秒）へ戻すと、変更前のコードでは **0.9064（494/545）/ 0.9341（170/182）** で通過した。拘束・膝の hidden は**どの条件でも 51**で、尺を詰めたぶん readable な窓が減っていた。片方ずつ戻すと足りない（0.8725 / 0.9066）
+  - 記録: `face-gate-unity-timing.json` / `face-gate-unity-entrance.json` / `face-gate-unity-pause.json`
 
 ### 2. 既に直したもの
 
