@@ -6,26 +6,28 @@
 
 ## 作業対象
 
-`C:\gemini-desktop\ryona-three-spike`（Git 管理下、HEAD `56f87ac`、作業ツリーに未コミット 0 件）
+`C:\gemini-desktop\ryona-three-spike`（Git 管理下、HEAD `9bdb1f8`（コード。このドキュメントの更新はその次の docs コミット）、作業ツリーに未コミット 0 件）
 
 Unity 版（`C:\gemini-desktop\ryona-action\MioPrototype`）を three.js + TypeScript へ移植している。Unity 側は読むだけで、変更しない。
 
 ## 現状
 
 - `npx tsc --noEmit` エラーなし
-- `npx vitest run` **87 ファイル / 1313 テストすべて通過**
+- `npx vitest run` **92 ファイル / 1411 テストすべて通過**
 - `npm run dev` で起動する。**クエリなしでゲームモード**（`?demo` を付けると壁1場面のモーション確認モード）
 - 操作: A/D 移動、J 弱、K 強、L 崩し、Space もがき、R 復帰、Esc 一時停止
 
 ## 直近のコミット
 
 ```
-56f87ac M2: 顔の可視率を壁の4段へ集計する（Unity の定義どおり）
-ee3d066 M2: HUD のハードコード 5 箇所を実値化する
-51b34a4 docs: M4 第1回の結果を反映（jointProbe は既存、持ち込み中止）
-0da4e4d M4 第1回: 実リグ相当の骨格で jointProbe の3条件を固定する
-c8cad74 M1: CameraDirector.update を GameSession に結線し、顔可視率を毎フレーム記録する
+9bdb1f8 fix(game): 状態・設定・演出を gameMain へ結線し、関節の警告と羽交い締めを動かす
+6955e5e fix(hud): HUD の実値化と起動フラグの登録簿を入れる
+ef746f1 fix(mount): 降りる段は顔の寄りから全身の脇へ引く
+3c0f483 fix(belly): 腹パンの立ち位置を一本化し、トドメ役の空振りをなくす
+d070cf2 fix(wall): 二体目の登場と猶予の尺を詰め、3 人目の持ち場を外へずらす
 ```
+
+各コミットの地点で `npx tsc --noEmit` と `npx vitest run` が通ることを確認して分割した（gameMain / gameSession は全機能の結線を含むので「結線」に一括）。
 
 ## 必ず読むドキュメント（作業前に）
 
@@ -44,18 +46,21 @@ c8cad74 M1: CameraDirector.update を GameSession に結線し、顔可視率を
 
 ### 1. 顔可視率の実測（verifier の最終計測）
 
-Unity と同じく **`stage === 8`（Held）のフレームだけ**を数えた値。4200 フレーム（70 秒相当）、`gangActive` は frame 1358 で初めて立つ。
+Unity と同じく **`stage === 8`（Held）のフレームだけ**を数えた値。4200 フレーム（70 秒相当）、`gangActive` は frame 1148 で初めて立つ（Held 1388 フレーム）。2026-11-30 に `node tools/face-gate.mjs` で取り直した（HEAD `d8c6297`）。
 
 | 段 (RequiredRatio) | readable 率 | 判定 | turned | hidden |
 |---|---|---|---|---|
-| 拘束・膝 (0.75) | **0.8954** (488/545) | 達 | 0 | 57 (A:57) |
-| 猶予 (0.75) | **0.9341** (170/182) | 達 | 0 | 12 (A:12) |
-| 二人がかり (0.90) | **0.8860** (311/351) | **未達 −0.0140** | 40 | 0 |
-| 3 人がかり (0.75) | **0.7567** (398/526) | 達（わずか） | 86 | 42 (A:21 C:24) |
+| 拘束・膝 (0.75) | **0.8614** (317/368) | 達（基準 0.8954 より**悪化**・ゲート赤） | 0 | 51 (A:51) |
+| 猶予 (0.75) | **0.8828** (128/145) | 達（基準 0.9341 より**悪化**・ゲート赤） | 0 | 17 (A:12 C:5) |
+| 二人がかり (0.90) | **1.0000** (351/351) | 達 | 0 | 0 |
+| 3 人がかり (0.75) | **0.7538** (395/524) | 達（わずか） | 91 | 38 (A:12 B:30) |
 
 - 4 段すべて `total > 0`
-- Held 前（Grab〜Restrain）は 2596 フレームで readable 0.0258。**参考行に分離済み、集計に混ぜない**
+- Held 前（Grab〜Restrain）は 2812 フレームで readable 0.1003。**参考行に分離済み、集計に混ぜない**
 - 失敗の原因が段で変わる: 拘束・膝と猶予は **hidden（遮蔽、blocker=A 拘束役）**、二人がかりと 3 人がかりは **turned（顔の向き 60° 超）**
+- **ゲートが赤いのは壁の尺（`wallDirector.ts`）が原因**（2026-11-30 の切り分け）。同じ作業ツリーで、二体目の呼び出しを「5 発目の膝のあと」に戻し、猶予を `C.WallPauseSeconds`（1.5 秒）へ戻すと **0.9064（494/545）/ 0.9341（170/182）**、3 人がかりも 0.7615（399/524）で通過した。拘束・膝の hidden は**どの条件でも 51**（blocker=A の遮蔽そのものは増えていない）。尺を詰めたぶん readable な窓が減って率が下がっている
+  - 片方ずつ戻すと足りない: 呼び出しだけ戻して猶予 0.9 秒 → 0.8725（349/400）/ 0.8828（128/145）。猶予だけ 1.5 秒へ戻して呼び出しは 1 発目 → 0.8825（383/434）/ 0.9066（165/182）
+  - 記録: `Verify/qa/face-gate-last.json`（現状）/ `face-gate-unity-timing.json` / `face-gate-unity-entrance.json` / `face-gate-unity-pause.json`
 
 ### 2. 既に直したもの
 
@@ -138,3 +143,30 @@ Unity と同じく **`stage === 8`（Held）のフレームだけ**を数えた�
 - 難解な課題で同じやり方を何度も失敗するなら、モデル切り替えを提案する
 - エージェントチームのメンバーは、タスクごとに増減させる。使い終わったら片付ける
 - カメラは「彼女（プレイヤー）の顔が映る」ことを既定の要件にする。顔が切れる・隠れる画は演出として成立していないものとして扱う
+
+## 2026-11-27 のユーザー指摘（このセッションで受けた順。未対応分を残す）
+
+同じセッションで新しい指摘が出るたびに作業を切り替えたため、以下は**当時の指摘と、その後の状態**。未対応のものだけ残す。
+後の指摘が作業の優先順を上書きしたが、指摘自体は消していない。着手前にどれを直すか確認すること。
+
+1. **音が出ないことがある** — `src/game/feel/webAudioSfx.ts` の AudioContext 再開・再生開始の待ち。`resume()` と `startOneShot()` の修正は HEAD（`0b74d8a`）に含まれ、作業ツリー差分は無い。ブラウザでの実音は未確認。
+2. **壁拘束の二人がかりで敵の腕の角度がおかしい** — `src/rig/wallHoldPoses.ts` の `solveWallAssist` / `wallSplitGuard` / `aimArm`。未確認。
+3. **プレイヤー・敵の両方で、関節が取り得ない角度なら警告を出す** — `src/core/jointRom.ts` / `src/rig/jointProbe.ts` / `src/gameMain.ts` に `JointWarningMonitor` の結線あり。`console.warn` は `?motiondebug` か `?jointlog` のときだけ出し、同じ関節につき 1 回に抑える。テストは通っているが実ブラウザの表示は未確認。
+4. **壁拘束に二人目が加わったときの彼女の顔を「えっ？」にする** — 既に実装済みと確認。`wallEntranceSurprise` は 595〜606 コマで 0→1、`surprised` は 0.85（`?game` を固定ステップで実測）。撮影 `Verify/qa/motion/wallsplit-surprise/wallsplit-20261128-001208/f_20.png`（600 コマ）。追加修正不要。
+5. **マウントパンチ中、敵の脚が変な方向に曲がる** — `src/rig/mountPose.ts` の `mountLeg`。左右の入れ替え（Unity 右 = hipL）は HEAD（`0b74d8a`）に含まれ、作業ツリー差分は無い。見た目の正しさはブラウザで未確認。C# 原本は `ryona-action/MioPrototype/Assets/RyonaGame/Runtime/AI/EnemyFigure.Mount.cs:115-137`。
+6. **「ピンポンはバグまみれなので一旦やめよう」** — ユーザーの原語。pinball シナリオを指すと思われるが未確認。作業は停止中。
+7. **前拘束で敵の腕が彼女の腕を掴んでいない** — 直した。`enemyFigureRunner.ts:392-395` で C# の Solve(false, 彼女の左腕) を three 空間の `rUpperArm` へ渡すように左右を入れ替えた。撮影 `Verify/qa/motion/frontpin-{before,after}`（f_02 で肘が彼女の脇へ入った）。`pinHoldPose` など 3 ファイル 37 テスト通過。
+8. **羽交い締めの敵の腕が脇から離れすぎていて拘束に見えない** — 直した。`src/rig/bearHugBrace.ts` に C# の `BracePlayerArm` を `ProceduralRig.solveTwoBone`（UTransform＝Unity 空間）で移植し、`gameMain.ts` の `animator.lateUpdate` 直後に結線。撮影 `Verify/qa/motion/bearhug-brace-proper/.../f_01.png` で彼女の手が拘束役の胸に付き、`f_05.png` でも跳ね上がらない。敵側の pole/符号いじりは効果がなく戻した。
+9. **今のモーションをデバッグ表示してほしい** — `?motiondebug` で右上に彼女の AnimState・壁段階・連撃・馬乗り・引き起こし・敵フェーズを表示する実装を追加（`src/gameMain.ts`）。
+
+このセッションで `?motiondebug` 表示、前拘束の左右修正、羽交い締めの BracePlayerArm 移植を追加。失敗した撮影は `Verify/qa/motion/bearhug-brace*`（holdPoseIk 版・pole 調整版）。検証は `npm run typecheck` と `npm test`。
+
+### 補足（advisor の指摘、2026-11-27）
+
+- 音が出ない件は AudioContext の resume だけが原因とは限らない。`PlayerGrapple.hooks.playSfx`（`gameSession.ts:242`）、`EnemyBrain.sfx`（`gameSession.ts:333`）、`EncounterHost` の `playBodyDrop` / `playEntry` / `playClear`（`gameSession.ts:276-278`）は結線済み。`FootstepSfx` も `gameMain.ts` で生成している。残る未確認はブラウザでの実音（`mountSfx` は代入元が見当たらない）。
+
+## 実行中のループ（2026-11-27）
+
+- `/loop` で「テストプレイとモーションの改善を繰り返し行って」を受けた。動的ペース（5 分のハートビート）で継続する。停止を指示されたらスリーパを止めて再-arm しない。
+- 1 周目: `?motiondebug` と前拘束の左右修正。2 周目（advisor 指摘を反映）: BracePlayerArm を enemy 用 IK から彼女側 `ProceduralRig.solveTwoBone` へ変更し、成功。次は item 1〜6。
+- 3 周目: 二人目の「えっ？」顔を実ブラウザで確認（既存実装で成立、修正なし）。次は item 1（音）か item 2（壁二人がかりの腕）か item 5（マウント脚）。
