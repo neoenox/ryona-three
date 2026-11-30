@@ -47,6 +47,14 @@ export const HoldDodgeRelease = 0.2;
 export const HoldBlockedSeconds = 0.4;
 /** 固定の画で顔を背け続けたら選び直すまでの秒数。 */
 export const HoldTurnedSeconds = 0.6;
+/** 降りる段（Dismount）で全身を映す、彼女の体の脇からの水平距離。 */
+export const DismountDistance = 2.45;
+/** 降りる段で全身を映す高さ（注視点から）。 */
+export const DismountHeight = 1.65;
+/** 降りる段の画を頭側へ寄せる量（足側だと顔が遠くなる）。 */
+export const DismountHeadOffset = 0.45;
+/** 降りる段の画へ寄る速さ（1 秒あたり）。顔の寄りから急に切らず、0.4 秒かけて引く。 */
+export const DismountSharpness = 6;
 
 const UP = new THREE.Vector3(0, 1, 0);
 const total = () => 2 * FaceYaws.length * FaceDistances.length * FaceHeights.length;
@@ -204,7 +212,11 @@ export class MountCamera {
       bodyAxis.y = 0;
       if (bodyAxis.lengthSq() > 1e-8) bodyAxis.normalize(); else bodyAxis.set(0, 0, 1);
     }
-    if (stage === MountBeat.Roll ||
+    if (stage === MountBeat.Dismount) {
+      // 降りる段は、顔の寄りを保つと彼女が体を起こす途中で画から外れる。全身が入る脇の画へ引いて、
+      // 段が終わるまで要求し続ける（途中で要求を止めると、通常カメラへの戻りが体の真上を通って脚だけになる）。
+      this.frameDismount(bodyAxis);
+    } else if (stage === MountBeat.Roll ||
       (stage === MountBeat.Mount && downIsForward && progress >= 0.55) ||
       (stage === MountBeat.Windup && this.shotOffset.lengthSq() === 0 && progress < 0.28)) {
       this.frameProneRoll(bodyAxis);
@@ -222,6 +234,28 @@ export class MountCamera {
     const target = hips.clone().addScaledVector(axis, 0.09).addScaledVector(UP, 0.32);
     const position = target.clone().addScaledVector(flank, 1.85).addScaledVector(axis, 0.53).addScaledVector(UP, 1.18);
     this.deps.camera.requestCinematicShot(position, target);
+  }
+
+  /**
+   * 降りる段（Dismount）の画。彼女が体を起こして脚を畳み始めても顔と上半身が画から外れないよう、
+   * 顔の寄り（固定ショット）から、彼女の体の脇の少し頭寄りへ引いた全身の画へ移す。
+   * 通常カメラ（ダウンの画）は腰の後ろへ回るため、そのまま戻すと体の真上を通って脚だけが映る。
+   */
+  frameDismount(axis: THREE.Vector3): void {
+    const head = this.deps.head().position.clone();
+    const hips = this.deps.hips();
+    let flank = new THREE.Vector3().crossVectors(UP, axis);
+    if (flank.lengthSq() > 1e-6) flank.normalize(); else flank.set(1, 0, 0);
+    // 直前の顔の画と同じ脇へ留まる（全身の画で体の反対側へ飛ばさない）。
+    if (this.shotOffset.x * flank.x + this.shotOffset.z * flank.z < 0) flank.negate();
+    const target = head.clone().lerp(hips, 0.55).addScaledVector(UP, 0.35);
+    const position = target.clone()
+      .addScaledVector(flank, DismountDistance)
+      .addScaledVector(axis, DismountHeadOffset)
+      .addScaledVector(UP, DismountHeight);
+    this.holdValid = false;
+    this.dodgeValid = false;
+    this.deps.camera.requestCinematicShot(position, target, false, 0, DismountSharpness);
   }
 
   /** 跨っている間の画。 */
