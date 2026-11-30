@@ -47,8 +47,6 @@ import { ContactShadow, createContactShadowMesh } from './game/feel/contactShado
 import { VrmCharacterSlot } from './game/vrmCharacterSlot';
 
 const opts = LaunchOptions.current;
-/** 顔の 5 点のうち 3 点以上が隠れたら「半分以上覆われた」とみなす（可視率 0.4 以下）。 */
-const FaceHalfCovered = 0.4;
 /** ゲームのログは ?gamelog のときだけ出す（既定のプレイ・撮影のコンソールを汚さない）。 */
 const gameLog = (message: string): void => { if (opts.has('gamelog')) console.log(message); };
 const FOV = 40; // Unity の Prototype.unity のメインカメラの field of view（壁拘束の間も毎フレーム 40.0 を記録）
@@ -782,14 +780,6 @@ function frame() {
     const wallPin = g.isGrappled && g.isWallPin;
     const captor = (g.captor as unknown) ?? null;
     const ws = g.session;
-    // 透かす前の幾何学的な遮蔽者（alpha を無視して測る。フェードの結果で判定が揺れないように）。
-    // 拘束役・殴打役はフェードを止めているが、顔の半分以上（顔の 5 点のうち 3 点以上）を覆っているなら透かす。
-    // 1 点に触れただけでは透かさない（拘束中ずっと半透明になり、抱えている画が崩れる）。
-    const opaque = blockers.map(b => ({ name: b.name, isActiveAndEnabled: b.isActiveAndEnabled, currentAlpha: 1, proxies: b.proxies }));
-    const opaqueFace = playerRig?.Ready
-      ? measureFace(makeProbe(cp, cp.clone().add(new THREE.Vector3(0, 0, 1).applyQuaternion(cq)), camera.fov, 0.05), headPose(), opaque)
-      : null;
-    const faceOccluder = opaqueFace && opaqueFace.visible <= FaceHalfCovered ? opaqueFace.blocker : null;
     figures.forEach((f, i) => {
       const b = f.brain as unknown;
       const isCaptor = g.isGrappled && captor === b;
@@ -802,7 +792,6 @@ function frame() {
         wallShot: wallPin, splitShot: wallPin && ws.isSplitActive && (isCaptor || ws.assist === b || ws.third === b),
         isWallCaptor: wallPin && isCaptor, wallCaptorPosition: wallPin && captor ? (captor as { pos: THREE.Vector3 }).pos : null,
         heldParticipant: isHeld,
-        faceOccluder: faceOccluder !== null && faceOccluder === f.brain.name,
       });
     });
   }
