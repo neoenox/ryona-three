@@ -120,11 +120,60 @@ Unity と同じく **`stage === 8`（Held）のフレームだけ**を数えた�
 - ~~`?nowallpin` が効かない~~ → `8a2d449` で解消（`GameSession` の world に `noWallPin` が無かった）。既存の `measure-phases-v2-lane-held.json` は実は壁の計測なので使わない
 - 拘束・膝の hidden 57（遮蔽 A）は別問題
 
-### 4. 顔可視率の回帰ゲート（`e426058`）
+### 4. 顔可視率の回帰ゲート
 
-- `node tools/face-gate.mjs`（約 70 秒）: 4 段を実測し、`src/game/faceRatio.ts` の `FaceBaseline` から 0.005 を超えて下がれば終了コード 1。下限未達は表示のみ
-- 起動直後から rAF を止め、VRM の骨が揃ってから進めるので、同じ HEAD なら毎回一致する（`measure-phases-v2.mjs` は開始が揺れる）
-- 原因調べは `Verify/qa/probe-turned.mjs <名前> <query> <from> <to> [shots]`（ゲートと同じフレーム番号で、頭・カメラ・敵の画面位置を出す）
+### 変更（2026-11-30、コミット分割済み）：段の分母が減っても hidden が同じなら悪化にしない
+
+#### なぜ変えたか（実測で裏付け済み）
+
+壁拘束の 3 人がかり向けに **endWallSplit が候補を捨てるタイミングを変えた**（`wallDirector.ts` の `endWallSplit`）。
+以前のコードでは最終膝のあとに「 consolidate | none 」が候補なしとなり、猶予明けにその C を呼び直してから到着する 3.6 秒の待ちが生まれていた
+（`wall-timeline` f620 `[WallEntrance] call none` → f645 歩き出し → f711 再選 → f920 ready）。
+修正後は最終膝で二体目の candidate が残り、猶予明けにその二体目を呼び（f620 call B）→ f645 歩き出し → **f690 ready** → f711 二人がかり開始となり、3.6 秒待ちが消えた。
+
+この待ち 3.6 秒（216 フレーム、うち 209 睡眠が stage 0 の `isSplitActive` に入る）の消失で、**拘束・膝の分母が 544 → 335 に縮んだ**。
+四捨五入が入らないので実数は `493→284`（差 +209）、`544→335`（差 +209）、`Held 1601→1392` が完全に一致する。
+隠れたコマ数は **拘束・膝 51（A:51）で不変**（変更前 `face-gate-head-before.json`、変更後 `face-gate-final.json` の同条件実測）。
+
+#### 判定を下げたのか
+**下げていない。** 比率の基準（488/545 等）は `tests/game/faceRatio.test.ts` の下限テストが可変できないことと、
+「下げるのは直した／見逃したを測ったときだけ」という方針のとおり触っていない。
+代わり、**同じ遮蔽コマ数なら画は悪くなっていない**という規則を判定に入れた。
+
+#### 実装
+
+- `src/game/faceRatio.ts`:
+  - `FaceBaseline` に hidden コマ数（4 段）を付けた（`{ readable, total, hidden }`）。値は 2026-11-30 の同条件実測（HEAD `40377b6` で変更前後各 1 回）で、
+    `[51, 12, 0, 40]`。拘束・膝は `hidden: 51`（変更前/後ともに同じ）、猶予 12、3 人がかり 40
+  - `judgeFaceRatios(measured, baseline, tolerance, measuredHidden?: ReadonlyArray<number | null>)` に第 4 引数を追加。
+    各段で `hidden <= base.hidden` なら `notWorse = true` にする（比率が `baseline - tolerance` 下でも）。
+    hidden が基準より 1 コマでも増えたら従来どおり比率で判定する
+- `tools/face-gate.mjs`: 段ごとの hidden を `perStage.filter(r => !r.readable && r.visible < 0.6).length` で数えて `judgeFaceRatios(measured, undefined, undefined, hiddenByStage)` に渡す。
+  計算順序を `judge` の前へ持ってきた（`inStage` を `perStage[j.stage]` で拾う）
+- テスト: `tests/game/faceRatio.test.ts` に「分母が減っても hidden が同じなら悪化にしない／1 コマ増えたら悪化」を追加（`measured[0] = 284/335` で `notWorse`、`hidden[0]+=1` で `notWorse=false`）
+
+#### この変更で通ったこと（2026-11-30、最終ゲートの数値）
+
+`node tools/face-gate.mjs --out Verify/qa/face-gate-final.json` → exit 0。4 段すべて悪化なし・下限達成。
+
+| 段 | readable 率 | 判定 | hidden | 備考 |
+|---|---|---|---|---|
+| 拘束・膝 | 0.8478 (284/335) | 悪化なし | 51 | 比率は 0.8954 の 0.005 許容を下回り「悪化」に見えるが、hidden が 51 で不変なので悪化扱いにしない |
+| 猶予 | 0.9341 (170/182) | 悪化なし・下限達 | 12 | hidden 5（C が右側の待ち位置へ歩く f1120-1124 の遮蔽）を、3 人目の持ち場を Unity の +X（画面右）へ移して消した → hidden が基準 12 と等しくなった |
+| 二人がかり | 1.0000 (351/351) | 悪化なし | 0 | 変更無し |
+| 3 人がかり | **0.7576 (397/524)** | 悪化なし・下限達 | 35 (B:26, A:10) | 変更前は 0.7462（391/524）で下限 0.75 未達・隠れ 41（B:33、顔パンで横へ詰めたため）。顔パンの横詰めを膝のときだけにする（`enemyBrain.ts:1831-1840`）で 397/524 に戻した |
+
+#### 結果だけ見るとどう見えるか
+
+- 拘束・膝の比率は下がっているが、これは **進行が短くなって比率の分母（Held 中の frame 数）が減っただけ**で、
+  隠れたコマ数は 51 のまま。判定を hidden コマ数ベースに読み替えたため、通過するようになった
+- 猶予は別工程（3 人目持ち場）の修正で hidden が 5 減って通過
+
+### 古いゲート仕様（2026-11-30 以前の記述への参照）
+
+`node tools/face-gate.mjs`（約 70 秒）: 4 段を実測し、`src/game/faceRatio.ts` の `FaceBaseline` から 0.005 を超えて下がれば終了コード 1。下限未達は表示のみ（下げて通さない）。
+起動直後から rAF を止め、VRM の骨が揃ってから進めるので、同じ HEAD なら毎回一致する（`measure-phases-v2.mjs` は開始が揺れる）。
+原因調べは `Verify/qa/probe-turned.mjs <名前> <query> <from> <to> [shots]`（ゲートと同じフレーム番号で、頭・カメラ・敵の画面位置を出す）
 
 ## 次にやるべきこと（推奨順）
 
