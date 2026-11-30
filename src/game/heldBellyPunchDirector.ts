@@ -6,7 +6,7 @@ import { Mathf } from '../unity/math';
 import { GrappleKind } from '../core';
 import { PunchZone, type PlayerStats } from './playerStats';
 import type { PlayerGrapple } from './playerGrapple';
-import type { EnemyBrain } from './enemyBrain';
+import { EnemyPhase, type EnemyBrain } from './enemyBrain';
 import { Coroutines } from './coroutines';
 import { beginOrderedAttack, placeThenAttack, canContinuePlacement, type PlacementEnv } from './heldBellyPunchPlacement';
 import { gapAfter, attackerSpot, chooseComboZone, bellyPunchPower, facePunchPower, choosePunchSide, fistHoldSeconds } from './heldBellyPunchAttack';
@@ -102,8 +102,6 @@ export interface HeldPunchEnv extends PlacementEnv {
   beginCaptorEvade?(distance: number, seconds: number): void;
   /** トドメ命中で倒す（PlayerStats.forceDown）。 */
   forceDownForFinisher?(zone: PunchZone, distance: number, height: number): void;
-  /** カメラを演出寄りにする。 */
-  holdCamera?(seconds: number): void;
   /** ヒットストップ・揺れ（演出）。 */
   onFinisherImpact?(zone: PunchZone): void;
 }
@@ -141,6 +139,17 @@ export class HeldBellyPunchDirector {
   private collapseTimer = 0;
 
   private get coroutines(): Coroutines { return this.env.coroutines; }
+
+  /** 位置合わせが終わってから発注するため、演出側の命中待ちも延ばす（C# の _hitTimeout）。 */
+  private placementEnv(): PlacementEnv {
+    const env = this.env;
+    return {
+      dt: () => env.dt(),
+      time: () => env.time(),
+      log: message => env.log?.(message),
+      extendHitTimeout: seconds => { this.hitTimeout = Math.max(this.hitTimeout, seconds); },
+    };
+  }
 
   constructor(private readonly env: HeldPunchEnv, settings: Partial<HeldPunchSettings> = {}) {
     this.settings = { ...defaultHeldPunchSettings, ...settings };
@@ -268,7 +277,7 @@ export class HeldBellyPunchDirector {
     for (const enemy of this.env.enemies()) {
       if (!enemy || !enemy.isAlive || !enemy.isActiveAndEnabled || enemy === captor ||
         enemy.isHolding || enemy.isRising || enemy.isFlanking || enemy.isHandOffLocked) continue;
-      if (enemy.phase === 1 /* Windup */ || enemy.phase === 4 /* Attack */ || enemy.phase === 5 /* Stagger */) continue;
+      if (enemy.phase === EnemyPhase.Windup || enemy.phase === EnemyPhase.Attack || enemy.phase === EnemyPhase.Stagger) continue;
       const off = enemy.pos.clone().sub(her);
       off.y = 0;
       if (off.dot(this.env.stats.forward) <= 0.05) continue; // 正面寄りだけ
@@ -294,7 +303,7 @@ export class HeldBellyPunchDirector {
     const yaw = Math.atan2(-1, 0);
     const moveDistance = best.pos.distanceTo(goalVec);
     const begin = () => beginOrderedAttack(best, this.zone, true, false, 0,
-      this.env.cameraOnHerRight?.() ?? false, this.settings.fistHoldSeconds, this.env);
+      this.env.cameraOnHerRight?.() ?? false, this.settings.fistHoldSeconds, this.placementEnv());
     const canGo = () => canContinuePlacement(best, captor, grapple, true, best, this.phase as number);
     if (moveDistance <= 0.05) {
       best.place(goalVec, yaw);
@@ -303,8 +312,10 @@ export class HeldBellyPunchDirector {
       return;
     }
     best.lockForHandOff(0.9, false);
+    // Unity の UpdateOpeningThrow:581 どおり、発注したら次の試行まで待つ。待たないと位置合わせ中に毎フレーム発注し直す。
+    this.throwTimer = Math.max(0.2, this.settings.retrySeconds);
     this.coroutines.start(placeThenAttack(best, captor, goalVec, yaw, this.zone, moveDistance,
-      true, false, this.env, canGo, begin, started => {
+      true, false, this.placementEnv(), canGo, begin, started => {
         if (started) { this.hits = 0; this.phase = HeldPunchPhase.Combo; this.throwLanded = false; this.punchInFlight = false; }
         else { this.setDreadTarget(null); this.throwTimer = this.settings.retrySeconds; }
       }));
@@ -312,13 +323,15 @@ export class HeldBellyPunchDirector {
 
   /** 彼女の前の立ち位置と向き（C# の PlaceForOpeningPunch / TryOrderAttack の standOff）。 */
   private standSpot(puncher: EnemyBrain): { spot: THREE.Vector3; yaw: number } {
-    const h = this.env.stats.position as unknown as { x: number; y: number; z: number };
+    const h = this.env.stats.position;
     const f = this.env.stats.forward;
     const len = Math.hypot(f.x, f.z);
     const nx = len > 1e-4 ? f.x / len : 1;
     const nz = len > 1e-4 ? f.z / len : 0;
-    const distance = this.zone === PunchZone.Face ? 1.05 : 0.85;
-    const spot = new THREE.Vector3(h.x + nx * distance, puncher.pos.y, h.z);
+    // 立ち位置の式は heldBellyPunchAttack.attackerSpot と 1 つ（腹 0.85m / 顔 1.05m）。
+    // 高さだけは従来どおり、殴る敵の足元（puncher.pos.y）に合わせる。
+    const spot = attackerSpot(new THREE.Vector3(h.x, puncher.pos.y, h.z), new THREE.Vector3(f.x, 0, f.z),
+      this.zone, false, 0.85, 1.05);
     return { spot, yaw: Math.atan2(-nx, -nz) };
   }
 
@@ -375,21 +388,23 @@ export class HeldBellyPunchDirector {
       this.orderPower = this.zone === PunchZone.Face ? facePunchPower(this.hits) : bellyPunchPower(this.hits);
       this.orderHold = fistHoldSeconds(this.zone, this.hits, false, this.settings.fistHoldSeconds);
       return beginOrderedAttack(puncher, this.zone, false, false, this.hits,
-        this.env.cameraOnHerRight?.() ?? false, this.settings.fistHoldSeconds, this.env);
+        this.env.cameraOnHerRight?.() ?? false, this.settings.fistHoldSeconds, this.placementEnv());
     };
     const canGo = () => canContinuePlacement(puncher, captor, grapple, false, null, this.phase as number);
     const moveDistance = puncher.pos.distanceTo(spot);
     if (moveDistance <= 0.05) { puncher.place(spot, yaw); return begin(); }
     puncher.lockForHandOff(0.8, false);
     this.coroutines.start(placeThenAttack(puncher, captor, spot, yaw, this.zone, moveDistance,
-      false, false, this.env, canGo, begin, () => {}));
+      false, false, this.placementEnv(), canGo, begin, () => {}));
     return true;
   }
 
   /** 1 発が当たった（EnemyBrain の命中イベントから呼ぶ）。 */
   onHit(zone: PunchZone): void {
-    if (this.phase !== HeldPunchPhase.Combo) return;
+    if (this.phase !== HeldPunchPhase.Combo || this.hits >= this.comboHitsTotal) return;
     this.hits++;
+    // Unity の OnHitReceived（HeldBellyPunchDirector.cs:692）どおり、空振りで溜めた回数を次の一発へ持ち越さない。
+    this.attempts = 0;
     this.zone = zone;
     this.impactPulseValue = 1;
     this.env.onPerformed?.();
@@ -454,10 +469,61 @@ export class HeldBellyPunchDirector {
     this.attempts = 0;
     this.env.onPerformed?.();
     this.env.setFinisherHoist?.(true);
-    this.env.holdCamera?.(1.6);
     this.env.log?.('[HeldPunch] combo → groggy → hoist for finisher');
   }
 
+  /**
+   * トドメ役を選んで発注する（C# の TryOrderAttack(isFinisher: true)）。
+   * 5 発目まで殴った敵を再利用し、必要なら立ち位置まで歩かせる。別の遠い敵に
+   * その場でジャブを振らせると届かず、トドメだけ空振りして消える。
+   */
+  private tryOrderFinisher(): boolean {
+    const grapple = this.lastGrapple;
+    if (!grapple?.isGrappled) return false;
+    const captor = grapple.captor as EnemyBrain | null;
+    const eligible = (e: EnemyBrain | null | undefined): e is EnemyBrain => !!e && e.isAlive && e.isActiveAndEnabled &&
+      !e.isHolding && !e.isRising && !e.isFlanking && !e.isHandOffLocked && e !== captor &&
+      e.phase !== EnemyPhase.Windup && e.phase !== EnemyPhase.Attack && e.phase !== EnemyPhase.Stagger;
+
+    let best = eligible(this.comboPuncher) ? this.comboPuncher : null;
+    if (!best) {
+      const her = this.env.stats.position;
+      let bestDist = Math.max(1, this.settings.attackerSearchRange);
+      for (const enemy of this.env.enemies()) {
+        if (!eligible(enemy)) continue;
+        const off = enemy.pos.clone().sub(her);
+        off.y = 0;
+        if (off.lengthSq() < 1e-4 || off.normalize().dot(this.env.stats.forward) < -0.2) continue;
+        const d = enemy.pos.distanceTo(her);
+        if (d >= bestDist) continue;
+        best = enemy;
+        bestDist = d;
+      }
+    }
+    if (!best || !best.tryReserveTagPunchToken()) return false;
+
+    const { spot, yaw } = this.standSpot(best);
+    const begin = () => beginOrderedAttack(best, this.zone, false, true, this.comboHitsTotal,
+      this.env.cameraOnHerRight?.() ?? false, this.settings.fistHoldSeconds, this.placementEnv());
+    const canGo = () => canContinuePlacement(best, captor, grapple, false, null, this.phase as number);
+    this.setDreadTarget(best);
+    const moveDistance = best.pos.distanceTo(spot);
+    if (moveDistance <= 0.05) {
+      best.place(spot, yaw);
+      return begin();
+    }
+    best.lockForHandOff(0.8, false);
+    this.coroutines.start(placeThenAttack(best, captor, spot, yaw, this.zone, moveDistance,
+      false, true, this.placementEnv(), canGo, begin, started => {
+        if (!started) {
+          best.releaseToken();
+          this.finisherOrdered = false;
+          this.finisherPunchInFlight = false;
+          this.setDreadTarget(null);
+        }
+      }));
+    return true;
+  }
   private updateFinisher(dt: number): void {
     if (this.finisherHoistTimer > 0) { this.finisherHoistTimer -= dt; return; }
     // 顔トドメは命中直前に拘束役を退かせ、彼女を崩れかからせる。
@@ -477,7 +543,7 @@ export class HeldBellyPunchDirector {
       return;
     }
     if (this.finisherOrdered) return;
-    if (this.env.tryOrderFinisherAttack?.(this.zone)) {
+    if (this.tryOrderFinisher() || this.env.tryOrderFinisherAttack?.(this.zone)) {
       this.finisherOrdered = true;
       this.finisherPunchInFlight = true;
       this.hitTimeout = 1.6;
@@ -493,7 +559,6 @@ export class HeldBellyPunchDirector {
     this.env.setFinisherHoist?.(false);
     this.env.setFinisherBuckle?.(0.42, 1);
     this.phase = HeldPunchPhase.FinisherDodge;
-    this.env.holdCamera?.(1.2);
     this.env.log?.('[HeldPunch] face dodge begin');
   }
 
