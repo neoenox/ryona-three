@@ -214,7 +214,12 @@ export class WallDirector<B extends WallEnemy = WallEnemy> implements WallQuery<
   /** 3 人がかりでの持ち場。3 人目は画面右の手前の外側、拘束役はその奥へ下がる。アシストは二人がかりの位置のまま（false）。 */
   tryGetWallGangSlot(who: B | null): { lateral: number; depth: number } | null {
     if (!who) return null;
-    if (who === this.s.third) return { lateral: WallGangThirdSlot.lateral, depth: WallGangThirdSlot.depth };
+    if (who === this.s.third) {
+      // 3 人目は彼女の左（+X）。アシストと同じ右側に置くと、待ち位置から歩いて来る間に
+      // カメラと彼女の顔の間を横切る（実測: 猶予 f1120-1124 の 5 コマで顔が隠れた）。
+      // resolveWallPunchSlot は side=-1（彼女の右）を掛けるので、ここでは符号を反転して返す。
+      return { lateral: -WallGangThirdSlot.lateral, depth: WallGangThirdSlot.depth };
+    }
     if (this.s.gangActive && who === this.grapple.captor) return { lateral: C.WallGangCaptorLateral, depth: C.WallGangCaptorDepth };
     return null;
   }
@@ -623,12 +628,26 @@ export class WallDirector<B extends WallEnemy = WallEnemy> implements WallQuery<
     s.splitPunchesDone = true;
   }
 
-  /** 二人がかりを終える。アシストには退避を指示する。 */
+  /**
+   * 二人がかりを終える。アシストには退避を指示する。
+   * ただし段階進行が続いていて、まだ二人がかりが始まっていないときは、待機中の候補をそのまま残す。
+   * 最終膝（EnemyBrain.doPinKnee）は「膝が終わった」の意味でこれを呼ぶので、ここで候補を捨てると
+   * 直後の呼び出し（CallWallEntrance）が空振りし、猶予の間に別の敵が選び直されて到着が 5 秒遅れる
+   * （実測: 最終膝 f616 で破棄 → f620 call none → f711 に 2.80m の別敵を再選 → f920 到着）。
+   */
   endWallSplit(): void {
     this.splitRoutine = null;
-    this.clearWallEntrance();
     const s = this.s;
     const assist = s.assist, candidate = s.assistCandidate, third = s.third;
+    const splitBegan = s.splitStarted || assist !== null;
+    if (!splitBegan && s.wallSequenceActive && this.grapple.isWallPin) {
+      // 二人がかりはまだ。候補は横で待たせたまま、続く CallWallEntrance で一緒に歩き出させる。
+      third?.releaseWallAssist?.();
+      if (this.grapple.isWallPin) this.grapple.restoreNormalResistance();
+      return;
+    }
+
+    this.clearWallEntrance();
     s.clearSplit();
     third?.releaseWallAssist?.();
     assist?.releaseWallAssist?.();

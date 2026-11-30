@@ -1826,13 +1826,16 @@ export class EnemyBrain implements WallEnemy, GroupMember {
   private resolveWallPunchSlot(hold: PlayerGrapple<any>, side: number): { spot: THREE.Vector3; yaw: number } {
     const her = hold.body.position;
     const forward = new THREE.Vector3(Math.sin(hold.body.yaw), 0, Math.cos(hold.body.yaw));
-    const kneeStep = hold.session.splitKick ? 0
-      : Math.max(this.wallQuery?.wallSplitKneeWeight(this) ?? 0, this.wallQuery?.wallSplitFaceStep(this) ?? 0);
-    let gap = Mathf.lerp(C.WallSplitStandGap, C.WallSplitKneeGap, kneeStep);
+    const kneeWeight = hold.session.splitKick ? 0 : (this.wallQuery?.wallSplitKneeWeight(this) ?? 0);
+    const faceStep = hold.session.splitKick ? 0 : (this.wallQuery?.wallSplitFaceStep(this) ?? 0);
+    const kneeStep = Math.max(kneeWeight, faceStep);
+    // 横は膝のときだけ詰める。顔パンで横へ詰めると、振りかぶった前腕がカメラと彼女の顔の間に横たわり、
+    // 3 人がかりで顔が隠れる（実測: アシストが 524 コマ中 33 コマ隠した）。前へは膝・顔のどちらでも踏み込む。
+    let gap = Mathf.lerp(C.WallSplitStandGap, C.WallSplitKneeGap, kneeWeight);
     let depth = Mathf.lerp(C.WallSplitStandFront, C.WallSplitKneeFront, kneeStep);
     const gangSlot = this.wallQuery?.tryGetWallGangSlot(this) ?? null;
     if (gangSlot) {
-      gap = Mathf.lerp(gangSlot.lateral, C.WallSplitKneeGap, kneeStep);
+      gap = Mathf.lerp(gangSlot.lateral, C.WallSplitKneeGap, kneeWeight);
       depth = Mathf.lerp(gangSlot.depth, C.WallSplitKneeFront, kneeStep);
     }
     const spot = her.clone().addScaledVector(new THREE.Vector3(1, 0, 0), side * gap).addScaledVector(forward, depth);

@@ -362,7 +362,8 @@ describe('3 人がかり → 投げ捨て', () => {
 
   test('3 人がかりの持ち場: 3 人目は右手前の外側、拘束役は奥へ下がる。アシストは二人がかりのまま', () => {
     const h = toGang();
-    expect(h.d.tryGetWallGangSlot(h.third)).toEqual(WallGangThirdSlot);
+    // 3 人目は Unity の +X（画面右）。resolveWallPunchSlot が side=-1 を掛けるので、ここでは符号を反転して返す。
+    expect(h.d.tryGetWallGangSlot(h.third)).toEqual({ lateral: -WallGangThirdSlot.lateral, depth: WallGangThirdSlot.depth });
     expect(h.d.tryGetWallGangSlot(h.captor)).toEqual({ lateral: C.WallGangCaptorLateral, depth: C.WallGangCaptorDepth });
     expect(h.d.tryGetWallGangSlot(h.assist)).toBeNull();
   });
