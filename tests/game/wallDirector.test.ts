@@ -186,27 +186,25 @@ describe('膝 → 二体目の登場 → 猶予 → 二人がかり', () => {
     h.d.onWallKneesFinished();
     h.run(DT * 2);
     expect(h.d.isWallEntranceCalled).toBe(true);
-    expect(h.d.isWallEntranceWalking).toBe(false); // 0.18 秒の溜め
+    expect(h.d.isWallEntranceWalking).toBe(false); // 0.40 秒の溜め
     expect(h.g.session.wallPauseActive).toBe(true);
     expect(h.g.requiredInputs).toBe(C.WallPauseInputsAfterKnees);
     h.run(0.5);
     expect(h.d.isWallEntranceWalking).toBe(true);
   });
 
-  test('最初の膝で二体目を呼び、膝が終わる前に歩かせ始める（unity の順番は膝 → 呼び出し → 猶予 → 二人がかり）', () => {
+  test('膝の途中では二体目を呼ばない（Unity の順番は膝 → 呼び出し → 猶予 → 二人がかり）', () => {
     const h = setup();
     toHeld(h);
     h.g.kneeCount = 1;
+    h.run(1.0);
+    expect(h.d.isWallEntranceCalled).toBe(false);
+    expect(h.g.session.wallPauseActive).toBe(false); // 膝はまだ続いている
+    h.g.kneeCount = C.PinKneeCount;
     h.run(DT * 2);
     expect(h.d.isWallEntranceCalled).toBe(true);
-    expect(h.d.isWallEntranceWalking).toBe(false);
-    expect(h.g.session.wallPauseActive).toBe(false); // 膝はまだ続いている
-    h.run(0.3);
-    expect(h.d.isWallEntranceWalking).toBe(true);
-    h.d.onWallKneesFinished();
-    h.run(DT * 2);
     expect(h.g.session.wallPauseActive).toBe(true);
-    expect(h.g.session.limitRemaining).toBeLessThan(C.WallPauseSeconds); // 膝後の猶予だけ短い
+    expect(h.g.session.limitRemaining).toBeGreaterThan(WallPauseAfterKneesSeconds - 0.05);
   });
 
   test('膝完了の通知が来なくても 5 発目の膝で進み、タイムアウト（約 7.5 秒）まで待たない', () => {
@@ -226,7 +224,7 @@ describe('膝 → 二体目の登場 → 猶予 → 二人がかり', () => {
     expect(h.d.isWallEntranceCalled).toBe(true);
   });
 
-  test('膝後の短い猶予（0.9 秒）のあと二人がかりが始まる。必要入力数は WallSplitEscapeInputs に入れ直される', () => {
+  test('膝後の猶予（Unity と同じ 1.5 秒）のあと二人がかりが始まる。必要入力数は WallSplitEscapeInputs に入れ直される', () => {
     const h = setup();
     toHeld(h);
     h.d.onWallKneesFinished();

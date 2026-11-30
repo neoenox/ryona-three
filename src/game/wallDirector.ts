@@ -98,12 +98,10 @@ export interface WallEnv<B extends WallEnemy> {
 
 enum WallStrikeKind { Belly, Knee, Face, Kick }
 
-/** 二体目を呼ぶ膝の発数。Unity どおり 5 発全部待つと Held から 5.3 秒空くので、1 発目で歩かせ始める（膝自体は最後まで続ける）。 */
-const WallEntranceKneeCount = 1;
-/** 二体目が来るまでの溜め。膝の間に歩かせ始めるので、Unity の 0.40 秒より短くて足りる。 */
-const WallEntranceBeatSeconds = 0.18;
-/** 膝のあとの猶予。二体目は膝の間に着くので短くする（二人がかりのあとの猶予は据え置き）。 */
-export const WallPauseAfterKneesSeconds = 0.9;
+/** 二体目が来るまでの溜め（Unity の 0.40 秒）。膝が終わってから呼び、一拍おいて歩き出す。 */
+const WallEntranceBeatSeconds = 0.40;
+/** 膝のあとの猶予。Unity の WallPauseSeconds と同じ 1.5 秒（二体目はこの間に歩いて来る）。 */
+export const WallPauseAfterKneesSeconds = C.WallPauseSeconds;
 const WallContactDepth = 0.10;
 /** 投げ捨ての滞空時間（秒）。着地音の待ちに使う。 */
 const ThrowFlightSeconds = 0.62;
@@ -702,16 +700,17 @@ export class WallDirector<B extends WallEnemy = WallEnemy> implements WallQuery<
     // 1〜2. 猶予（連打で逃げる）→ 膝蹴り。膝は拘束役の既存の処理が入れる。終わるまで待つ。
     // 膝は通知（OnWallKneesFinished）を待つが、通知が飛ばなくても膝の発数で進められるようにする。
     // タイムアウトはあくまで保険。短くしすぎると 5 発目より先へ進んで Unity の順序を壊す。
-    const timeout = C.FrontGrappleEscapeSeconds + C.PinKneeCount * C.PinKneeInterval + 1.5;
+    // 膝の通知（OnWallKneesFinished）を待つが、通知が飛ばなくても膝の発数で進められるようにする。
+    // タイムアウトはあくまで保険。短くしすぎると 5 発目より先へ進んで Unity の順序を壊す。
+    const timeout = C.FrontGrappleEscapeSeconds + C.PinKneeCount * C.PinKneeInterval + 4;
     let waited = 0;
     while (this.wallSequenceAlive && !this.kneesDone && this.grapple.kneeCount < C.PinKneeCount && waited < timeout) {
-      // 1 発目の膝で二体目を歩かせ始める。5 発目を待ってから呼ぶと、登場まで Held から 5.3 秒空く（実測）。
-      if (!this.entranceCalled && this.grapple.kneeCount >= WallEntranceKneeCount) this.callWallEntrance();
       waited += this.dt;
       yield;
     }
     if (!this.wallSequenceAlive) return;
-    // 膝が 1 発も入らなかった場合はここで呼ぶ（Unity と同じ順番: 膝 → 呼び出し → 猶予 → 二人がかり）。
+    // Unity と同じ順番: 膝 → 呼び出し → 猶予 → 二人がかり。膝のあとに呼ぶので、
+    // 二体目が歩いて来る間（1.5 秒）が猶予になり、その間に連打で抜けられる。
     if (!this.entranceCalled) this.callWallEntrance();
     // 3. 拘束が続く（二体目が歩いて来る間）。
     yield* this.wallPause(C.WallPauseInputsAfterKnees, WallPauseAfterKneesSeconds);
