@@ -73,10 +73,12 @@ try {
   }
 
   const held = rows.filter((r) => r.stage === 8);
+  const perStage = [0, 1, 2, 3].map((stage) => held.filter((r) => faceRatio.classifyFaceStage(r) === stage));
+  const hiddenByStage = perStage.map((inStage) => inStage.filter((r) => !r.readable && r.visible < 0.6).length);
   const ratios = faceRatio.aggregateRatios(held);
-  const judged = faceRatio.judgeFaceRatios(ratios.stages);
+  const judged = faceRatio.judgeFaceRatios(ratios.stages, undefined, undefined, hiddenByStage);
   const stages = judged.map((j) => {
-    const inStage = held.filter((r) => faceRatio.classifyFaceStage(r) === j.stage);
+    const inStage = perStage[j.stage];
     const bad = inStage.filter((r) => !r.readable);
     const blockers = {};
     for (const r of bad) if (r.blocker) blockers[r.blocker] = (blockers[r.blocker] ?? 0) + 1;
@@ -84,7 +86,7 @@ try {
       ...j, name: faceRatio.FaceStageNames[j.stage],
       total: inStage.length, readable: inStage.length - bad.length,
       turned: bad.filter((r) => r.visible >= 0.6 && r.facingAngle > 60).length,
-      hidden: bad.filter((r) => r.visible < 0.6).length,
+      hidden: hiddenByStage[j.stage],
       blockers,
       // 失敗が続いた区間（フレーム番号）。原因を探すときの入口。
       failRuns: runs(bad.map((r) => r.frame)),
