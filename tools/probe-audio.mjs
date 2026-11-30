@@ -4,25 +4,25 @@
 //   node tools/probe-audio.mjs [--frames N]
 //
 // 出力: キー入力前後の ctx.state / resumeCount / startedSources と、各無音経路を直接呼んだときの playCounts の増分。
-import fs from 'node:fs';
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { chromiumLaunchOptions } from './chromium.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const DEFAULT_CHROMIUM = 'C:\\Users\\neoen\\AppData\\Local\\ms-playwright\\chromium-1255\\chrome-win64\\chrome.exe';
-const frames = Number(process.argv[process.argv.indexOf('--frames') + 1] || 240);
+const framesIndex = process.argv.indexOf('--frames');
+const frames = framesIndex < 0 ? 240 : Number(process.argv[framesIndex + 1]);
+if (!Number.isFinite(frames) || frames < 0) {
+  console.error('--frames には 0 以上の数値を渡す');
+  process.exit(2);
+}
 
 const server = await createServer({ root: ROOT, configFile: false, server: { host: '127.0.0.1', port: 0, strictPort: false, watch: null }, logLevel: 'error' });
 await server.listen();
 const address = server.httpServer.address();
 const port = typeof address === 'object' && address ? address.port : 5174;
-const launchOptions = { headless: true };
-if (process.env.PLAYWRIGHT_CHROMIUM || fs.existsSync(DEFAULT_CHROMIUM)) {
-  launchOptions.executablePath = process.env.PLAYWRIGHT_CHROMIUM || DEFAULT_CHROMIUM;
-}
-const browser = await chromium.launch(launchOptions);
+const browser = await chromium.launch(chromiumLaunchOptions({ headless: true }));
 try {
   const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
   const errors = [];

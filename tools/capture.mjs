@@ -12,7 +12,8 @@
 //   - ページの最初のスクリプトより前に __manualFrames = true を入れ、rAF による実時間進行を止める。
 //   - 1 コマ = __game.step(1/60)。描画は step の中で済む。
 //   - ページ全体を 960x540 で撮る（canvas は CSS で左右反転されているので、撮った画は Unity と同じ +X が右）。
-//     spike の HUD は現状 canvas の下に隠れて写らない（index.html の重なり順）。
+//     spike の HUD（#hud、z-index: 4）は canvas の上に重なるので、撮った画の左上に HUD も写る。
+//     Unity の基準と見比べるときは、その帯を除いて読む。
 //   - 出力: Verify/preview/<場面>-<timestamp>/f_00.png ... と capture.json（各コマの状態）。
 //
 // 乱数: --seed N を付けると Math.random を xorshift32（Verify/qa/capture-seeded.mjs と同じ）に差し替える。
@@ -27,10 +28,10 @@ import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 import { chromium } from 'playwright';
 import { SCENARIOS, MOTIONSEQ, SCENARIO_KEYS } from './scenarios.mjs';
+import { chromiumLaunchOptions } from './chromium.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_OUT = path.join(ROOT, 'Verify', 'preview');
-const DEFAULT_CHROMIUM = 'C:\\Users\\neoen\\AppData\\Local\\ms-playwright\\chromium-1255\\chrome-win64\\chrome.exe';
 const WIDTH = 960;
 const HEIGHT = 540;
 const STEP = 1 / 60;
@@ -288,11 +289,7 @@ async function main() {
   }
   if (args.list) { listScenarios(); return; }
 
-  const chromiumImpl = chromium;
-  const launchOptions = { headless: !args.headful };
-  const exe = process.env.PLAYWRIGHT_CHROMIUM ?? DEFAULT_CHROMIUM;
-  if (fs.existsSync(exe)) launchOptions.executablePath = exe;
-  else console.log(`! Chromium が見つからないので既定の実行ファイルを使う: ${exe}`);
+  const launchOptions = chromiumLaunchOptions({ headless: !args.headful });
 
   let server = null;
   let baseUrl = args.url;
@@ -309,7 +306,7 @@ async function main() {
   }
   baseUrl = baseUrl.replace(/\/$/, '');
 
-  const browser = await chromiumImpl.launch(launchOptions);
+  const browser = await chromium.launch(launchOptions);
   try {
     for (const key of args._) await captureOne(browser, baseUrl, key, args);
   } finally {
