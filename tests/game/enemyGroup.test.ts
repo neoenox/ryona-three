@@ -41,6 +41,16 @@ describe('EnemyGroup', () => {
     expect(g.tryAcquireAttackToken(c)).toBe(false); // c は a より奥。a が返しても b ではなく手前の… 同じ側の手前が居ないので取れる
   });
 
+  test('上限は構築時に渡せる（RyonaConfig.Group.MaxAttackers）', () => {
+    const g = new EnemyGroup<M>(1);
+    expect(g.maxAttackers).toBe(1);
+    const [a, b] = [at(-2), at(2)];
+    [a, b].forEach(m => g.register(m));
+    expect(g.tryAcquireAttackToken(a)).toBe(true);
+    expect(g.tryAcquireAttackToken(b), '反対側なので手前には塞がれないが、上限 1 で取れない').toBe(false);
+    expect(new EnemyGroup<M>().maxAttackers, '渡さなければ 2').toBe(2);
+  });
+
   test('同じ側の手前の敵がいると追い越して取れない。反対側なら取れる。回り込み中の敵は塞がない', () => {
     const g = new EnemyGroup<M>();
     const near = at(-1.2), far = at(-2.4), other = at(2);

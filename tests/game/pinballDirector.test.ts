@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { AttackLibrary, BodyPart, CombatConstants as C, CombatState, DamageResolver, GrappleKind } from '../../src/core';
-import { PinballTiming } from '../../src/core/rules';
+import { PinballRules, PinballTiming } from '../../src/core/rules';
 import { EnemyPhase, type EnemyBrain } from '../../src/game/enemyBrain';
 import {
   PinballDirector, CatchLeadSeconds, RollCheckSeconds, AfterGrappleGraceSeconds,
@@ -35,7 +35,7 @@ function fakeEnemy(name: string, x: number, over: Record<string, unknown> = {}):
 const blowsOf = (e: EnemyBrain): number[] =>
   ((e as unknown as { punches?: number[] }).punches ?? []).filter(v => v === 0.8);
 
-function setup(opts: { chance?: number; frontOver?: Record<string, unknown>; rearOver?: Record<string, unknown> } = {}) {
+function setup(opts: { chance?: number; frontOver?: Record<string, unknown>; rearOver?: Record<string, unknown>; rules?: PinballRules } = {}) {
   let now = 0;
   const stats = new PlayerStats<any>(new LaunchOptions([]));
   stats.position = v3(0, 0, 0);
@@ -69,7 +69,7 @@ function setup(opts: { chance?: number; frontOver?: Record<string, unknown>; rea
     log: m => { logs.push(m); },
     onEscape: () => { escaped++; },
     onFinish: () => { finished++; },
-  });
+  }, opts.rules);
   /** 1 フレーム。彼女の拘束とディレクタを同じ時計で進める（実機の毎フレームと同じ）。 */
   const stepOne = (dt = DT) => { now += dt; g.update(dt, now); d.update(dt, g, 0, 4); };
   return {
@@ -111,6 +111,17 @@ describe('定数', () => {
     expect(OpeningTimeoutSeconds).toBeCloseTo(2.5, 6);
     expect(OpeningStandOff).toBeCloseTo(1.0, 6);
     expect(SandwichBlows).toBe(4);
+  });
+
+  test('規則（往復数・距離・速さ・窓）は構築時に渡せる（RyonaConfig.Pinball）', () => {
+    const rules = new PinballRules(2, 1.0, 0.1, 3.0, 0.25, 0.2, 0.05);
+    const s = setup({ rules });
+    expect(s.d.rules).toBe(rules);
+    expect([s.d.rules.rounds, s.d.rules.baseDistance, s.d.rules.windowHalfSeconds]).toEqual([2, 1.0, 0.2]);
+    expect(s.d.rules.halfWindowOf(1)).toBeCloseTo(0.15, 9);
+    // 渡さなければ移行時と同じ既定（3 往復・1.15m・3.2m/s・窓 0.12s）。
+    const plain = setup().d.rules;
+    expect([plain.rounds, plain.baseDistance, plain.speedGain, plain.windowHalfSeconds]).toEqual([3, 1.15, 0.5, 0.12]);
   });
 });
 

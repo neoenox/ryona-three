@@ -297,7 +297,9 @@ export class EnemyFigureRunner {
       heldFacePunchImpulse: 0, heldComboDangle: 0, finisherHoistWeight: 0,
       herPos: env.herPos, herForward: env.herForward, herRight: env.herRight ?? new THREE.Vector3(env.herForward.z, 0, -env.herForward.x),
       head, neck: rig.neck ?? null, hips: rig.hips ?? null,
-      upperArmL: rig.lUpperArm, upperArmR: rig.rUpperArm, lowerArmL: rig.lLowerArm ?? null, lowerArmR: rig.rLowerArm ?? null,
+      // VRM（three.js）の左手は Unity 空間では右側にある。BackHoldPose は Unity の式をそのまま移植しているので、
+      // 壁の腕（wallArms）と同じく左右を入れ替えて渡す。入れ替えないと背後拘束の腕が逆になり、脇の下を通らない。
+      upperArmL: rig.rUpperArm, upperArmR: rig.lUpperArm, lowerArmL: rig.rLowerArm ?? null, lowerArmR: rig.lLowerArm ?? null,
       punchTarget: brain.world.punchTarget?.(zone, brain.bodyTargetBias) ?? head.clone(),
       grappleKind: mine && hold ? hold.kind : null,
       grabContactWeight: hold ? hold.grabContactWeight : 0,
@@ -387,10 +389,10 @@ export class EnemyFigureRunner {
         });
       }
       if (!hold.isWallPin && rig.lUpperArm && rig.lLowerArm && rig.rUpperArm && rig.rLowerArm) {
-        // 彼は彼女と正面で向かい合っている。彼の右手は彼女の左腕、左手は右腕を掴む（同じ側にすると腕が交差する）。
+        // C# は Solve(false, 彼女の左腕) / Solve(true, 右腕)。VRM の骨は three 空間で左右が鏡像なので、同じ側へ届くように入れ替える。
         const lift = 0.12 * Mathf.clamp01(hold.progress);
-        solvePinHold(this.joints, false, rig.lUpperArm, rig.lLowerArm, rig.lHand ?? null, hold.grabContactWeight, lift, myRight, myForward, myUp);
-        solvePinHold(this.joints, true, rig.rUpperArm, rig.rLowerArm, rig.rHand ?? null, hold.grabContactWeight, lift, myRight, myForward, myUp);
+        solvePinHold(this.joints, false, rig.rUpperArm, rig.rLowerArm, rig.rHand ?? null, hold.grabContactWeight, lift, myRight, myForward, myUp);
+        solvePinHold(this.joints, true, rig.lUpperArm, rig.lLowerArm, rig.lHand ?? null, hold.grabContactWeight, lift, myRight, myForward, myUp);
       }
       wallArms(); // 拘束役の腕は、膝の合わせで腰が動いたあとに当てる
       return;

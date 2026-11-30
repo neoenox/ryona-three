@@ -85,6 +85,8 @@ export interface EnemyWorld<B extends EnemyBrain = EnemyBrain> {
   wall?: WallQuery<any> | null;
   /** -nowallpin: 壁を無視してレーンの正面拘束を出す（検証用）。 */
   noWallPin?: boolean;
+  /** 足首掴みの確率（RyonaConfig.Grapple.AnkleChance）。無ければ設定から取る。 */
+  ankleChance?: number;
   /** 壁へ押し出して拘束を始める（Unity の PlayerGrapple.BeginWallPin / WallDirector）。 */
   beginWallPin?(captor: B, spot: THREE.Vector3, yaw: number, wallNormal: THREE.Vector3, faceZ: number, site: WallPinSite): void;
   /** 見た目の踏み込み量（EnemyFigure.LungeOffset）。攻撃終了時に位置へ吸収する。 */
@@ -1518,7 +1520,7 @@ export class EnemyBrain implements WallEnemy, GroupMember {
 
   /** RyonaConfig.Grapple.AnkleChance（設定から取得）。 */
   private get ankleChance(): number {
-    return (this.world as { ankleChance?: number }).ankleChance ?? RyonaConfig.instance.Grapple.AnkleChance;
+    return this.world.ankleChance ?? RyonaConfig.instance.Grapple.AnkleChance;
   }
 
   /** ピンポンの起点。胸を突くタッグ技の風を開始する。 */

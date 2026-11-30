@@ -1,6 +1,7 @@
 // PlayerWristLock.cs の移植のテスト。期待値は C# の式・WristLockRules の既定値（4 秒 / 8 回 / 0.7 / 1.3 / 25 秒 / 1.5 秒）から出した。
 import { describe, expect, test } from 'vitest';
 import { PlayerWristLock } from '../../src/game/playerWristLock';
+import { WristLockRules } from '../../src/core/rules';
 import type { EnemyBrain } from '../../src/game/enemyBrain';
 
 function setup(over: { grappled?: boolean; down?: boolean; dead?: boolean } = {}) {
@@ -27,6 +28,19 @@ describe('PlayerWristLock', () => {
     expect(w.moveScale).toBeCloseTo(0.7);
     expect(w.escapeNeedScale).toBeCloseTo(1.3);
     expect(w.inputsToBreak).toBe(8);
+  });
+
+  test('規則は構築時に渡せる（RyonaConfig.WristLock）', () => {
+    const rules = new WristLockRules(2, 3, 0.5, 2, 10, 0.5);
+    const w = new PlayerWristLock({ time: () => 0, isDead: () => false, isDown: () => false, isGrappled: () => false }, rules);
+    expect(w.rules).toBe(rules);
+    expect([w.rules.durationSeconds, w.rules.inputsToBreak, w.rules.moveScale])
+      .toEqual([2, 3, 0.5]);
+    expect([w.rules.escapeNeedScale, w.rules.cooldownSeconds, w.rules.graceSeconds])
+      .toEqual([2, 10, 0.5]);
+    w.tryAttach(null);
+    expect(w.remaining).toBeCloseTo(2, 9);
+    expect(w.moveScale).toBeCloseTo(0.5, 9);
   });
 
   test('掴まれ中・ダウン中・死亡中は付かない／二重には付かない', () => {

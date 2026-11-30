@@ -333,9 +333,6 @@ function overlay(target: Record<string, unknown>, source: unknown, path: string,
 type Listener = (config: RyonaConfigData) => void;
 
 export class RyonaConfig {
-  /** Unity の Resources 上のアセット名（tools/asset-to-json.ts が読む元）。 */
-  static readonly ResourcePath = 'RyonaConfig';
-
   private static _instance: RyonaConfigData | null = null;
   private static readonly listeners = new Set<Listener>();
 

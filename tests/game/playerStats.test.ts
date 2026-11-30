@@ -311,6 +311,20 @@ describe('怯み（スタン）', () => {
     expect(s.lastHitWasHeldBelly).toBe(true);
     expect(s.lastAttackerBrain, '攻撃者が無い被弾では控えを消さない').toBe(other);
   });
+
+  test('部位を渡さない一撃（掴み・馬乗り・投げの保険）は、前の一撃の部位を残さない', () => {
+    const s = make();
+    s.lastHitZone = PunchZone.Face;
+    s.receiveHit(new CombatState(), AttackLibrary.light(), inFront(other));
+    expect(s.lastHitZone).toBe(PunchZone.Face);
+    // 部位を書かない経路（PlayerGrapple / GroundMount / PinballDirector の保険）は、前の部位を引き継がない。
+    s.receiveHit(new CombatState(), AttackLibrary.light(), null, 5);
+    expect(s.lastHitZone).toBeNull();
+    // 次の一撃が部位を書けば、また控えられる。
+    s.lastHitZone = PunchZone.Body;
+    s.receiveHit(new CombatState(), AttackLibrary.light(), inFront(other));
+    expect(s.lastHitZone).toBe(PunchZone.Body);
+  });
 });
 
 describe('掴まれている間', () => {

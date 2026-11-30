@@ -20,7 +20,7 @@ export const OpeningTimeoutSeconds = 2.5;
 export const OpeningStandOff = 1.0;
 export const SandwichBlows = 4;
 /** C# StepIn の const float stepSeconds = 0.25f（:502）。 */
-export const StepInSeconds = 0.25;
+const StepInSeconds = 0.25;
 
 /** C# の StepIn の 1 回分（from/to を固定して SmoothStep で補間する）。 */
 interface StepInState {
@@ -94,8 +94,8 @@ export class PinballDirector {
   /** この StepIn が終わったら締めの構えへ入る（C# の FinishPunch の yield return StepIn）。 */
   private finishStepIn = false;
 
-  constructor(private readonly env: PinballEnv) {
-    this.rules = PinballRules.default;
+  constructor(private readonly env: PinballEnv, rules: PinballRules = PinballRules.default) {
+    this.rules = rules;
   }
 
   get isActive(): boolean { return this.active; }

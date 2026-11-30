@@ -38,7 +38,7 @@ export class VrmCharacterSlot {
   }
 
   get loaded(): boolean { return this.vrm !== null; }
-  get fullPath(): string { return `/${this.fileName}`; }
+  get fullPath(): string { return `${import.meta.env.BASE_URL}${this.fileName}`; }
 
   /** 読み込む。失敗しても例外は投げず、onFinished(false) だけ出す。 */
   async load(onLoaded?: (vrm: VRM) => void): Promise<VRM | null> {
