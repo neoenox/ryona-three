@@ -151,6 +151,14 @@ export interface AnimatorDeps {
   log?: (message: string) => void;
 }
 
+/** 拘束中に殴ってきた相手（Unity の EnemyBrain）。顔を殴られたときに拳の押す向きを出すためだけに読む。 */
+interface HeldHitAttacker {
+  readonly pos: THREE.Vector3;
+  readonly forward: THREE.Vector3;
+  readonly right: THREE.Vector3;
+  readonly usesLeftPunch: boolean;
+}
+
 /** 1 フレームの時間（Unity の Time.*）。 */
 export interface AnimatorFrame {
   time: number;
@@ -215,6 +223,8 @@ export class CharacterAnimator implements GrabbedHost {
   mount: () => MountView | null;
   /** 相手の腕を掴み返さず腕を下ろしている残り秒（Time.time の期限）。 */
   private _haulDazeUntil = -1;
+  /** 引き起こし直後の Dazed を出し始めた時刻。0.9 秒で通常の拘束姿勢へ戻す。 */
+  private _haulHandoffAt = -1;
 
   /** 壁の腕の本体（OverheadArms）を差し込む。拘束の壁押さえつけで呼ばれる。 */
   onSolveOverheadArms: (() => void) | null = null;
@@ -397,6 +407,12 @@ export class CharacterAnimator implements GrabbedHost {
   clearHeldGroggy(): void { this.held.clearGroggy(); }
   /** 引きずり起こしで彼女の姿勢を作っている最中か。 */
   get hauledNow(): boolean { return this._state === AnimState.Down && !!this.haul()?.posesHer; }
+  /** 引き起こし直後の短い Dazed 期間だけ true。ずっと true のままだと拘束中の腕が死んだままになる。 */
+  get haulHandoffActive(): boolean {
+    if (!this.grapple?.haulHandoff) { this._haulHandoffAt = -1; return false; }
+    if (this._haulHandoffAt < 0) this._haulHandoffAt = this.time;
+    return this.time - this._haulHandoffAt < 0.9;
+  }
   beginHaulDaze(seconds: number): void { this._haulDazeUntil = this.time + Math.max(0.1, seconds); }
 
   setFinisherHoist(active: boolean): void { this.held.setFinisherHoist(active); }
@@ -470,9 +486,13 @@ export class CharacterAnimator implements GrabbedHost {
       this._downLaunched = !this._downForward && !!this.motor && this.motor.isAirborne;
 
       // 吹き飛ばされるときは速く倒す（0.52 秒かけると「ゆっくり傾いていく板」に見える）。前へ崩れるときは少し長め。
+      // 0.34 は Unity 由来（CharacterAnimator.State.cs）。だが 0.95 秒ぶんの 4 段（衝撃 → 守る形 →
+      // 着地 → 脱力）を 0.32 秒に潰すため、各段が 1〜3 コマになり、着地の前後で脚が跳ね、手が
+      // 一瞬で上下する「置いていかれた」画になる（実測: 着地で LFoot が 1 コマ 26cm 跳び、膝が
+      // 一度 0.50m まで跳ねた）。0.75（0.71 秒）なら各段が 8〜10 コマで読める。
       this._downFallSeconds = this._downForward
         ? DownFallSeconds * 0.79
-        : (this._downLaunched ? DownFallSeconds * 0.34 : DownFallSeconds);
+        : (this._downLaunched ? DownFallSeconds * 0.75 : DownFallSeconds);
 
       this._airBlend = this._downLaunched ? 1 : 0;
       this.log?.(`[Anim] Down launched=${this._downLaunched} forward=${this._downForward} fall=${this._downFallSeconds.toFixed(2)}s airborne=${!!this.motor?.isAirborne}`);
@@ -527,12 +547,35 @@ export class CharacterAnimator implements GrabbedHost {
     if (this._state === AnimState.Down) this._stateDuration = 0;
   }
 
-  /** ガード中に殴られたら、腕ごと押し戻される。姿勢が変わらないと「受け止めた」感触が出ないため、姿勢側で少しだけ動かす。 */
-  private onHitReceived(_result: HitResult): void {
+  /**
+   * ガード中に殴られたら、腕ごと押し戻される。姿勢が変わらないと「受け止めた」感触が出ないため、姿勢側で少しだけ動かす。
+   * 拘束中は、拘束役以外の一撃を HeldPunch の折れ・首振れで返す（Unity の OnHitReceived → PlayHeldRegularHit）。
+   * 繋がないと、引き起こされて拘束されたあと殴られても姿勢が動かない（実測 2026-11-30・背後拘束 6.6 秒:
+   * 2.5 秒間つづけて頭も胸も 1 コマ 0.000m、被弾のコマだけ胸が 0.19m 飛んで、そのまま固まる）。
+   */
+  private onHitReceived(result: HitResult): void {
     if (this._state === AnimState.Guard) {
       this._guardRecoil = Math.max(this._guardRecoil, this.GuardRecoilSeconds);
+      return;
     }
-    // 拘束中の被弾（PlayHeldRegularHit: 腹・顔パンの折れ）は HeldPunch と一緒に次の段で移す。
+
+    const stats = this.stats;
+    const g = this.grapple;
+    if (!stats || stats.isDead || result.damage <= 0) return;
+    if (!g || !g.isGrappled || g.isHandingOff || g.isWallTransition) return;
+
+    const attacker = stats.lastAttackerBrain as HeldHitAttacker | null;
+    // 拘束役自身の締め付け・膝蹴りは、掴みの進行（PlayerGrapple）が姿勢を動かす。
+    if (attacker && g.captor && attacker === g.captor) return;
+    // 壁の二人・三人がかりは wallDirector が PlayHeldBellyPunch / FacePunch を呼ぶ。
+    if (g.wallSplitWeight > 0.1 || g.wallGangWeight > 0.01) return;
+    // 羽交い締めの連続タッグは腹パンの演出（HeldBellyPunchDirector）が専用の秒数と重さで再生する。
+    if (stats.lastHitWasTagPunch) return;
+
+    this.playHeldRegularHit(result, attacker ? {
+      position: v3(attacker.pos.x, attacker.pos.y, attacker.pos.z),
+      forward: attacker.forward, right: attacker.right, usesLeftPunch: attacker.usesLeftPunch,
+    } : null);
   }
 
   private onStaggered(result: HitResult): void {
@@ -945,7 +988,7 @@ export class CharacterAnimator implements GrabbedHost {
     if (this.isBuckling) pose = poseFinisherBuckle(this, this._buckleRemaining, this._buckleTotal, this._buckleDepth);
 
     if (this._state === AnimState.Grabbed && !this.held.IsHeldBellyPunch && !this.held.IsHeldFacePunch
-      && (this.time < this._haulDazeUntil || this.grapple?.haulHandoff)) applyHaulDaze(pose);
+      && (this.time < this._haulDazeUntil || this.haulHandoffActive)) applyHaulDaze(pose);
 
     // 壁から戻るあいだは掴みが解けて Idle などへ移っている。壁の反りは重みで抜く。倒れ姿勢には掛けない。
     if (this._state !== AnimState.Grabbed && this._state !== AnimState.Down && this._state !== AnimState.GetUp && this.grapple)
@@ -1540,7 +1583,14 @@ export class CharacterAnimator implements GrabbedHost {
     const lieHips = add(pivot, rotate(angleAxis(this._downEndLay, Vec.right()), sub(R.RestHips, pivot)));
     const lieOffset = sub(lieHips, R.RestHips);
     const sitOffset = v3(0, this.DownSitHipsY - R.RestHips.y, this.DownSitHipsZ);
-    const sit = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.04, 0.50, rise));
+    // 空中はまだ腰を落とさない。以前は飛んでいる最中に尻が床の高さ（0.28m）まで落ち、脚が折れて
+    // 「宙でしゃがむ」画になっていた（実測: t=0.18 で hips 0.51m・feet 0.25m・膝 0.66m）。
+    // 着地で _airBlend が 0.25 秒で 0 に戻るので、それに合わせて尻もち → 寝る を進める。
+    // airW を 2 乗して、着地直後は早めに緩める（airW=0.73 でゲート 0.55）。線形だと
+    // 「足は着いているのに腰だけ宙に残る」しゃがみが 0.15 秒ほど続いた。
+    const airW2 = this._airBlend * this._airBlend;
+    const airborneSit = this._downLaunched ? 1 - 0.85 * airW2 : 1;
+    const sit = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.04, 0.50, rise)) * airborneSit;
     pose.HipsOffset = lerpV(mul(sitOffset, sit), lieOffset, fall);
 
     // 上体は前へ潰れてから、倒れるに従って脱力する
@@ -1595,21 +1645,24 @@ export class CharacterAnimator implements GrabbedHost {
     pose.Grip = Mathf.lerp(0.30, 0.55, guard);
     pose.Grip = Mathf.lerp(pose.Grip, 0.10, Mathf.max(handDown, relax));
 
-    // 吹き飛ばされている間は、体が後ろへ流れて脚が前へ残る。着地した瞬間にこの上乗せを外すので、地面に着いてから崩れる形になる。
-    if (this._downLaunched && this.motor?.isAirborne) {
+    // 吹き飛ばされている間は、体が後ろへ流れて脚が前へ残る。着地したらこの上乗せを外すので、地面に着いてから崩れる形になる。
+    // 外し方は _airBlend（0.25 秒で 1→0）で薄める。以前は空中フラグで切り替えていたため、着地の 1 コマで足の目標が
+    // 18cm 前から戻り、脚が 1 フレームで 26cm 跳ねて膝が一度跳ね上がった（実測: f15→f16 の LFoot）。
+    if (this._downLaunched) {
       const air = Mathf.clamp01(this._stateTime / Math.max(0.05, this._downFallSeconds));
+      const airW = this._airBlend;
       pose.TorsoPitch -= 10 * (1 - air);
       pose.HeadPitch -= 8 * (1 - air);
       pose.LegTuck = 0;
-      pose.FootL.add(v3(0, 0.10, 0.18));
-      pose.FootR.add(v3(0, 0.06, 0.12));
+      pose.FootL.add(v3(0, 0.02 * airW, 0.10 * airW));
+      pose.FootR.add(v3(0, 0.01 * airW, 0.07 * airW));
     }
 
     // 倒れきったあと、膝を少し立てる（棒のように真っ直ぐ伸びていると「置かれた人形」に見える）。
     pose.LegTuck = 0.34 * fall;
 
     // 寝きったあとは片膝を立て、体を少し横へ流す。
-    const restT = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.84, 1, fall));
+    const restT = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.72, 1, fall));
     pose.FootL.add(mul(v3(0.06, 0.01, -0.46), restT)); // 左膝を立てる（足は床のまま）
     pose.FootR.add(mul(v3(-0.04, 0.02, -0.10), restT));
     // 腕は床へ広げたまま（SupineArm*）。以前は右腕を腹の上へ落としていたが、4 段目の「床に広がる」と合わない。

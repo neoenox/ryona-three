@@ -34,6 +34,8 @@ export interface Attacker<B = unknown> {
 export interface GrappleContext<B = unknown> {
   readonly isGrappled: boolean;
   readonly captor: B | null;
+  /** 最後に拘束が解けた時刻（PlayerGrapple.releasedAt）。解除直後の回り込み抑止に使う。 */
+  readonly releasedAt?: number;
 }
 
 /** 床での攻撃（Unity: GroundMountAttack）。馬乗り中は起き上がれない。 */

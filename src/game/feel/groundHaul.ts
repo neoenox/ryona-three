@@ -107,7 +107,9 @@ export function tickHaulValues(s: HaulState): void {
   s.lean = Math.sin(Math.PI * Mathf.clamp01(u * 1.25)) * 1.1;
   s.grip = 1;
   s.armPull = Mathf.lerp(0.60, 1, Mathf.smoothStep(0, 1, Mathf.inverseLerp(0, 0.08, u)));
-  if (!s.secondYank && u >= 0.58) { s.secondYank = true; s.yank = 1; }
+  // 2 回目のぐいっは「始まった」ことだけ記録する。強さ（yank）は GroundHaulController が
+  // 0.1 秒かけて立ち上げる（1 コマで 1 にすると姿勢が跳ぶ）。
+  if (!s.secondYank && u >= 0.58) { s.secondYank = true; }
 }
 
 /** 髪を離す段（C# の TickRelease の値だけ）。 */

@@ -10,7 +10,7 @@
     canvas { display: block; }
     /* z-index: canvas は左右反転の transform で重なりの段を作り、後から body に足されるので HUD の上に描かれていた。
        被弾フラッシュ（5）・一時停止（9）・タイトル（10）より下に置く。 */
-    #hud { position: fixed; left: 10px; top: 10px; z-index: 4; background: rgba(0,0,0,.55); padding: 8px 10px; border-radius: 6px; max-width: 360px; pointer-events: none; }
+    #hud { position: fixed; left: 10px; bottom: 12px; top: auto; z-index: 4; background: rgba(0,0,0,.55); padding: 8px 10px; border-radius: 6px; max-width: 360px; pointer-events: none; }
     #hud b { color: #ffd479; }
     #panel { position: fixed; right: 10px; top: 10px; background: rgba(0,0,0,.55); padding: 8px 10px; border-radius: 6px; width: 250px; }
     #panel label { display: flex; justify-content: space-between; gap: 6px; align-items: center; }

@@ -560,6 +560,14 @@ export class EnemyBrain implements WallEnemy, GroupMember {
   private tryFlank(dt: number): boolean {
     const group = this.group, target = this.target, player = this.player;
     if (!group || !target || !player || player.isDead) return false;
+    // 拘束中・ダウン中・解除直後は後ろへ回り込まない。解除直後にすぐ回り込むと、
+    // 拘束が解けた瞬間に全員が背中へ散る不自然な動きになる。
+    const releasedAt = player.grapple?.releasedAt ?? Number.NEGATIVE_INFINITY;
+    if (player.grapple?.isGrappled || player.isDown || this.now - releasedAt < 1.2) {
+      this.stopFlanking();
+      this.blockedFlankSeconds = 0;
+      return false;
+    }
     if (!this.isFlanking) {
       const own = this.pos.x - target.position.x;
       if (Math.abs(own) < 1 || this.hasAttackToken || this.attackCooldownRemaining > 0) {

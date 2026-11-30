@@ -21,6 +21,8 @@ export interface GrabbedHost {
   /** Time.time */
   readonly now: number;
   readonly held: HeldPunchState;
+  /** 引き起こし直後の短い Dazed 期間だけ true。 */
+  readonly haulHandoffActive: boolean;
   /** もがきの脈（0〜1）をプレビューで直接入れる。0 未満で無効。 */
   readonly strugglePulseOverride: number;
   poseDefaults(): PoseValues;
@@ -84,7 +86,7 @@ export function poseGrabbed(host: GrabbedHost): PoseValues {
   const G = host.grapple;
   // 引き起こし直後は腕を下ろした Dazed を保つが、腹パン/顔パンが入ったら
   // ダメージ姿勢を優先する（Dazed が毎フレーム上書きすると無反応に見える）。
-  if (G?.haulHandoff && !host.held.IsHeldBellyPunch && !host.held.IsHeldFacePunch) return poseGrabbedDazed(host);
+  if (host.haulHandoffActive && !host.held.IsHeldBellyPunch && !host.held.IsHeldFacePunch) return poseGrabbedDazed(host);
 
   const pose = host.poseDefaults();
   if (G && G.isHandingOff) return poseHandOff(host, G, pose);
