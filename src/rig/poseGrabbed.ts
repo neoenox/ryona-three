@@ -786,8 +786,8 @@ function posePin(host: GrabbedHost, G: GrappleView | null, pose: PoseValues, pul
     const impact = hv.HeldBellyPunchImpact;
     pose.TorsoPitch = Mathf.lerp(pose.TorsoPitch, (32 + 6 * fatigue) * impact, fold);
     // 胴の前傾を首で打ち消し、腹で折れても顔は前に残す（前髪で顔が隠れない）。
-    // 締めの impact=1.7 だと -79° まで反って天井を向くので、通常の腹パンと同じ -64° で止める。
-    const splitHeadPitch = Math.max(-64, (-52 - 4 * fatigue) * Mathf.lerp(1, impact, 0.6));
+    // 締めの impact=1.7 だと -98° まで反って天井を向くので -78° で止める。折れても目・鼻がカメラ側に残る上限（実測）。
+    const splitHeadPitch = Math.max(-78, (-62 - 4 * fatigue) * Mathf.lerp(1, impact, 0.6));
     pose.HeadPitch = Mathf.lerp(pose.HeadPitch, splitHeadPitch, fold);
     pose.HeadYaw += side * 10 * impact * fold;
     pose.TorsoRoll += side * 6 * impact * fold;
