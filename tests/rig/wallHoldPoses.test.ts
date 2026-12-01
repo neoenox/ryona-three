@@ -86,16 +86,20 @@ describe('OverheadHoldPose', () => {
     ...over,
   });
 
-  test('壁の手首へ両腕を向ける（肩から腕を伸ばす）', () => {
+  test('壁の手首へ両腕を向ける（一人で持つ間は左右を交差させない）', () => {
     const joints = newFigure();
     const rig = makeRig();
     const me = v3(0, 0, 1.3), her = v3(0, 0, 0);
     solveOverheadHold(joints, rig, hold(), null, me, her, v3(0, 0, -1), v3(1, 0, 0), 0, torso);
     joints.root.updateMatrixWorld(true);
     const wristR = joints.wristR.getWorldPosition(new THREE.Vector3());
+    const wristL = joints.wristL.getWorldPosition(new THREE.Vector3());
     const shoulderR = joints.shoulderR.getWorldPosition(new THREE.Vector3());
-    expect(wristR.distanceTo(shoulderR)).toBeGreaterThan(0.35);
+    expect(wristR.distanceTo(shoulderR)).toBeGreaterThan(0.25);
+    // 左腕は彼女の左手、右腕は右手へ。交差すると前腕が彼女の顔の前を横切る。
+    expect(wristL.x).toBeLessThan(wristR.x);
     expect(Number.isFinite(wristR.y)).toBe(true);
+    expect(Number.isFinite(wristL.y)).toBe(true);
   });
 
   test('貼り付きでは掴む場所が前腕寄りへずれる（C# の 0.22）', () => {

@@ -137,8 +137,11 @@ export function solveOverheadHold(joints: EnemyJoints, rig: TargetRig, hold: {
   }
   const split = Math.max(hold.wallSplitWeight, hold.wallSplitWeightR);
   const gang = hold.wallGangWeight;
-  solveArmStaged(joints, true, gripR, weight * (1 - split), lift, adhere, bodyRight);
-  solveArmStaged(joints, false, gripL, weight * (1 - gang), lift, adhere, bodyRight);
+  // 一人で両手首を持つ間は左右を交差させない（交差すると前腕が彼女の顔の前を横切る）。二体がかりでは元の持ち方へ戻す。
+  const herL = gripR.clone().lerp(gripL, 1 - split);
+  const herR = gripL.clone().lerp(gripR, 1 - split);
+  solveArmStaged(joints, true, herL, weight * (1 - split), lift, adhere, bodyRight);
+  solveArmStaged(joints, false, herR, weight * (1 - gang), lift, adhere, bodyRight);
 
   if (split > 0.001) {
     const front = herForward.clone().setY(0).normalize();

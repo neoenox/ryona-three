@@ -56,8 +56,8 @@ export function solveOverheadArms(host: OverheadHost): void {
   // 腕は片方ずつ取られる: 右腕（二人目）が先、左腕（拘束役）があと。
   const splitL = G.wallSplitWeight;
   const splitR = Math.max(splitL, G.wallSplitWeightR ?? 0);
-  const halfL = Mathf.lerp(0.08, C.WallSplitHandHalf, splitL);
-  const halfR = Mathf.lerp(0.08, C.WallSplitHandHalf, splitR);
+  const halfL = Mathf.lerp(0.20, C.WallSplitHandHalf, splitL);
+  const halfR = Mathf.lerp(0.20, C.WallSplitHandHalf, splitR);
 
   // 引き上げ中は頭の上。貼り付くと同時に、腕を上へ伸ばした位置へ移る。
   let goalL = head.clone().addScaledVector(up, 0.24).addScaledVector(right, -halfL);

@@ -423,6 +423,9 @@ export class GameSession {
       onFinish: (enemy: unknown, prone: boolean) => {
         const brain = enemy as EnemyBrain;
         this.stats.endDownByHaul();
+        // うつ伏せの引き起こしは、固定ショットから拘束の寄りへ戻す補間が彼女の頭を通り抜けて画が空白になる（#240〜#247）。
+        // 仰向けは補間の終点が遠い（5.7m）ので、切ると画が飛ぶ。うつ伏せだけカットする。
+        if (prone) this.cameraRig.cutCinematicExit();
         if (!this.grapple.isGrappled && brain.isAlive) {
           const kind = prone ? GrappleKind.Pin : GrappleKind.Back;
           // 引き起こしから直接入った拘束であることを beginHold に渡す（成功時に haulHandoff へ移る）。
