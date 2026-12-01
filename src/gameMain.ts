@@ -780,10 +780,11 @@ function frame() {
     const wallPin = g.isGrappled && g.isWallPin;
     const captor = (g.captor as unknown) ?? null;
     const ws = g.session;
+    const faceNow = headPose().position;
     figures.forEach((f, i) => {
       const b = f.brain as unknown;
       const isCaptor = g.isGrappled && captor === b;
-      const isHeld = g.isGrappled && (isCaptor || ws.assist === b || ws.third === b || session.heldPunch.currentPuncher === b || session.heldPunch.dreadTarget === b);
+      const isHeld = g.isGrappled && (isCaptor || ws.assist === b || ws.third === b);
       fades[i].update(raw, {
         playerPosition: session.body.position, selfPosition: f.brain.pos, cameraPosition: cp, cameraForward: camFwd,
         project: w => { const d = w.clone().sub(cp).dot(camFwd); const n = w.clone().project(camera); return new THREE.Vector3((n.x + 1) / 2, (n.y + 1) / 2, d); },
@@ -791,7 +792,7 @@ function frame() {
         inMountShot: session.mount.attacker === b && session.mount.s.stage >= 2,
         wallShot: wallPin, splitShot: wallPin && ws.isSplitActive && (isCaptor || ws.assist === b || ws.third === b),
         isWallCaptor: wallPin && isCaptor, wallCaptorPosition: wallPin && captor ? (captor as { pos: THREE.Vector3 }).pos : null,
-        heldParticipant: isHeld,
+        heldParticipant: isHeld, facePoint: faceNow, proxies: blockers[i].proxies,
       });
     });
   }

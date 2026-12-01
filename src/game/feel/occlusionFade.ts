@@ -6,6 +6,7 @@
 // マテリアルの差し替えは three.js 側の仕事なので、描画 1 つぶんを FadeRenderer として注入する。判定と不透明度の動きだけをここに置く。
 import * as THREE from 'three';
 import { Mathf } from '../../unity/math';
+import { segmentHits, NearFaceSlack, type BodyProxy } from './faceVisibility';
 
 /** 彼女より奥でも、カメラからこの距離にいる敵は体が画面を覆うので薄くする（m）。 */
 export const CloseBodyFadeDistance = 2.4;
@@ -45,6 +46,10 @@ export interface OcclusionInput {
   readonly wallCaptorPosition: THREE.Vector3 | null;
   /** 拘束中の拘束役と殴打役。消すと腹パン／顔パンの演出が成立しないので近接フェードから守る。 */
   readonly heldParticipant: boolean;
+  /** 彼女の顔の位置。カメラと顔を結ぶ線に体の一部が入ったら、体の中心が外れていても透かす。 */
+  readonly facePoint?: THREE.Vector3 | null;
+  /** この敵の体のプリミティブ（顔の線の判定用）。 */
+    readonly proxies?: readonly BodyProxy[] | null;
 }
 
 export class OcclusionFade {
@@ -57,7 +62,11 @@ export class OcclusionFade {
   /** 彼女までの距離に対して、これより手前なら「手前の塊」とみなす比率。 */
   nearFadeRatio = 0.72;
 
+  /** 顔を塞ぎ終わってからも透けたままを保つ秒数。戻りかけの半透明で顔がまだ隠れているコマを無くす。 */
+  faceHoldSeconds = 0.12;
+
   private _alpha = 1;
+  private faceHold = 0;
   private applied = false;
   private renderers: FadeRenderer[] = [];
 
@@ -83,10 +92,16 @@ export class OcclusionFade {
     const inFrontOfWallShot = input.wallShot && !input.isWallCaptor && !input.splitShot && this.inFrontOfWallShot(input);
 
     let target = inFrontOfWallShot ? 0 : 1;
-    if (!input.heldParticipant && !input.wallShot && !input.inMountShot && this.isOccluding(input)) target = this.minAlpha;
+    // 顔を塞ぐことは拘束の参加者でも許さない（拘束の拘束役・殴り役は顔の線の判定だけ効かせる）。
+    // 顔が隠れる 1 コマは演出の失敗なので、フェードの途中（0.1 秒台）も待たずにすぐ透かす。
+    if (this.blocksFaceLine(input)) this.faceHold = this.faceHoldSeconds;
+    else this.faceHold = Math.max(0, this.faceHold - dt);
+    const faceBlocked = this.faceHold > 0;
+    if (faceBlocked) target = this.minAlpha;
+    else if (!input.heldParticipant && !input.wallShot && !input.inMountShot && this.isOccluding(input)) target = this.minAlpha;
     if (Math.abs(target - this._alpha) < 1e-5 && this.applied) return;
 
-    this._alpha = inFrontOfWallShot || input.inMountShot || this.fadeSeconds <= 0.001
+    this._alpha = inFrontOfWallShot || faceBlocked || input.inMountShot || this.fadeSeconds <= 0.001
       ? target
       : Mathf.moveTowards(this._alpha, target, dt / this.fadeSeconds);
 
@@ -141,6 +156,25 @@ export class OcclusionFade {
     const allowed = input.screenHeight * Mathf.lerp(0.46, 0.16, Mathf.clamp01(ratio));
     this.debugWhy = `ok ratio=${ratio.toFixed(2)} gap=${screenGap.toFixed(0)}/${allowed.toFixed(0)}`;
     return screenGap < allowed;
+  }
+
+  /**
+   * カメラ→顔の線分が、この敵の体の一部と交わるか。
+   * 顔の手前 NearFaceSlack は計測側（faceVisibility）と同じ値を使い、「当たっている拳」の扱いを揃える。
+   */
+  blocksFaceLine(input: OcclusionInput): boolean {
+    if (!input.facePoint || !input.proxies) return false;
+    const eye = input.cameraPosition;
+    const face = input.facePoint;
+    const toFace = face.clone().sub(eye);
+    const length = toFace.length();
+    if (length <= NearFaceSlack + 0.05) return false;
+    const end = eye.clone().addScaledVector(toFace, (length - NearFaceSlack) / length);
+    for (const proxy of input.proxies ?? []) {
+      if (!proxy.active) continue;
+      if (segmentHits(proxy, eye, end)) { this.debugWhy = 'face'; return true; }
+    }
+    return false;
   }
 
   /** 腕や胴が画面を塞ぐので、敵の中心が画面外でも奥行きで判定する。 */
