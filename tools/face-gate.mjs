@@ -2,7 +2,8 @@
 // M2 の顔可視率ゲート。壁拘束の 4 段の readable 率を実測し、基準値より悪化していたら終了コード 1。
 //
 // 計測は Verify/qa/measure-phases-v2.mjs と同じ（Unity WallPinRuntimeTests.cs:1077-1098 の絞り込み）:
-//   - ?game&walladapter&titleshot=skip を 1/60 秒 × frames 手動で進める（骨が揃ってから。起動直後から rAF は止める）
+//   - ?game&titleshot=skip で gameMain の固定経路を測る（?walladapter は entry.ts が ?game では読まないため付けない）
+//     1/60 秒 × frames 手動で進める（骨が揃ってから。起動直後から rAF は止める）
 //   - Held（stage === 8）のフレームだけを数える
 //   - 段の判別・集計は src/game/faceRatio.ts（classifyFaceStage / aggregateRatios）をそのまま使う
 // 判定も src/game/faceRatio.ts の judgeFaceRatios（基準値 FaceBaseline と Unity の下限 FaceRequiredRatio）。
@@ -15,14 +16,16 @@ import path from 'node:path';
 import { execSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
+import { chromiumLaunchOptions } from './chromium.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const EXE = 'C:\\Users\\neoen\\AppData\\Local\\ms-playwright\\chromium-1255\\chrome-win64\\chrome.exe';
 const args = process.argv.slice(2);
 const opt = (name, def) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : def; };
 const frames = Number(opt('--frames', 4200));
-const query = opt('--query', 'game&walladapter&titleshot=skip');
+const query = opt('--query', 'game&titleshot=skip');
 const out = opt('--out', path.join(ROOT, 'Verify', 'qa', 'face-gate-last.json'));
+// --shots 1299,1650 : 同じ通しで、そのコマの PNG を <out 名>-shots/ に残す（原因を画で見る用）。
+const shots = opt('--shots', '').split(',').filter(Boolean).map(Number);
 
 const git = (cmd) => execSync(`git ${cmd}`, { cwd: ROOT, encoding: 'utf8' }).trim();
 const headBefore = git('rev-parse --short HEAD');
@@ -37,7 +40,7 @@ await server.listen();
 const faceRatio = await server.ssrLoadModule('/src/game/faceRatio.ts');
 const addr = server.httpServer.address();
 const port = typeof addr === 'object' && addr ? addr.port : 5174;
-const browser = await chromium.launch({ headless: true, executablePath: EXE });
+const browser = await chromium.launch(chromiumLaunchOptions({ headless: true }));
 let exitCode = 0;
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
@@ -72,10 +75,12 @@ try {
   }
 
   const held = rows.filter((r) => r.stage === 8);
+  const perStage = [0, 1, 2, 3].map((stage) => held.filter((r) => faceRatio.classifyFaceStage(r) === stage));
+  const hiddenByStage = perStage.map((inStage) => inStage.filter((r) => !r.readable && r.visible < 0.6).length);
   const ratios = faceRatio.aggregateRatios(held);
-  const judged = faceRatio.judgeFaceRatios(ratios.stages);
+  const judged = faceRatio.judgeFaceRatios(ratios.stages, undefined, undefined, hiddenByStage);
   const stages = judged.map((j) => {
-    const inStage = held.filter((r) => faceRatio.classifyFaceStage(r) === j.stage);
+    const inStage = perStage[j.stage];
     const bad = inStage.filter((r) => !r.readable);
     const blockers = {};
     for (const r of bad) if (r.blocker) blockers[r.blocker] = (blockers[r.blocker] ?? 0) + 1;
@@ -83,12 +88,30 @@ try {
       ...j, name: faceRatio.FaceStageNames[j.stage],
       total: inStage.length, readable: inStage.length - bad.length,
       turned: bad.filter((r) => r.visible >= 0.6 && r.facingAngle > 60).length,
-      hidden: bad.filter((r) => r.visible < 0.6).length,
+      hidden: hiddenByStage[j.stage],
       blockers,
       // 失敗が続いた区間（フレーム番号）。原因を探すときの入口。
       failRuns: runs(bad.map((r) => r.frame)),
     };
   });
+
+  // 指定コマの画。同じ手順を頭からやり直して撮る（場面は決定的なので番号は一致する）。
+  if (shots.length) {
+    const dir = path.join(ROOT, 'Verify', 'qa', path.basename(out, '.json') + '-shots');
+    fs.mkdirSync(dir, { recursive: true });
+    await page.goto(`http://127.0.0.1:${port}/?${query}`, { waitUntil: 'load' });
+    await page.waitForFunction(() => !!window.__game?.faceReading && !!window.__game?.rig?.Ready, null, { timeout: 60000 });
+    let at = 0;
+    for (const f of [...shots].sort((a, b) => a - b)) {
+      if (f > at) {
+        await page.evaluate((n) => { for (let i = 0; i < n; i++) window.__game.step(1 / 60); }, f - at);
+        at = f;
+      }
+      const seen = await page.evaluate(() => { const f = window.__game.faceReading(); return { facing: +f.facingAngle.toFixed(1), visible: f.visible, readable: f.readable }; });
+      await page.screenshot({ path: path.join(dir, `f_${String(f).padStart(4, '0')}.png`) });
+      console.log(`shot #${f} facing ${seen.facing} visible ${seen.visible} readable ${seen.readable}`);
+    }
+  }
 
   const statusAfter = git('status --porcelain');
   const headAfter = git('rev-parse --short HEAD');

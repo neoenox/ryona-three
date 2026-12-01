@@ -72,6 +72,34 @@ describe('馬乗りの脚・腕', () => {
     expect(joints.ankleR.rotation.x).toBeCloseTo(-12 * D, 5);
   });
 
+  test('脚の左右は C# の MountLeg と同じ（Unity 右 = hipR、左 = hipL）', () => {
+    // progress 0.10 では lead ≈ 0.45・trail = 0・kneel/seated = 0。
+    // 敵のプリミティブ骨は VRM ではなく Unity と同じ側なので、lead と legRPitch/kneeRAngle は hipR へ入る。
+    for (const [label, pitch] of [['仰向け', 0], ['うつ伏せ', Math.PI]] as const) {
+      const { joints } = buildEnemyFigure();
+      const holder = new THREE.Group();
+      holder.rotation.set(pitch, 0, 0);
+      holder.add(joints.root);
+      holder.updateWorldMatrix(true, true);
+      const P = (v: THREE.Vector3) => holder.localToWorld(v.clone());
+      const Dir = (v: THREE.Vector3) => v.clone().applyQuaternion(holder.quaternion);
+      applyGroundMount(joints, base({
+        progress: 0.10,
+        myRight: Dir(v3(1, 0, 0)), myForward: Dir(v3(0, 0, 1)), myUp: Dir(v3(0, 1, 0)),
+        strikeTarget: P(v3(0, 1.3, 0)), herHips: P(v3(0, 0.9, 0)), herChest: P(v3(0, 1.2, 0)),
+        herUpperArmL: P(v3(-0.2, 1.3, 0)), herUpperArmR: P(v3(0.2, 1.3, 0)),
+        legRPitch: 50, legLPitch: -30, kneeRAngle: 80, kneeLAngle: 5,
+      }));
+      holder.updateWorldMatrix(true, true);
+      const local = (o: THREE.Object3D) => holder.worldToLocal(o.getWorldPosition(new THREE.Vector3()));
+      expect(joints.hipR.rotation.x, label).toBeGreaterThan(joints.hipL.rotation.x);
+      expect(joints.kneeR.rotation.x, label).toBeGreaterThan(joints.kneeL.rotation.x);
+      // swing で膝が前に出ても、敵の局所で見た左右の並びは入れ替わらない。
+      expect(local(joints.kneeR).x - local(joints.kneeL).x, label).toBeGreaterThan(0);
+      expect(local(joints.ankleR).x - local(joints.ankleL).x, label).toBeGreaterThan(0);
+    }
+  });
+
   test('拳を振りかぶってから頬の外側を通って当てる（Strike）', () => {
     const cock = run(base({ armWindup: 1 }));
     const strike = run(base({ stage: MountBeat.Strike, drive: 1 }));
@@ -135,4 +163,78 @@ describe('馬乗りの姿勢は親が回っていても同じ形になる（worl
       }
     }
   });
+});
+
+describe('馬乗りの脚は彼女の胴を跨ぎ、脛を後ろへ畳む（脛が胸・顔を横切る回帰）', () => {
+  // 彼女の胴（enemyFigure.ts の Torso カプセル）の半径。halfWidth = h * 0.106。
+  const H = 1.75;
+  const TORSO_HALF_WIDTH = H * 0.106;
+  // 彼女の胴の中心線。ローカル（ホルダー）座標では鉛直で、herHips → herChest。
+  const HER_HIPS = v3(0, 0.9, 0);
+  const HER_CHEST = v3(0, 1.2, 0);
+  const HER_FACE = v3(0, 1.3, 0); // strikeTarget（顔）
+  const STAGES = [MountBeat.Mount, MountBeat.Roll, MountBeat.Windup,
+    MountBeat.Strike, MountBeat.Recover, MountBeat.Dismount];
+
+  const mount = (stage: MountBeat, pitch: number) => {
+    const { joints } = buildEnemyFigure();
+    const holder = new THREE.Group();
+    holder.rotation.set(pitch, 0, 0);
+    holder.add(joints.root);
+    holder.updateWorldMatrix(true, true);
+    const P = (v: THREE.Vector3) => holder.localToWorld(v.clone());
+    const Dir = (v: THREE.Vector3) => v.clone().applyQuaternion(holder.quaternion);
+    applyGroundMount(joints, base({
+      stage,
+      // Mount は跨ぎ切ったところ、Dismount は降り始め（t = 0）でまだ脚が乗っている。
+      progress: stage === MountBeat.Mount ? 1 : stage === MountBeat.Dismount ? 0 : 0.5,
+      myPos: P(v3(0, 0, 0)),
+      myRight: Dir(v3(1, 0, 0)), myForward: Dir(v3(0, 0, -1)), myUp: Dir(v3(0, 1, 0)),
+      strikeTarget: P(HER_FACE), herHips: P(HER_HIPS), herChest: P(HER_CHEST),
+      herUpperArmL: P(v3(-0.2, 1.3, 0)), herUpperArmR: P(v3(0.2, 1.3, 0)),
+    }));
+    holder.updateWorldMatrix(true, true);
+    const local = (o: THREE.Object3D) => holder.worldToLocal(o.getWorldPosition(new THREE.Vector3()));
+    const foot = (ankle: THREE.Object3D) => {
+      const mesh = ankle.getObjectByName('Foot');
+      if (!mesh) throw new Error('Foot がない');
+      return local(mesh);
+    };
+    return { joints, local, foot };
+  };
+
+  // 彼女の正中面（herHips → herChest の線を含み、myRight に垂直な面）からの左右の隔たり。
+  // このローカル座標では彼女の胴は x = 0 に立っている。
+  const lateral = (p: THREE.Vector3) => Math.abs(p.x - HER_HIPS.x);
+  // 彼女の股元より前（顔側、-myForward 側）へ出た量。myForward = (0, 0, -1)。
+  const inFront = (p: THREE.Vector3, hips: THREE.Vector3) => p.clone().sub(hips).dot(v3(0, 0, -1));
+
+  for (const stage of STAGES) {
+    for (const [pose, pitch] of [['仰向け', 0], ['うつ伏せ', Math.PI]] as const) {
+      test(`${MountBeat[stage]}・${pose}: 膝・足首・足は彼女の胴の半幅より外、足首は膝より下で胸・顔より上に来ない`, () => {
+        const { joints, local, foot } = mount(stage, pitch);
+        const hipsLocal = local(joints.hips);
+        const legs = [
+          ['右', local(joints.kneeR), local(joints.ankleR), foot(joints.ankleR)],
+          ['左', local(joints.kneeL), local(joints.ankleL), foot(joints.ankleL)],
+        ] as const;
+        for (const [label, knee, ankle, footPoint] of legs) {
+          // 膝・足首・足は彼女の胴の半幅より外（彼女の正中面から見て外股）。
+          expect(lateral(knee), `${label}膝`).toBeGreaterThan(TORSO_HALF_WIDTH);
+          expect(lateral(ankle), `${label}足首`).toBeGreaterThan(TORSO_HALF_WIDTH);
+          expect(lateral(footPoint), `${label}足`).toBeGreaterThan(TORSO_HALF_WIDTH);
+          // 脛は後ろ（-myForward）へ畳む。膝より上へ跳ね上げない。
+          expect(ankle.y, `${label}足首は膝より下`).toBeLessThan(knee.y);
+          expect(inFront(ankle, hipsLocal), `${label}足首は股元より後ろ`).toBeLessThan(0);
+          expect(inFront(footPoint, hipsLocal), `${label}足は股元より後ろ`).toBeLessThan(0);
+          // 足首は彼女の胸（0, 1.2, 0）・顔（0, 1.3, 0）より上に来ない。
+          expect(ankle.y, `${label}足首は胸より下`).toBeLessThan(HER_CHEST.y);
+          expect(ankle.y, `${label}足首は顔より下`).toBeLessThan(HER_FACE.y);
+        }
+        // 左右が入れ替わらない（右 = +x 側、左 = -x 側）。
+        expect(local(joints.ankleR).x).toBeGreaterThan(0);
+        expect(local(joints.ankleL).x).toBeLessThan(0);
+      });
+    }
+  }
 });

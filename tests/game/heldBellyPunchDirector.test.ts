@@ -1,6 +1,6 @@
 // Feel/HeldBellyPunchDirector.cs + .HandOff.cs の移植のテスト。
 import * as THREE from 'three';
-import { describe, expect, test } from 'vitest';
+import { describe, expect, test, vi } from 'vitest';
 import { GrappleKind } from '../../src/core';
 import { PunchZone, PlayerStats } from '../../src/game/playerStats';
 import { LaunchOptions } from '../../src/game/launchOptions';
@@ -17,7 +17,7 @@ function fakeEnemy(name: string, pos: THREE.Vector3, over: Record<string, unknow
     tryStartHeldThrow: () => true,
     tryReserveTagPunchToken: () => true,
     lockForHandOff() {}, releaseHandOffLock() {},
-    setTagRest() {}, stayPlanted() {}, tryStartTagPunch: () => true,
+    setTagRest() {}, stayPlanted() {}, tryStartTagPunch: () => true, tryStartOpeningPunch: () => true,
     place(p: THREE.Vector3, y?: number) { (this as any).pos.copy(p); (this as any).position.copy(p); if (y !== undefined) (this as any).yaw = y; },
     tagPunchSecondsToStrike: 0.2,
     ...over,
@@ -102,7 +102,7 @@ describe('腹パン演出の状態機械', () => {
     advanceToCombo(s);
     for (let i = 0; i < 5; i++) s.d.onHit(PunchZone.Body);
     for (let i = 0; i < 10; i++) s.d.update(0.1, s.g);
-    expect([HeldPunchPhase.WaitingThrow, HeldPunchPhase.Combo, HeldPunchPhase.Idle]).toContain(s.d.currentPhase);
+    expect([HeldPunchPhase.WaitingThrow, HeldPunchPhase.Combo, HeldPunchPhase.Finisher, HeldPunchPhase.Idle]).toContain(s.d.currentPhase);
   });
 
   test('FacePunchChance で狙いが変わる', () => {
@@ -207,5 +207,73 @@ describe('被弾の姿勢の起動（CharacterAnimator.PlayHeld* の呼び出し
     expect(f).toBeTruthy();
     const push = f.args[1] as THREE.Vector3;
     expect(push.lengthSq()).toBeGreaterThan(0);
+  });
+});
+
+describe('命中待ちとトドメの発注（Unity の _hitTimeout / TryOrderAttack）', () => {
+  test('空振りで溜めた Attempts は命中で 0 に戻る（C# OnHitReceived の _attempts = 0）', () => {
+    const s = setup({ chain: false });
+    advanceToCombo(s);
+    const priv = s.d as unknown as { attempts: number };
+    // 投げの着地通知でコンボが始まる（実機では EnemyBrain の Strike から来る）。
+    s.d.onHeldThrowLanded(s.attacker);
+    // 1 発目を発注したあと 1.2 秒の命中待ちが切れると、ミスとして Attempts が 1 になる。
+    s.d.update(1 / 60, s.g);
+    s.d.update(1.3, s.g);
+    expect(priv.attempts).toBe(1);
+    s.d.onHit(PunchZone.Body);
+    expect(priv.attempts).toBe(0);
+    expect(s.d.comboHitsLanded).toBe(1);
+  });
+
+  test('位置合わせを伴う一発は命中待ちが 1.5 秒へ延びる（C# PlaceThenAttack の _hitTimeout）', () => {
+    const s = setup({ chain: false });
+    s.stats.forward = { x: 1, y: 0, z: 0 };
+    s.attacker.place(v3(1.5, 0, 0), 0);
+    advanceToCombo(s);
+    s.d.onHeldThrowLanded(s.attacker);
+    const priv = s.d as unknown as { hitTimeout: number };
+    s.d.update(1 / 60, s.g);
+    s.attacker.place(v3(2, 0, 0), 0); // 殴る側が離れた。次の一発は位置合わせが入る
+    s.d.onHit(PunchZone.Body);
+    let maxTimeout = 0;
+    for (let i = 0; i < 40; i++) {
+      s.advance(1 / 60);
+      s.d.update(1 / 60, s.g);
+      maxTimeout = Math.max(maxTimeout, priv.hitTimeout);
+    }
+    // 延長は 1.5 秒。同じフレームの残り時間を 1 フレーム分だけ減らして観測する。
+    expect(maxTimeout).toBeGreaterThan(1.45);
+  });
+
+  test('トドメは 5 発目まで殴った敵を置き直して打つ（遠い敵の空振りを防ぐ）', () => {
+    const s = setup({ chain: false });
+    s.stats.forward = { x: 1, y: 0, z: 0 };
+    s.attacker.place(v3(1.5, 0, 0), 0);
+    const tag = vi.fn(() => true);
+    s.attacker.tryStartTagPunch = tag;
+    advanceToCombo(s);
+    s.d.onHeldThrowLanded(s.attacker);
+    s.d.update(1 / 60, s.g); // 1 発目を発注して comboPuncher を決める
+    for (let i = 0; i < 5; i++) s.d.onHit(PunchZone.Body);
+    expect(s.d.currentPhase).toBe(HeldPunchPhase.Finisher);
+    s.attacker.place(v3(2, 0, 0), 0); // 離れていてもトドメ役として呼び戻す
+    for (let i = 0; i < 60; i++) { s.advance(1 / 60); s.d.update(1 / 60, s.g); }
+    expect(tag).toHaveBeenCalled();
+    // standSpot は彼女の前 0.85m。forward=+X なので着地位置は x=0.85。
+    expect(s.attacker.pos.x).toBeCloseTo(0.85, 1);
+  });
+
+  test('顔のコンボの立ち位置は attackerSpot の顔の間合い（1.05m）', () => {
+    const s = setup({ face: 1 });
+    advanceToCombo(s);
+    s.stats.forward = { x: 1, y: 0, z: 0 };
+    s.d.onHeldThrowLanded(s.attacker);
+    s.advance(1 / 60);
+    s.d.update(1 / 60, s.g);
+    expect(s.d.comboZone).toBe(PunchZone.Face);
+    // 腹 0.85m / 顔 1.05m。forward=+X なので着地位置は x=1.05。
+    expect(s.attacker.pos.x).toBeCloseTo(1.05, 5);
+    expect(s.attacker.pos.z).toBeCloseTo(0, 5);
   });
 });

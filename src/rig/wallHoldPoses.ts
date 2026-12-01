@@ -47,13 +47,24 @@ function aimArm(joints: EnemyJoints, left: boolean, goal: THREE.Vector3,
 
 // ------------------------------------------------------------------ WallSplitArm
 
+/**
+ * 打たない間の空き手（Guard）と、パンチの溜め位置。同じ点を使う（溜めから構えへ戻るときに手が跳ばない）。
+ *
+ * 以前は up 1.00 / front 0.56 / 側方 0.30 だった。肩の高さが彼女の頭と同じなので、
+ * 側方 0.30（相手の中心寄り）へ構えると上腕〜前腕が彼女の顔の前を横切っていた（実測）。
+ * 手を脇へ下げ、彼女から見て外側（敵自身の側）へ張り出す。
+ */
+function wallSplitChamber(her: THREE.Vector3, front: THREE.Vector3, side: number): THREE.Vector3 {
+  return her.clone().addScaledVector(vup, 0.90).addScaledVector(front, 0.46)
+    .addScaledVector(vright, side * 0.52);
+}
+
 /** 二体がかりの腹パン。拳が届く時刻 = ダメージが入る時刻。 */
 export function wallSplitPunch(joints: EnemyJoints, left: boolean, her: THREE.Vector3,
   front: THREE.Vector3, side: number, age: number, windupSeconds: number, weight: number,
   bodyRight: THREE.Vector3, face = false, faceTarget: THREE.Vector3 | null = null,
   torso: { pitch: number; yaw: number; roll: number; headPitch: number } | null = null): void {
-  let windup = her.clone().addScaledVector(vup, 1.00).addScaledVector(front, 0.56)
-    .addScaledVector(vright, side * 0.30);
+  let windup = wallSplitChamber(her, front, side);
   let belly = her.clone().addScaledVector(vup, 0.88).addScaledVector(front, 0.12);
   if (face) {
     belly = faceTarget ?? her.clone().addScaledVector(vup, 1.45).addScaledVector(front, 0.12);
@@ -91,14 +102,14 @@ export function wallSplitRelax(joints: EnemyJoints, left: boolean, weight: numbe
   aimArm(joints, left, goal, pole, bodyRight, weight);
 }
 
-/** 打たない間の空き手。脇へ下ろして構える。 */
+/** 打たない間の空き手。脇へ下ろして構える。脇を締めず、肘も彼女の顔の線から外へ逃がす。 */
 export function wallSplitGuard(joints: EnemyJoints, left: boolean, her: THREE.Vector3,
   front: THREE.Vector3, side: number, weight: number, bodyRight: THREE.Vector3): void {
-  const goal = her.clone().addScaledVector(vup, 1.00).addScaledVector(front, 0.56)
-    .addScaledVector(vright, side * 0.30);
+  const goal = wallSplitChamber(her, front, side);
   const upper = left ? joints.shoulderL : joints.shoulderR;
-  const pole = upper.getWorldPosition(new THREE.Vector3()).addScaledVector(vup, -0.45)
-    .addScaledVector(front, 0.10);
+  // 肘は真下ではなく彼女から見て外側（敵自身の側）へ開く。前に出すと肘が彼女の顔の前に残る。
+  const pole = upper.getWorldPosition(new THREE.Vector3()).addScaledVector(vup, -0.42)
+    .addScaledVector(vright, side * 0.34).addScaledVector(front, 0.04);
   aimArm(joints, left, goal, pole, bodyRight, weight);
 }
 
@@ -126,8 +137,11 @@ export function solveOverheadHold(joints: EnemyJoints, rig: TargetRig, hold: {
   }
   const split = Math.max(hold.wallSplitWeight, hold.wallSplitWeightR);
   const gang = hold.wallGangWeight;
-  solveArmStaged(joints, true, gripR, weight * (1 - split), lift, adhere, bodyRight);
-  solveArmStaged(joints, false, gripL, weight * (1 - gang), lift, adhere, bodyRight);
+  // 一人で両手首を持つ間は左右を交差させない（交差すると前腕が彼女の顔の前を横切る）。二体がかりでは元の持ち方へ戻す。
+  const herL = gripR.clone().lerp(gripL, 1 - split);
+  const herR = gripL.clone().lerp(gripR, 1 - split);
+  solveArmStaged(joints, true, herL, weight * (1 - split), lift, adhere, bodyRight);
+  solveArmStaged(joints, false, herR, weight * (1 - gang), lift, adhere, bodyRight);
 
   if (split > 0.001) {
     const front = herForward.clone().setY(0).normalize();
@@ -251,6 +265,7 @@ function wrapArm(joints: EnemyJoints, left: boolean, rig: TargetRig, behind: THR
   const pe = left ? rig.RLowerArm : rig.LLowerArm;
   if (!ps || !upper || !elbow || !wrist) return;
   const arm = pe ? ps.position.clone().lerp(pe.position, 0.55) : ps.position.clone();
+  // ゲーム側の herRight は three 空間では彼女の左側を向く（x が鏡像）。Unity の WrapArm と同じ側へ肘を出すには、そのまま使う。
   const outward = playerRight.clone().multiplyScalar(left ? 1 : -1);
   const pole = upper.getWorldPosition(new THREE.Vector3()).lerp(arm, 0.45)
     .addScaledVector(outward, 0.80).addScaledVector(playerUp, 0.15);

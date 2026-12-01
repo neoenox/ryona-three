@@ -84,7 +84,6 @@ export function applyGroundMountReaction(host: MountHost, mount: MountView): voi
   const impactSide = sgn(dot(crossBody, mount.impactSide));
   const incomingLeft = dot(left, mount.strikeSide) > 0;
   const impactLeft = dot(left, mount.impactSide) > 0;
-  const guardOffset = sub(R.Head.position, R.RUpperArm.position);
 
   // 拳が当たった側を追う（もう片方の手が振りかぶり始めても）。
   const struggleTwist = Math.sin(host.time * 26) * 14 * effort;
@@ -135,19 +134,22 @@ export function applyGroundMountReaction(host: MountHost, mount: MountView): voi
 
   const flinch = mount.armRecoil;
   const brace = (windup + 0.5 * effort) * (1 - 0.65 * mount.mountFatigue);
-  const give = mount.stage === MountBeat.Strike ? 0.28 * mount.drive : 0;
+  // 拳が近づくほどガードは顔へ押し込まれ、当たった後（flinch）は弾きとばされる。
+  const press = Mathf.clamp01(mount.drive) * Mathf.clamp01(1 - flinch);
   const rightNearCamera = dot(left.clone().negate(), mount.shotOffset) > 0;
   const leftBrace = brace * (incomingLeft ? 1 : 0.35);
-  const leftRecoil = Math.max(incomingLeft ? give : 0, impactLeft ? flinch : 0);
+  const leftPress = press * (incomingLeft ? 1 : 0.45);
+  const leftRecoil = impactLeft ? flinch : 0;
   const rightBrace = brace * (incomingLeft ? 0.35 : 1);
-  const rightRecoil = Math.max(incomingLeft ? 0 : give, impactLeft ? 0 : flinch);
+  const rightPress = press * (incomingLeft ? 0.45 : 1);
+  const rightRecoil = impactLeft ? 0 : flinch;
 
   const rightShoulder = R.RUpperArm.localRotation;
   const rightElbow = R.RLowerArm.localRotation;
   const rightHand = R.RHand.localRotation;
   const outsideR = left.clone().negate();
   // 右腕を左側の反応で組み、その解を左へ映す。
-  poseMountRightArm(R, outsideR, bodyAxis, guardOffset, guard, leftBrace, leftRecoil, rightNearCamera);
+  poseMountRightArm(R, outsideR, bodyAxis, guard, leftBrace, leftPress, leftRecoil, rightNearCamera);
   const leftUpper = reflect(sub(R.RLowerArm.position, R.RUpperArm.position), left);
   const leftForearm = reflect(sub(R.RHand.position, R.RLowerArm.position), left);
   R.setArm(true,
@@ -158,10 +160,11 @@ export function applyGroundMountReaction(host: MountHost, mount: MountView): voi
   R.RUpperArm.localRotation = rightShoulder;
   R.RLowerArm.localRotation = rightElbow;
   R.RHand.localRotation = rightHand;
-  poseMountRightArm(R, outsideR, bodyAxis, guardOffset, guard, rightBrace, rightRecoil, rightNearCamera);
+  poseMountRightArm(R, outsideR, bodyAxis, guard, rightBrace, rightPress, rightRecoil, rightNearCamera);
 
-  R.curlFingers(true, Mathf.lerp(0.18, 0.68 - 0.30 * leftRecoil, guard));
-  R.curlFingers(false, Mathf.lerp(0.18, 0.68 - 0.30 * rightRecoil, guard));
+  // 拳は握ったまま構え、当たった側だけ指が開く。
+  R.curlFingers(true, Mathf.lerp(0.18, 0.80 - 0.42 * leftRecoil, guard));
+  R.curlFingers(false, Mathf.lerp(0.18, 0.80 - 0.42 * rightRecoil, guard));
 }
 
 function turnHeadToLeftShoulder(R: ProceduralRig, bodyAxis: THREE.Vector3, crossBody: THREE.Vector3, left: THREE.Vector3, weight: number): void {
@@ -352,7 +355,8 @@ function aimRollHand(R: ProceduralRig, leftSide: boolean, goalIn: THREE.Vector3,
   const elbow = leftSide ? R.LLowerArm! : R.RLowerArm!;
   const hand = leftSide ? R.LHand! : R.RHand!;
   ProceduralRig.solveTwoBone(shoulder, elbow, hand, goal, pole);
-  R.setArm(leftSide, sub(elbow.position, shoulder.position), sub(hand.position, elbow.position), 0);
+  // ロール中も手の甲を外へ。0 だと掌が内側を向き、手首が反転して見える。
+  R.setArm(leftSide, sub(elbow.position, shoulder.position), sub(hand.position, elbow.position), leftSide ? -90 : 90);
 }
 
 /** ロール中、腕の目標が「胸の真上より後ろ」へ行かないようにする（上腕が上軸を越えて肩が 180° を超える。実測 199°）。後ろ成分だけを落として真上で止める。 */
@@ -395,14 +399,18 @@ function bendMountKnee(R: ProceduralRig, left: boolean, curl: THREE.Vector3, pol
   foot.rotation = footBefore;
 }
 
-function poseMountRightArm(R: ProceduralRig, outside: THREE.Vector3, towardHead: THREE.Vector3, guardOffset: THREE.Vector3,
-  weight: number, brace: number, recoil: number, nearCamera: boolean): void {
+function poseMountRightArm(R: ProceduralRig, outside: THREE.Vector3, towardHead: THREE.Vector3,
+  weight: number, brace: number, press: number, recoil: number, nearCamera: boolean): void {
   const nearHand = nearCamera ? 1 : 0;
-  // 手は頭の上ではなく、耳の横（顔の高さ）へ。頭中心 +15cm だと腕が頭上へ伸び、マウントされたときに「万歳」して見える。
-  const goal = R.RUpperArm!.position.add(guardOffset)
-    .addScaledVector(outside, 0.14 + 0.05 * nearHand)
-    .addScaledVector(Vec.up(), 0.06 - 0.02 * nearHand + 0.045 * brace)
-    .addScaledVector(towardHead, -(0.085 + 0.05 * nearHand - 0.075 * brace));
+  const head = R.Head!;
+  // ガードは顔の上（仰向けでは拳が来る側）へ構える。ただし両拳を顔の真ん前へ寄せると、自分で顔を隠して
+  // 腕を組んだ「固い」構えになる（実測: 両拳の間隔 7cm・顔の中心から 16cm 先で拳が目の上）。
+  // 顔の上を空けるよう横へ開き、拳は頬の外側・顎の高さへ置く（ゆるいガード）。
+  const goal = head.position
+    .addScaledVector(Vec.up(), 0.02)
+    .addScaledVector(head.forward, 0.05 + 0.015 * brace - 0.03 * press)
+    .addScaledVector(outside, 0.14 + 0.02 * nearHand + 0.02 * brace)
+    .addScaledVector(towardHead, -(0.07 + 0.02 * brace));
   aimMountHand(R, false, outside, towardHead, goal, weight);
 
   // 衝撃の間もガードの肘の曲がりを保つ。IK の目標を肘の指標の向こうへ動かすと、前腕が 1 フレームで曲がりの反対側へ行く。
@@ -413,7 +421,8 @@ function poseMountRightArm(R: ProceduralRig, outside: THREE.Vector3, towardHead:
   const elbow = R.RLowerArm!;
   const hand = R.RHand!;
   const reach = sub(hand.position, shoulder.position);
-  const fall = outside.clone().multiplyScalar(0.12).addScaledVector(towardHead, -0.15).addScaledVector(Vec.up(), -0.10).multiplyScalar(give);
+  // 当たった手は、顔の前から横へ払われて顎の下へ落ちる＝ガードが崩れる。
+  const fall = outside.clone().multiplyScalar(0.15).addScaledVector(towardHead, -0.12).addScaledVector(Vec.up(), -0.02).multiplyScalar(give);
   shoulder.rotation = qMul(fromToRotation(reach, reach.clone().add(fall)), shoulder.rotation);
 
   const upper = sub(elbow.position, shoulder.position);
@@ -432,5 +441,6 @@ function aimMountHand(R: ProceduralRig, left: boolean, outside: THREE.Vector3, t
   // 彼女は床に寝ている。極を床の下（-up）に置くと、肘が床を突き抜ける向きに解けて腕が反転する。肘は横へ出し、床すれすれに置く。
   const pole = shoulder.position.addScaledVector(outside, 0.34).addScaledVector(towardHead, -0.24).addScaledVector(Vec.up(), 0.02);
   ProceduralRig.solveTwoBone(shoulder, elbow, hand, lerpV(hand.position, goal, weight), pole);
-  R.setArm(left, sub(elbow.position, shoulder.position), sub(hand.position, elbow.position), 0);
+  // ガード中は手の甲を外側へ。0 のままだと掌が内側を向き、拳を握った手が内反りに見える。
+  R.setArm(left, sub(elbow.position, shoulder.position), sub(hand.position, elbow.position), left ? -90 : 90);
 }

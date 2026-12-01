@@ -135,6 +135,8 @@ export class ThirdPersonCamera {
   private lastCinematicRotation = new THREE.Quaternion();
   private lastCinematicCut = false;
   private exitRemaining = 0;
+  /** 次の演出終了で、通常カメラへ補間せずに切り替える（補間の直線が体を通るのを避ける）。 */
+  private cutExitPending = false;
 
   // このフレームで実際に使う値（毎フレーム tickEffects が更新する）
   private _distanceScale = 1;
@@ -292,6 +294,15 @@ export class ThirdPersonCamera {
 
   // ------------------------------------------------------------------ 演出ショット
   /**
+   * 次の演出終了で、通常カメラへ補間せずカットで切り替える。
+   * 引き起こし→拘束の受け渡しで、演出ショットから寄りへ戻る直線が彼女の頭を通り抜けて画が空白になるため（実測 #240〜#247）。
+   */
+  cutCinematicExit(): void {
+    this.cutExitPending = true;
+    this.exitRemaining = 0;
+  }
+
+  /**
    * 固定ショットを要求する。fov は縦の画角（度）。0 以下なら通常の画角のまま。位置を寄せられない画（手前に敵がいる等）で、
    * 位置はそのままにズームして顔を大きく映すのに使う。演出が終わると通常の画角へ戻る。
    * sharpness は目標へ寄せる速さ（1 秒あたり）。0 以下なら既定（13）。
@@ -299,6 +310,8 @@ export class ThirdPersonCamera {
   requestCinematicShot(position: THREE.Vector3, target: THREE.Vector3, cut = false, fov = 0, sharpness = 0): void {
     this.cinematicRequested = true;
     this.cinematicCut = cut;
+    // 新しいショットを頼まれたら、前のショット用の「終わりはカット」は捨てる（次の演出の終わりを巻き込まない）。
+    this.cutExitPending = false;
     this.cinematicPosition.copy(position);
     this.cinematicTarget.copy(target);
     this.cinematicFov = fov;
@@ -329,11 +342,12 @@ export class ThirdPersonCamera {
     if (!this.cinematicRequested) {
       // 演出が終わったら通常の画角へ戻す（切って終わった画は即座に）。
       this.blendFov(baseFov, this.lastCinematicCut);
-      if (this.cinematicActive && !this.lastCinematicCut) {
+      if (this.cinematicActive && !this.lastCinematicCut && !this.cutExitPending) {
         this.exitFromPosition.copy(this.lastCinematicPosition);
         this.exitFromRotation.copy(this.lastCinematicRotation);
         this.exitRemaining = CinematicExitSeconds;
       }
+      this.cutExitPending = false;
       this.cinematicActive = false;
 
       if (this.exitRemaining > 0) {

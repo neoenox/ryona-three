@@ -217,7 +217,7 @@ applyCamera();
 // ---------------------------------------------------------------- load
 const loader = new GLTFLoader();
 loader.register(parser => new VRMLoaderPlugin(parser));
-loader.load('/mio_v1.vrm', gltf => {
+loader.load(`${import.meta.env.BASE_URL}mio_v1.vrm`, gltf => {
   const v = gltf.userData.vrm as VRM;
   VRMUtils.removeUnnecessaryVertices(gltf.scene);
   VRMUtils.combineSkeletons(gltf.scene);

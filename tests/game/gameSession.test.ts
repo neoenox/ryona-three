@@ -7,6 +7,7 @@ import { EnemyPhase } from '../../src/game/enemyBrain';
 import { StartX } from '../../src/game/encounterDirector';
 import { WallStage } from '../../src/game/grappleSession';
 import { WallFaceZ } from '../../src/game/gameSession';
+import { RyonaConfig } from '../../src/game/config/ryonaConfig';
 import { CombatConstants, GrappleKind } from '../../src/core';
 
 // 数千フレームぶんの AI を回すので、全件を並列で回す負荷の中でも 5 秒の既定では足りない（実測 7.4 秒で時間切れ）。
@@ -28,6 +29,23 @@ describe('GameSession 結合', () => {
     for (const e of s.enemies) expect(e.position.x).toBeGreaterThan(StartX + 5);
     expect(s.hudView.encounterText).toBe('撃破 0　残り 3');
     expect(s.hudView.lockVisible).toBe(true);
+  });
+
+  it('調整値（Group / WristLock / Pinball）は RyonaConfig から組み立てる', () => {
+    const s = make();
+    const c = RyonaConfig.instance;
+    expect(s.group.maxAttackers).toBe(c.Group.MaxAttackers);
+    const w = s.wristLock.rules;
+    const wrist = [w.durationSeconds, w.inputsToBreak, w.moveScale, w.escapeNeedScale, w.cooldownSeconds, w.graceSeconds];
+    expect(wrist).toEqual([c.WristLock.Duration, c.WristLock.InputsToBreak, c.WristLock.MoveScale,
+      c.WristLock.EscapeNeedScale, c.WristLock.Cooldown, c.WristLock.Grace]);
+    // 移行時の C# の既定値と同じ（この配線で挙動は変わらない）。
+    expect(wrist).toEqual([4, 8, 0.7, 1.3, 25, 1.5]);
+    const p = s.pinball.rules;
+    const pinball = [p.rounds, p.baseDistance, p.distanceGain, p.baseSpeed, p.speedGain, p.windowHalfSeconds, p.windowNarrowing];
+    expect(pinball).toEqual([c.Pinball.Rounds, c.Pinball.Distance, c.Pinball.DistanceGain,
+      c.Pinball.Speed, c.Pinball.SpeedGain, c.Pinball.WindowHalfSeconds, c.Pinball.WindowNarrowing]);
+    expect(pinball).toEqual([3, 1.15, 0.18, 3.2, 0.5, 0.12, 0.02]);
   });
 
   it('ロック中の歩ける範囲は、カメラの半幅（5m）− 余白 0.5m の外へ出られない', () => {
@@ -178,6 +196,45 @@ describe('GameSession 結合', () => {
     expect(s.stats.forward.x).toBeCloseTo(1, 6);
   });
 
+  it('拘束中は stats.grapple が本物の掴みを指し、moveX:1 を入れ続けても位置が動かない（PlayerStats → PlayerMotor の拘束判定の結線）', () => {
+    const s = make();
+    s.stats.setGodMode(true);
+    s.sites.splice(0); // 壁押さえつけではなく背後からの掴みにする
+    for (let i = 0; i < 60 * 40 && !(s.grapple.isGrappled && s.grapple.kind === GrappleKind.Back); i++) {
+      s.update(DT, { struggle: s.grapple.isGrappled && s.grapple.kind !== GrappleKind.Back && i % 2 === 0 });
+    }
+    // 本番で非 null（結線前は null のままで、PlayerMotor の拘束判定が効かなかった）。
+    expect(s.stats.grapple).toBe(s.grapple);
+    expect(s.stats.grapple?.isGrappled).toBe(true);
+    // 掴み始めは引き寄せの補間で 0.4m ほど寄る（入力とは無関係）。落ち着いてから位置を比べる。
+    for (let i = 0; i < 20; i++) s.update(DT, {});
+    const x = s.motor.position.x;
+    const z = s.motor.position.z;
+    for (let i = 0; i < 60; i++) s.update(DT, { moveX: 1 });
+    expect(s.grapple.isGrappled).toBe(true);
+    expect(s.motor.position.x).toBeCloseTo(x, 3);
+    expect(s.motor.position.z).toBeCloseTo(z, 3);
+  });
+
+  it('拘束中に腹パンが入ると heldBellyDamage が増える（PlayerStats → GrappleContext の結線）', () => {
+    const s = make();
+    s.stats.setGodMode(true);
+    s.sites.splice(0);
+    let belly = 0;
+    for (let i = 0; i < 60 * 90 && belly === 0; i++) {
+      s.update(DT, { struggle: s.grapple.isGrappled && s.grapple.kind !== GrappleKind.Back && i % 2 === 0 });
+      belly = Math.max(belly, s.stats.heldBellyDamage);
+    }
+    expect(belly).toBeGreaterThan(0);
+  });
+
+  it('ダウンで吹き飛ばすと motor.isAirborne が立つ（stats.onLaunch → PlayerMotor.launchBack の結線）', () => {
+    const s = make();
+    expect(s.motor.isAirborne).toBe(false);
+    s.stats.forceDown({ reason: 'test-launch', forward: false, launchDistance: 1.5, launchHeight: 0.8 });
+    expect(s.motor.isAirborne).toBe(true);
+  });
+
   it('背後から掴まれると、正面の敵が腹パンを入れ始める（同期されていなかったころは、発注が相手を見つけられず一度も始まらなかった）', () => {
     const s = make();
     s.stats.setGodMode(true);
@@ -238,7 +295,11 @@ describe('GameSession 結合', () => {
       s.update(DT, {});
       const e = s.enemies[0];
       if (!s.haul.active && !s.grapple.isGrappled && i < 60) e.place(new THREE.Vector3(s.stats.position.x + 1.5, 0, s.stats.position.z), -Math.PI / 2);
-      if (s.grapple.isGrappled && s.grapple.kind === 0 && s.grapple.haulHandoffSource) finished = true;
+      if (s.grapple.isGrappled && s.grapple.kind === 0 && s.grapple.haulHandoff) {
+        // 引き起こし由来のフラグは、拘束が始まった時点で姿勢側（haulHandoff）へ移り、元は消費される。
+        expect(s.grapple.haulHandoffSource).toBe(false);
+        finished = true;
+      }
     }
     expect(finished).toBe(true);
     expect(s.stats.isDown).toBe(false);
@@ -382,5 +443,20 @@ describe('GameSession 手首ロック・挟み撃ち・引き寄せの配線', (
     run(s, 4.5);
     expect(s.pinball.isTestArranged).toBe(true);
     expect(s.pinball.currentRound).toBeGreaterThanOrEqual(1);
+  });
+
+  it('マウント中に死亡したらマウントを終了し、死亡姿勢へ移る', () => {
+    const s = make();
+    s.onRigReady = () => true;
+    s.haul.shouldHaul = () => false;
+    for (let i = 0; i < 120; i++) s.update(DT);
+    const e = s.enemies.filter(x => x.isAlive).sort((a, b) => a.pos.distanceTo(s.body.position) - b.pos.distanceTo(s.body.position))[0];
+    e.place(new THREE.Vector3(s.body.position.x + 1.15, 0, s.body.position.z), -Math.PI / 2);
+    s.stats.forceDown({ seconds: 8, reason: 'mounttest', attacker: { position: e.pos }, forward: false });
+    for (let i = 0; i < 600 && !s.mount.active; i++) s.update(DT);
+    expect(s.mount.active).toBe(true);
+    s.stats.state.applyHpDamage(9999);
+    s.update(DT);
+    expect(s.mount.active).toBe(false);
   });
 });

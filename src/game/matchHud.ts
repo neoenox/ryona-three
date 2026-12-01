@@ -14,13 +14,8 @@ const lerpColor = (a: Rgba, b: Rgba, t: number): Rgba => {
   return rgba(Mathf.lerp(a.r, b.r, k), Mathf.lerp(a.g, b.g, k), Mathf.lerp(a.b, b.b, k), Mathf.lerp(a.a, b.a, k));
 };
 
-export const HudColors = {
-  hp: rgba(0.78, 0.28, 0.28),
-  down: rgba(0.76, 0.65, 1),
-  belly: rgba(1, 0.63, 0.33),
-  back: rgba(0, 0, 0, 0.32),
-  text: rgba(1, 1, 1, 0.80),
-} as const;
+/** HUD の既定の文字色（余白に置く文字）。 */
+const HUD_TEXT = rgba(1, 1, 1, 0.80);
 
 const LightFlinch = AttackLibrary.light().flinchValue;
 const HeavyFlinch = AttackLibrary.heavy().flinchValue;
@@ -70,8 +65,8 @@ export interface HudBellyPunch {
   isCameraActive: boolean;
   isThrowIncoming: boolean;
   isFinisherActive: boolean;
-  isFaceSequence: boolean;
   isPerforming: boolean;
+  /** その連撃の狙いが顔か（腹パンと顔パンで文言・姿勢が変わる）。 */
   isFaceCombo: boolean;
   comboHitsLanded: number;
   comboHitsTotal: number;
@@ -119,8 +114,6 @@ export interface HudView {
   wristVisible: boolean;
   wristText: string;
   grappleVisible: boolean;
-  /** 掴まれ表示の高さ（画面下からの px、Unity の anchoredPosition.y）。 */
-  grappleY: number;
   grappleText: string;
   grappleColor: Rgba;
   grappleFill: number;
@@ -172,7 +165,7 @@ export class MatchHud {
       view.enemyHpFill = fill(enemy.hp / enemy.maxHp);
       const windup = enemy.phase === EnemyPhase.Windup;
       view.enemyText = windup ? '▲ 来るぞ' : '敵';
-      view.enemyColor = windup ? rgba(1, 0.55, 0.35, 0.95) : HudColors.text;
+      view.enemyColor = windup ? rgba(1, 0.55, 0.35, 0.95) : HUD_TEXT;
     }
 
     if (player.isDead) {
@@ -196,13 +189,13 @@ export class MatchHud {
 
   private emptyView(): HudView {
     return {
-      hpFill: 0, enemyHpFill: 0, enemyText: '敵', enemyColor: HudColors.text,
-      statusText: '', statusColor: HudColors.text,
+      hpFill: 0, enemyHpFill: 0, enemyText: '敵', enemyColor: HUD_TEXT,
+      statusText: '', statusColor: HUD_TEXT,
       downFill: 0, bellyFill: 0, downHitsText: '', bellyHitsText: '',
-      encounterText: '', encounterColor: HudColors.text,
+      encounterText: '', encounterColor: HUD_TEXT,
       lockVisible: false, lockColor: rgba(1, 0.85, 0.45, 1),
       wristVisible: false, wristText: '',
-      grappleVisible: false, grappleY: 232, grappleText: '', grappleColor: HudColors.text, grappleFill: 0, grappleFillColor: FILL_RED,
+      grappleVisible: false, grappleText: '', grappleColor: HUD_TEXT, grappleFill: 0, grappleFillColor: FILL_RED,
       bannerVisible: false, bannerTitle: '', bannerDetail: '', bannerColor: rgba(1, 0.92, 0.60, 1),
       restoreRequested: false,
     };
@@ -230,7 +223,7 @@ export class MatchHud {
       view.encounterColor = rgba(1, 0.85, 0.45, 0.95);
     } else {
       view.encounterText = `撃破 ${e.kills}　残り ${e.alive}`;
-      view.encounterColor = HudColors.text;
+      view.encounterColor = HUD_TEXT;
     }
 
     // ステージ終了（決められた数の一団を片付けた）
@@ -272,9 +265,7 @@ export class MatchHud {
     const hauled = !!mount && !!mount.haul && mount.haul.blocksGetUp;
     const show = grappled || mounted || this.releasedRemaining > 0;
 
-    // 腹パン・顔パンの連撃〜トドメ中は中央下へ退けないと腹や拳に文字帯が重なる。
-    const combo = !!bp && (bp.isCameraActive || bp.isThrowIncoming);
-    view.grappleY = combo ? 26 : mounted ? 96 : 232;
+    // 腹パン・顔パンの連撃〜トドメ中は中央下へ退けないと腹や拳に文字帯が重なる（DOM 側の配置は変えない）。
     view.grappleVisible = show;
     if (!show) return;
 
@@ -300,7 +291,7 @@ export class MatchHud {
 
     if (g.isHandingOff) {
       view.grappleText = '受け渡し中';
-      view.grappleColor = HudColors.text;
+      view.grappleColor = HUD_TEXT;
       view.grappleFill = 0;
       return;
     }
@@ -353,7 +344,7 @@ export class MatchHud {
       return { tail: g.kind === GrappleKind.AnkleGrab ? `あと ${g.remaining.toFixed(1)}s で転ぶ` : `あと ${g.remaining.toFixed(1)}s で解放`, danger: false };
     }
     if (!bp) return { tail: '連打で逃げる', danger: false };
-    if (bp.isFinisherActive) return { tail: bp.isFaceSequence ? '顔面トドメ！' : '腹へのトドメ！', danger: true };
+    if (bp.isFinisherActive) return { tail: bp.isFaceCombo ? '顔面トドメ！' : '腹へのトドメ！', danger: true };
     if (bp.isPerforming) return { tail: `${bp.isFaceCombo ? '顔面！' : '腹パン！'} ${bp.comboHitsLanded}/${bp.comboHitsTotal}`, danger: true };
     if (bp.isThrowIncoming) return { tail: '正面から投げが来る！', danger: true };
     if (bp.nextThrowRemaining > 0) return { tail: `投げまで ${bp.nextThrowRemaining.toFixed(1)}s`, danger: bp.nextThrowRemaining <= 0.5 };

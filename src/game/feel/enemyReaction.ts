@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { Mathf } from '../../unity/math';
 import { StaggerTier } from '../../core';
+import { RyonaConfig } from '../config/ryonaConfig';
 
 export interface EnemyReactionSettings {
   flashSeconds: number;
@@ -11,12 +12,16 @@ export interface EnemyReactionSettings {
   flashColor: THREE.Color;
 }
 
-export const defaultEnemyReactionSettings: EnemyReactionSettings = {
-  flashSeconds: 0.08,
-  squashSeconds: 0.12,
-  knockbackDistance: 0.06,
-  flashColor: new THREE.Color(1, 1, 1),
-};
+/** RyonaConfig.EnemyReaction の値を、このコンポーネントの既定値にする（値は移行時と同じ）。 */
+export function enemyReactionSettingsFromConfig(): EnemyReactionSettings {
+  const c = RyonaConfig.instance.EnemyReaction;
+  return {
+    flashSeconds: c.FlashSeconds,
+    squashSeconds: c.SquashSeconds,
+    knockbackDistance: c.KnockbackDistance,
+    flashColor: new THREE.Color(c.FlashColor.r, c.FlashColor.g, c.FlashColor.b),
+  };
+}
 
 /** 怯み段階ごとの演出の強さ（C# の TierWeight）。None は 0（無反応）。 */
 export function tierWeight(tier: StaggerTier): number {
@@ -43,7 +48,7 @@ export class EnemyReaction {
   constructor(private readonly target: THREE.Object3D,
     private readonly materials: THREE.MeshStandardMaterial[],
     settings: Partial<EnemyReactionSettings> = {}) {
-    this.settings = { ...defaultEnemyReactionSettings, ...settings };
+    this.settings = { ...enemyReactionSettingsFromConfig(), ...settings };
     this.baseScale.copy(target.scale);
     this.captureBaseEmission();
   }

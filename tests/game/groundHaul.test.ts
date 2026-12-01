@@ -92,7 +92,8 @@ describe('姿勢用の値', () => {
     const s = st({ stage: HaulBeat.Haul, elapsed: 0.58, duration: 1 });
     tickHaulValues(s);
     expect(s.secondYank).toBe(true);
-    expect(s.yank).toBeCloseTo(1, 6);
+    // 強さ（yank）はここでは立てない。Controller が 0.1 秒かけて 1 まで上げる（姿勢の跳びを消すため）。
+    expect(s.yank).toBe(0);
     expect(s.lift).toBeGreaterThan(0);
     s.yank = 0;
     tickHaulValues(s);

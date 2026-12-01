@@ -115,6 +115,7 @@ function brain(w: ReturnType<typeof makeWorld>, x: number, role = EnemyRole.Stri
   b.name = `E${x}`;
   b.role = role;
   b.place(v3(x, 0, 0), x > 0 ? -Math.PI / 2 : Math.PI / 2);
+  b.sfx = (id, v) => w.sfx.push(`${id}:${v.toFixed(2)}`);
   b.registerGroup();
   return b;
 }
@@ -1028,6 +1029,7 @@ describe('掴んだあとの追撃', () => {
     expect(w.stats.heldBellyDamage).toBe(belly0 + C.HeldKneeBellyDamage);
     expect(g.kneePulse).toBeGreaterThan(0);
     expect(chained).toBe(1);
+    expect(w.sfx).toContain('impact:0.85');
   });
 
   test('ベアハッグの締め: 2.0 ダメージ。掴んでいない・別の種類なら何もしない', () => {
@@ -1040,6 +1042,7 @@ describe('掴んだあとの追撃', () => {
     a.doBearHugSqueezeNow();
     expect(w.stats.state.hp).toBeCloseTo(hp0 - C.BearHugSqueezeDamage, 5);
     expect(w.stats.lastHitZone).toBe(PunchZone.Body);
+    expect(w.sfx).toContain('impact:0.55');
     // 別の敵から呼ばれてもダメージは入らない
     const other = brain(w, 2);
     other.doBearHugSqueezeNow();
@@ -1056,10 +1059,12 @@ describe('掴んだあとの追撃', () => {
     // 掴まれている相手からのダメージは GrabbedDamageFromOthers(0.5) が掛かる
     expect(w.stats.state.hp).toBeCloseTo(hp0 - C.WallSplitPunchDamage * 1.5 * C.GrabbedDamageFromOthers, 5);
     expect(w.stats.heldBellyDamage).toBeCloseTo(C.WallSplitPunchBelly * 1.5, 5);
+    expect(w.sfx).toContain('impact:0.85');
     const belly = w.stats.heldBellyDamage;
     a.doWallSplitPunch(1, PunchZone.Face);
     expect(w.stats.heldBellyDamage).toBe(belly);
     expect(w.stats.lastHitZone).toBe(PunchZone.Face);
+    expect(w.sfx).toContain('impact:0.80');
   });
 });
 

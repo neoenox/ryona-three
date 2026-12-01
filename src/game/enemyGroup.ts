@@ -14,7 +14,7 @@ export interface GroupMember {
 /** 同時攻撃を調停するグループ。グループが無い場合、敵はトークンなしで単体行動する。 */
 export class EnemyGroup<B extends GroupMember = GroupMember> {
   /** 同時に予備動作〜攻撃に入れる敵の数（RyonaConfig.Group.MaxAttackers。SPEC §5 の上限は 2）。 */
-  maxAttackers = 2;
+  maxAttackers: number;
 
   private readonly _members: B[] = [];
   private readonly _attackers: B[] = [];
@@ -27,6 +27,11 @@ export class EnemyGroup<B extends GroupMember = GroupMember> {
   indexOf(brain: B): number { return this._members.indexOf(brain); }
   /** 攻撃トークンを取得できる空きがあるか。 */
   get hasFreeSlot(): boolean { return this._attackers.length < Math.max(1, this.maxAttackers); }
+
+  /** maxAttackers は RyonaConfig.Group.MaxAttackers（無いときは 2）。 */
+  constructor(maxAttackers = 2) {
+    this.maxAttackers = maxAttackers;
+  }
 
   /** 敵を登録する。 */
   register(brain: B | null): void {

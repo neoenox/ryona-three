@@ -1,6 +1,6 @@
 // JointRomTests.cs の移植。可動域テーブルと判定。
 import { describe, expect, test } from 'vitest';
-import { HumanJointLimits, JointId, JointRom, JointRomTally, JointRomVerdict, JointSide } from '../../src/core';
+import { HumanJointLimits, JointId, JointRom, JointRomTally, JointRomWarnings, JointRomVerdict, JointSide } from '../../src/core';
 import { enumValues, near } from './helpers';
 
 describe('JointRomTests', () => {
@@ -92,5 +92,38 @@ describe('JointRomTests', () => {
     expect(tally.violationSamples).toBe(0);
     expect(tally.trackedKeys).toBe(0);
     expect(tally.worstOverall).toBeNull();
+  });
+});
+
+describe('逸脱警告の重複抑止', () => {
+  const badKnee = () => JointRom.read(JointId.Knee, JointSide.Right, HumanJointLimits.of(JointId.Knee).warnAbove + 5);
+
+  test('同じ関節の逸脱が続いてもクールダウン中は黙る', () => {
+    const warnings = new JointRomWarnings({ cooldownSeconds: 1 });
+    const first = warnings.report('player', [badKnee()], 0);
+    expect(first.length).toBe(1);
+    expect(first[0].times).toBe(1);
+    expect(first[0].message).toContain('player');
+    expect(first[0].message).toContain('右ひざ');
+    expect(first[0].message).toContain('曲げすぎ');
+    expect(warnings.report('player', [badKnee()], 0.5)).toEqual([]);
+    expect(warnings.report('player', [badKnee()], 1.5).length).toBe(1);
+    expect(warnings.timesOf('player', JointId.Knee, JointSide.Right)).toBe(2);
+  });
+
+  test('可動域内に戻れば即座に再警告でき、対象ごとに独立', () => {
+    const warnings = new JointRomWarnings({ cooldownSeconds: 10 });
+    warnings.report('player', [badKnee()], 0);
+    warnings.report('player', [JointRom.read(JointId.Knee, JointSide.Right, 90)], 1);
+    expect(warnings.report('player', [badKnee()], 2).length).toBe(1);
+    expect(warnings.report('enemy0', [badKnee()], 2).length).toBe(1);
+  });
+
+  test('oncePerJoint なら 1 回きり。clear で履歴を捨てられる', () => {
+    const warnings = new JointRomWarnings({ oncePerJoint: true });
+    warnings.report('enemy0', [badKnee()], 0);
+    expect(warnings.report('enemy0', [badKnee()], 100)).toEqual([]);
+    warnings.clear('enemy0');
+    expect(warnings.report('enemy0', [badKnee()], 100).length).toBe(1);
   });
 });

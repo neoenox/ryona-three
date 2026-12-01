@@ -4,6 +4,7 @@ import { describe, expect, test } from 'vitest';
 import {
   MountCamera, blendShotOffset, fallbackRank, leanBlocksFace, makeProbe,
   FaceDistances, FaceHeights, MountMaxElevation, MountMinLens, MountFaceTarget, MountMinFov, HoldDodgeSharpness,
+  HoldDodgeSpeed, HoldLensMargin,
   type MountCameraDeps,
 } from '../../src/game/feel/mountCamera';
 import { MountBeat } from '../../src/game/feel/groundMount';
@@ -192,6 +193,48 @@ describe('固定中（動かさない・レンズを避ける・選び直す）'
     expect(dodged.position.distanceTo(pos)).toBeLessThanOrEqual(0.35 + 1e-6);
     expect(dodged.cut).toBe(false);
     expect(t.cam.mountLens).toBeGreaterThan(0.15);
+  });
+
+  test('レンズ前の敵が居座っても、毎フレームの移動は小さく（飛ばさず）、余計なカットを要求しない', () => {
+    const t = setup();
+    t.frame();
+    const held = t.shots[t.shots.length - 1];
+    const home = held.position.clone();
+    const toward = held.target.clone().sub(home).normalize();
+    const side = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), toward).normalize();
+    // レンズの前方 0.6m・横 0.75m に敵の球（半径 0.35m）: レンズとの距離 0.61m（下限 0.5m は超える）で、
+    // ずらさないと余裕（下限 + 0.25m）を確保できない。顔への線分からは横に外れているので顔は隠さない。
+    t.state.figures = [sphereAt(home.clone().addScaledVector(toward, 0.6).addScaledVector(side, 0.75), 0.7)];
+
+    // 1 フレームで動ける量の上限（HoldDodgeSpeed）。0.2〜0.35m のずらしを 1 フレームで飛ばさない。
+    const bound = HoldDodgeSpeed / 60 + 1e-6;
+    let prev = home.clone();
+    let minLens = Number.MAX_VALUE;
+    for (let i = 0; i < 60; i++) {
+      t.frame();
+      const s = t.shots[t.shots.length - 1];
+      expect(s.cut).toBe(false);
+      expect(s.position.distanceTo(prev)).toBeLessThanOrEqual(bound);
+      expect(t.cam.mountLens).toBeGreaterThanOrEqual(MountMinLens);
+      minLens = Math.min(minLens, t.cam.mountLens);
+      prev = s.position.clone();
+    }
+    // 居座っている間は、ずらした画で止まる（左右へ入れ替わらない）＝ レンズの余裕も確保できている。
+    expect(t.cam.isHolding).toBe(true);
+    expect(t.cam.mountLens).toBeGreaterThanOrEqual(MountMinLens + HoldLensMargin - 1e-3);
+
+    // 敵が去ったら、カットせずに元の画へ戻る。
+    t.state.figures = [];
+    for (let i = 0; i < 30; i++) {
+      t.frame();
+      const s = t.shots[t.shots.length - 1];
+      expect(s.cut).toBe(false);
+      expect(s.position.distanceTo(prev)).toBeLessThanOrEqual(bound);
+      prev = s.position.clone();
+    }
+    expect(t.cam.isHolding).toBe(true);
+    expect(t.shots[t.shots.length - 1].position.distanceTo(home)).toBeLessThan(1e-3);
+    expect(minLens).toBeGreaterThanOrEqual(MountMinLens);
   });
 
   test('顔が隠れ続けて 0.4 秒たつと、その姿勢で選び直す（固定を解く）。一瞬の遮りでは選び直さない', () => {

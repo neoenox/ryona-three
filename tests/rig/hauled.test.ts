@@ -5,7 +5,7 @@ import { PlayerStats } from '../../src/game/playerStats';
 import { CharacterAnimator } from '../../src/rig/characterAnimator';
 import { HaulView, applyHaulDaze, lerpPose, poseHauled, proneHauledArmDirections } from '../../src/rig/hauled';
 import { zeroPose } from '../../src/rig/poseValues';
-import { v3 } from '../../src/unity/math';
+import { angleBetween, v3 } from '../../src/unity/math';
 import { UTransform } from '../../src/unity/transform';
 import { buildSkeleton } from './skeleton';
 
@@ -28,6 +28,26 @@ describe('PoseHauled', () => {
     expect(p.ArmRUpper.x).toBeCloseTo(-0.66, 5);
     expect(p.ArmLFore.y).toBeCloseTo(-0.95, 5);
     expect(p.Grip).toBeCloseTo(0.15, 5);
+  });
+
+  test('持ち上がりきると肘が曲がり、手は真っ直ぐ下ろした旧ポーズより体側（腿の前）へ寄る', () => {
+    const a = setup();
+    const p = poseHauled(a, haul({ lift: 1 }));
+    const R = a.rig;
+    const upperLen = R.LUpperArm!.position.distanceTo(R.LLowerArm!.position);
+    const foreLen = R.LLowerArm!.position.distanceTo(R.LHand!.position);
+    // armDirection は x を「外へ」の大きさとして使うので、手の横位置は |x| で測る。
+    const outward = (s: typeof p.ArmLUpper) => v3(Math.abs(s.x), s.y, s.z).normalize();
+    const wrist = (fore: typeof p.ArmLFore) =>
+      outward(p.ArmLUpper).multiplyScalar(upperLen).add(outward(fore).multiplyScalar(foreLen));
+    const bent = wrist(p.ArmLFore);
+    const straight = wrist(v3(0.22, -0.95, 0.16)); // 旧ポーズ（前腕を真っ直ぐ下ろす）
+    expect(angleBetween(p.ArmLUpper, p.ArmLFore)).toBeGreaterThan(30); // 肘が曲がっている
+    expect(bent.x).toBeLessThan(straight.x - 0.02); // 手首が体の中心線へ寄る
+    expect(bent.z).toBeGreaterThan(straight.z + 0.02); // 腿の前へ回り込む
+    // 右も鏡像で同じ（前腕が外へ突っ張らず、体の前へ巻き込まれる）
+    expect(angleBetween(p.ArmRUpper, p.ArmRFore)).toBeGreaterThan(30);
+    expect(p.ArmRFore.x).toBeCloseTo(-p.ArmLFore.x, 5);
   });
 
   test('横へ転がらず真っ直ぐ起こされる（LaySide 0）。立つまでに腰が床から上がる', () => {
@@ -72,6 +92,15 @@ describe('うつ伏せの引き起こしの腕 / 引き起こし直後の拘束 
     expect(lo.upperL.z).toBeGreaterThan(0.8); // 頭の先へ
     expect(hi.upperL.y).toBeLessThan(-0.6); // 下へ垂れる
     for (const v of [lo.upperL, lo.foreR, hi.upperR, hi.foreL]) expect(v.length()).toBeCloseTo(1, 5);
+  });
+
+  test('持ち上がると肘が曲がり、前腕が体の内側（腿の前）へ巻き込まれる', () => {
+    const d = proneHauledArmDirections(haul({ lift: 1 }), 0, fwd, left, up);
+    expect(angleBetween(d.upperL, d.foreL)).toBeGreaterThan(30);
+    expect(angleBetween(d.upperR, d.foreR)).toBeGreaterThan(30);
+    expect(d.foreL.dot(left)).toBeLessThan(0); // 左前腕は胴の内側へ
+    expect(d.foreR.dot(left)).toBeGreaterThan(0); // 右前腕も内側へ
+    expect(d.foreL.dot(fwd)).toBeGreaterThan(0.2); // 手は体の前
   });
 
   test('もがくと二の腕が前へ振れる（strugglePulse）', () => {

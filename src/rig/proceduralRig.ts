@@ -88,6 +88,9 @@ export class ProceduralRig {
   private readonly restRelativeToRoot = new Map<UTransform, THREE.Quaternion>();
   private readonly snapshot = new Map<UTransform, THREE.Quaternion>();
   private snapshotHips = v3();
+  /** applyPose の末尾で控えた直近の実際の姿勢。描画側がボーンをリセットしても、遷移ブレンドの起点はこれを使う。 */
+  private readonly lastApplied = new Map<UTransform, THREE.Quaternion>();
+  private lastAppliedHips = v3();
 
   private readonly fingerRest = new Map<UTransform, THREE.Quaternion>();
   private readonly fingerAxis = new Map<UTransform, THREE.Vector3>();
@@ -197,8 +200,16 @@ export class ProceduralRig {
   /** いま当たっている姿勢を控える。状態が切り替わった瞬間に呼ぶと、切り替え前の姿勢から新しい姿勢へ寄せられる（カクつき防止）。 */
   snapshotPose(): void {
     this.snapshot.clear();
-    for (const b of this.all()) this.snapshot.set(b, b.localRotation);
-    if (this.Hips) this.snapshotHips = this.Hips.position;
+    const fromLast = this.lastApplied.size > 0;
+    for (const b of this.all()) this.snapshot.set(b, fromLast ? this.lastApplied.get(b) ?? b.localRotation : b.localRotation);
+    if (this.Hips) this.snapshotHips = fromLast ? this.lastAppliedHips : this.Hips.position;
+  }
+
+  /** 1 フレーム分の姿勢が決まったあとに呼び、次回の遷移ブレンドの起点を控える。 */
+  storeAppliedPose(): void {
+    this.lastApplied.clear();
+    for (const b of this.all()) this.lastApplied.set(b, b.localRotation.clone());
+    if (this.Hips) this.lastAppliedHips = this.Hips.position.clone();
   }
 
   /** 控えた姿勢から、いまの姿勢へ寄せる。t = 0 で控えた姿勢、t = 1 で今の姿勢。 */

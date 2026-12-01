@@ -59,6 +59,16 @@ describe('GroundMountController の引き起こしの判定（Unity の FindAtta
     expect(env.tryHaul).toHaveBeenCalledTimes(1);
     expect(c.active).toBe(false);
   });
+
+  it('倒れて 2.1 秒の間に 7 回抽選（0.75 秒後から 0.2 秒ごと）。35% なら 1 回も成功しない確率は 4.9%', () => {
+    const { c, env, advance } = setup();
+    // 引き起こしへ渡すと馬乗りは始まらないので、同じ候補で探索だけを数えられる。
+    env.tryHaul = vi.fn(() => true);
+    advance(2.1, [attacker()]);
+    expect(env.tryHaul).toHaveBeenCalledTimes(7);
+    expect(Math.pow(1 - 0.35, 7)).toBeCloseTo(0.0490, 3);
+    expect(c.active).toBe(false);
+  });
 });
 
 describe('GroundMountController', () => {

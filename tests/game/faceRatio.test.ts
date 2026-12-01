@@ -162,6 +162,16 @@ describe('M2 回帰ゲート（tools/face-gate.mjs が使う判定）', () => {
     expect(judgeFaceRatios(measured)[3]!.notWorse).toBe(true);
   });
 
+  it('段の分母が減っても、隠れたコマ数が基準以下なら悪化にしない', () => {
+    // 進行の何時を消すと段の総コマ数が変わり、遮蔽が同じでも比率は下がる（拘束・膝 544 → 335）。
+    const measured: Array<number | null> = FaceBaseline.map((b) => b.readable / b.total);
+    measured[0] = 284 / 335;
+    const hidden = FaceBaseline.map((b) => b.hidden ?? 0);
+    expect(judgeFaceRatios(measured, undefined, undefined, hidden)[0]!.notWorse).toBe(true);
+    hidden[0] += 1;
+    expect(judgeFaceRatios(measured, undefined, undefined, hidden)[0]!.notWorse).toBe(false);
+  });
+
   it('サンプル 0 の段（null）は測れていないので悪化扱い', () => {
     const measured: Array<number | null> = FaceBaseline.map((b) => b.readable / b.total);
     measured[2] = null;

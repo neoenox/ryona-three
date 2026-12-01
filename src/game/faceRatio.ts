@@ -78,8 +78,8 @@ export function aggregateRatios(records: readonly FaceRatioRecord[]): FaceRatios
 /** Unity の RequiredRatio（WallPinRuntimeTests の段階別下限）。順に 拘束・膝 / 猶予 / 二人がかり / 3 人がかり。 */
 export const FaceRequiredRatio = [0.75, 0.75, 0.90, 0.75] as const;
 
-/** 段ごとの実測（readable / total）。 */
-export interface FaceStageCount { readable: number; total: number }
+/** 段ごとの実測（readable / total）。hidden は顔が隠れていたコマ数（total - readable のうち向き以外）。 */
+export interface FaceStageCount { readable: number; total: number; hidden?: number }
 
 /**
  * 回帰の基準（?game&walladapter&titleshot=skip、1/60 秒 × 4200 フレーム、Held = stage 8 のみ）。
@@ -89,10 +89,13 @@ export interface FaceStageCount { readable: number; total: number }
  * 下げてよいのは実測があるときだけ。下げるのは「直した」ではなく「見逃した」。
  */
 export const FaceBaseline: readonly FaceStageCount[] = [
-  { readable: 488, total: 545 },
-  { readable: 170, total: 182 },
-  { readable: 351, total: 351 }, // 311 → 351: gameMain.ts の wallEntrantPosition を Unity 空間へ揃えた（振り向きの左右の取り違え）
-  { readable: 397, total: 526 },
+  // hidden は 2026-11-30 の実測（HEAD 40377b6 で変更前後を各 1 回）。段の総コマ数は進行の尺で変わるので、
+  // 総数が減った段は比率でなく hidden のコマ数で比べる（judgeFaceRatios の第 4 引数）。
+  // 拘束・膝は最終膝で二体目の候補を捨てなくなったぶん、到着待ちの 209 コマ（全部 readable）が消えて 544 → 335 になった。hidden は 51 で不変。
+  { readable: 488, total: 545, hidden: 51 },
+  { readable: 170, total: 182, hidden: 12 },
+  { readable: 351, total: 351, hidden: 0 }, // 311 → 351: gameMain.ts の wallEntrantPosition を Unity 空間へ揃えた（振り向きの左右の取り違え）
+  { readable: 397, total: 526, hidden: 40 },
 ];
 
 /** 乱数の揺れとして許す幅（readable 率）。3 人がかりの 1 フレーム（1/526 ≈ 0.0019）の 2 倍強。 */
@@ -116,15 +119,20 @@ export interface FaceStageJudgement {
  */
 export function judgeFaceRatios(measured: ReadonlyArray<number | null>,
   baseline: readonly FaceStageCount[] = FaceBaseline,
-  tolerance = FaceBaselineTolerance): FaceStageJudgement[] {
+  tolerance = FaceBaselineTolerance,
+  measuredHidden?: ReadonlyArray<number | null>): FaceStageJudgement[] {
   return ([0, 1, 2, 3] as const).map((stage) => {
     const ratio = measured[stage] ?? null;
     const base = baseline[stage]!;
     const baseRatio = base.readable / base.total;
     const required = FaceRequiredRatio[stage];
+    // 段の総コマ数は進行の尺で変わる（待ちを消すと分母が減り、遮蔽が同じでも比率は下がる）。
+    // 隠れたコマ数が基準以下なら、画は悪くなっていないので悪化にしない。比率の比較は隠れコマ数が増えたときだけ使う。
+    const hidden = measuredHidden?.[stage] ?? null;
+    const hiddenOk = hidden !== null && base.hidden !== undefined && hidden <= base.hidden;
     return {
       stage, ratio, required, baseline: baseRatio,
-      notWorse: ratio !== null && ratio >= baseRatio - tolerance,
+      notWorse: ratio !== null && (ratio >= baseRatio - tolerance || hiddenOk),
       meetsRequired: ratio !== null && ratio >= required,
     };
   });

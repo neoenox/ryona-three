@@ -39,6 +39,8 @@ import { ATTACK_BREAK, ATTACK_HEAVY, ATTACK_LIGHT, SandboxPuppet } from './sandb
 
 const params = new URLSearchParams(window.location.search);
 const hudEl = document.getElementById('hud');
+// サンドボックスはパネルを使わない（index.html の空の #panel が右上に残らないようにする）。
+document.getElementById('panel')?.remove();
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(1);
@@ -224,6 +226,10 @@ void slot.load((v) => {
 
   const loading = document.getElementById('loading');
   if (loading) loading.style.display = 'none';
+}).then(v => {
+  if (v) return;
+  const loading = document.getElementById('loading');
+  if (loading) loading.textContent = 'VRM の読み込みに失敗';
 });
 
 // ---- ループ ------------------------------------------------------------

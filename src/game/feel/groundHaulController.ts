@@ -279,7 +279,11 @@ export class GroundHaulController {
       return;
     }
     this.s.strugglePulse = Mathf.moveTowards(this.s.strugglePulse, 0, dt * 4);
-    this.s.yank = Mathf.moveTowards(this.s.yank, 0, dt * 5.5);
+    // ぐいっ（yank）は 1 コマで 1 にすると、lift と頭の姿勢が同じコマで跳ぶ（実測: 頭が 1 コマで 16cm・上体 6.5°）。
+    // 抱え上げの「ぐいっ」は 0.1 秒かけて立ち上げ、0.12 秒だけ立ててから 5.5/s で抜く。
+    const yankTarget = this.s.secondYank && this.s.stage === HaulBeat.Haul
+      && this.s.elapsed <= this.s.duration * 0.58 + 0.12 ? 1 : 0;
+    this.s.yank = Mathf.moveTowards(this.s.yank, yankTarget, dt * (yankTarget > 0 ? 12 : 5.5));
     this.s.elapsed += dt;
     if ((this.s.stage === HaulBeat.Grab || this.s.stage === HaulBeat.Haul) && this.env.strugglePressed()) this.struggle();
     if (!this.attacker) return;
@@ -306,10 +310,6 @@ export class GroundHaulController {
         // うつ伏せ（正面から抱える）でも、起こされた彼女の頭が敵の顔・胸に埋まる。向きによらず間合いを保つ。
         this.keepHeadsApart(dt);
         tickHaulValues(this.s);
-        if (!this.s.secondYank && this.s.elapsed >= this.s.duration * 0.58) {
-          this.s.secondYank = true;
-          this.s.yank = 1;
-        }
         if (this.s.elapsed >= this.s.duration) this.advance();
         break;
       }

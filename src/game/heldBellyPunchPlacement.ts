@@ -7,14 +7,15 @@ import { PunchZone } from './playerStats';
 import type { EnemyBrain } from './enemyBrain';
 import type { PlayerGrapple } from './playerGrapple';
 import { placementSeconds, choosePunchSide, fistHoldSeconds, finisherPower, bellyPunchPower, facePunchPower, beatAt, BellyWindupBeats, FaceWindupBeats } from './heldBellyPunchAttack';
+import { HeldPunchPhase } from './heldBellyPunchDirector';
 
 /** 位置合わせ・発注の依存。 */
 export interface PlacementEnv {
   dt(): number;
   time(): number;
   log?(message: string): void;
-  /** ヒット待ちのタイムアウトを延長する（C# の _hitTimeout）。 */
-  extendHitTimeout(seconds: number): void;
+  /** ヒット待ちのタイムアウトを延長する（C# の _hitTimeout）。演出側が自分の時計を持つときだけ渡す。 */
+  extendHitTimeout?(seconds: number): void;
 }
 
 /** 位置合わせが続けてよいか（C# の CanContinuePlacement）。 */
@@ -24,7 +25,7 @@ export function canContinuePlacement(enemy: EnemyBrain | null, captor: EnemyBrai
   return !!enemy && enemy.isActiveAndEnabled && enemy.isAlive &&
     !!grapple && grapple.isGrappled && !grapple.isHandingOff &&
     grapple.kind === GrappleKind.Back && grapple.captor === captor &&
-    (openingThrow ? thrower === enemy : (phase === 2 /* Combo */ || phase === 4 /* Finisher */));
+    (openingThrow ? thrower === enemy : (phase === HeldPunchPhase.Combo || phase === HeldPunchPhase.Finisher));
 }
 
 /**
@@ -45,24 +46,24 @@ export function* placeThenAttack(
   let t = 0;
   while (t < seconds) {
     t += env.dt();
-    if (!canContinue()) return;
+    if (!canContinue()) { onSettled(false); return; }
     const k = Mathf.smoothStep(0, 1, Mathf.clamp01(t / seconds));
     enemy.place(from.clone().lerp(spot, k), fromYaw + (yaw - fromYaw) * k);
     yield;
   }
-  if (!canContinue()) return;
+  if (!canContinue()) { onSettled(false); return; }
   enemy.place(spot.clone(), yaw);
 
   // トークンが埋まっていても少し待つ（0.5 秒）
   const orderUntil = env.time() + 0.5;
   let started = false;
   while (!started && env.time() < orderUntil) {
-    if (!canContinue()) return;
+    if (!canContinue()) { onSettled(false); return; }
     started = begin();
     if (!started) yield;
   }
   if (started) {
-    if (!openingThrow) env.extendHitTimeout(isFinisher ? 1.8 : 1.5);
+    if (!openingThrow) env.extendHitTimeout?.(isFinisher ? 1.8 : 1.5);
     env.log?.(`[HeldPunch] placed ${enemy.name} dist=${moveDistance.toFixed(2)}m t=${seconds.toFixed(2)}s`);
   } else {
     env.log?.(`[HeldPunch] place order failed ${enemy.name} phase=${enemy.phase} dist=${moveDistance.toFixed(2)}m`);

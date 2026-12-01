@@ -86,16 +86,20 @@ describe('OverheadHoldPose', () => {
     ...over,
   });
 
-  test('壁の手首へ両腕を向ける（肩から腕を伸ばす）', () => {
+  test('壁の手首へ両腕を向ける（一人で持つ間は左右を交差させない）', () => {
     const joints = newFigure();
     const rig = makeRig();
     const me = v3(0, 0, 1.3), her = v3(0, 0, 0);
     solveOverheadHold(joints, rig, hold(), null, me, her, v3(0, 0, -1), v3(1, 0, 0), 0, torso);
     joints.root.updateMatrixWorld(true);
     const wristR = joints.wristR.getWorldPosition(new THREE.Vector3());
+    const wristL = joints.wristL.getWorldPosition(new THREE.Vector3());
     const shoulderR = joints.shoulderR.getWorldPosition(new THREE.Vector3());
-    expect(wristR.distanceTo(shoulderR)).toBeGreaterThan(0.35);
+    expect(wristR.distanceTo(shoulderR)).toBeGreaterThan(0.25);
+    // 左腕は彼女の左手、右腕は右手へ。交差すると前腕が彼女の顔の前を横切る。
+    expect(wristL.x).toBeLessThan(wristR.x);
     expect(Number.isFinite(wristR.y)).toBe(true);
+    expect(Number.isFinite(wristL.y)).toBe(true);
   });
 
   test('貼り付きでは掴む場所が前腕寄りへずれる（C# の 0.22）', () => {
@@ -127,6 +131,72 @@ describe('OverheadHoldPose', () => {
     // 三人がかりでは空き手が両方とも Guard に入る（位置は揃っても破綻しない）
     expect(j2.wristL.getWorldPosition(new THREE.Vector3()).distanceTo(split)).toBeGreaterThanOrEqual(0);
     expect(Number.isFinite(j2.wristL.getWorldPosition(new THREE.Vector3()).y)).toBe(true);
+  });
+});
+
+describe('WallSplitArm の空き手（Guard）が彼女の顔の前を横切らない', () => {
+  // 彼女: 原点・前向き +Z・頭 y=1.55。手は壁へ上げた位置。
+  // 敵: 彼女の前（+Z 0.55m）・左右 0.45m（C.WallSplitStandGap / StandFront）に立ち、彼女へ向く。
+  const rig = (): TargetRig => {
+    const at = (x: number, y: number, z: number) => {
+      const o = new THREE.Object3D();
+      o.position.set(x, y, z);
+      return o;
+    };
+    return {
+      LHand: at(-0.09, 1.78, 0.10), RHand: at(0.09, 1.78, 0.10),
+      LLowerArm: at(-0.09, 1.60, 0.06), RLowerArm: at(0.09, 1.60, 0.06),
+      // 本番（enemyFigureRunner）は上腕を渡さない（settleWrist は彼女の骨を曲げるので位置だけの rig では動かさない）。
+      LUpperArm: null, RUpperArm: null,
+      Head: at(0, 1.55, 0.02), Spine: at(0, 0.95, 0), Chest: at(0, 1.25, 0),
+      right: v3(1, 0, 0), up: v3(0, 1, 0), forward: v3(0, 0, 1),
+    };
+  };
+  const front = v3(0, 0, 1);
+
+  // 顔の箱: 頭の中心から側方 0.18m 以内かつ y >= 1.45 を「顔の前」とみなす。
+  // ここでは回帰を捕まえるため、側方は 0.18 ではなく 0.35 以上を要求する（修正前は側方 0.30・高さ 1.00 で横切っていた）。
+  const expectOutsideFace = (guard: THREE.Vector3, head: THREE.Vector3) => {
+    expect(Math.abs(guard.x - head.x)).toBeGreaterThanOrEqual(0.35);
+    expect(guard.y).toBeLessThan(1.45);
+  };
+
+  test('手首固定（拘束役）: 空き手は外側へ下がり、掴み手は彼女の手首に残る', () => {
+    const f = buildEnemyFigure();
+    f.joints.root.position.set(0.45, 0, 0.55);
+    f.joints.root.rotation.y = Math.PI;
+    f.joints.root.updateMatrixWorld(true);
+    const her = rig();
+    const gripTarget = her.LHand!.position.clone();
+    solveOverheadHold(f.joints, her, {
+      wallGripWeight: 1, wallRestraintWeight: 0.5, wallAdhereWeight: 0, wallTossLower: 0,
+      isWallToss: false, wallPhase: 8, wallSplitWeight: 1, wallSplitWeightR: 0, wallGangWeight: 0,
+      splitPunchAgeOf: () => -1, splitFaceOf: () => false, splitWindupOf: () => 0.2,
+    }, null, v3(0.45, 0, 0.55), v3(0, 0, 0), front, v3(1, 0, 0), 0, torso);
+    f.joints.root.updateMatrixWorld(true);
+    expectOutsideFace(f.joints.wristL.getWorldPosition(new THREE.Vector3()), her.Head!.position);
+    // 掴む腕（右）は彼女の手首・前腕の位置に残る。
+    const gripWrist = f.joints.wristR.getWorldPosition(new THREE.Vector3());
+    expect(gripWrist.distanceTo(gripTarget)).toBeLessThan(0.22);
+  });
+
+  test('二体目（アシスト）: 空き手は外側へ下がり、掴み手は彼女の前腕に残る', () => {
+    const f = buildEnemyFigure();
+    f.joints.root.position.set(-0.45, 0, 0.55);
+    f.joints.root.rotation.y = Math.PI;
+    f.joints.root.updateMatrixWorld(true);
+    const her = rig();
+    const gripTarget = her.RHand!.position.clone().lerp(her.RLowerArm!.position, 0.25)
+      .add(v3(0, 0.02, 0));
+    solveWallAssist(f.joints, her, {
+      wallSplitWeight: 1, wallSplitWeightR: 0, wallAssistGrip: 1, wallGangWeight: 0, third: null,
+      splitPunchAgeOf: () => -1, splitFaceOf: () => false, splitWindupOf: () => 0.2,
+    }, 'assist', v3(-0.45, 0, 0.55), v3(0, 0, 0), front, v3(1, 0, 0), torso);
+    f.joints.root.updateMatrixWorld(true);
+    expectOutsideFace(f.joints.wristR.getWorldPosition(new THREE.Vector3()), her.Head!.position);
+    // 掴む腕（左）は彼女の右前腕に残る。
+    const gripWrist = f.joints.wristL.getWorldPosition(new THREE.Vector3());
+    expect(gripWrist.distanceTo(gripTarget)).toBeLessThan(0.22);
   });
 });
 

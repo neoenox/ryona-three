@@ -18,8 +18,9 @@ import { PlayerMotor } from './playerMotor';
 import { PlayerStats } from './playerStats';
 import { MountCamera, type MountCameraDeps } from './feel/mountCamera';
 import { WallPinCamera } from './feel/wallPinCamera';
-import { progress as mountProgress, fear as mountFear, blocksGetUp } from './feel/groundMount';
+import { MountBeat as GMBeat, progress as mountProgress, fear as mountFear, blocksGetUp } from './feel/groundMount';
 import { blocksGetUp as haulBlocksGetUp, EscapeInputs as HaulEscapeInputs } from './feel/groundHaul';
+import { SfxId } from './feel/proceduralSfx';
 import { WallDirector, type WallPinSite } from './wallDirector';
 import { WallStage } from './grappleSession';
 import { ThirdPersonCamera, type CameraTarget, type CameraWorld, type CameraFrame } from './thirdPersonCamera';
@@ -40,6 +41,7 @@ import { PlayerWristLock } from './playerWristLock';
 import { PinballDirector } from './pinballDirector';
 import { WristPullDirector } from './wristPullDirector';
 import { PunchZone } from './playerStats';
+import { PinballRules, WristLockRules } from '../core/rules';
 
 /** そのフレームの入力（InputReader の結果）。 */
 export interface SessionInput {
@@ -62,6 +64,12 @@ export interface SessionInput {
   unscaledDeltaTime?: number;
 }
 
+/** 効果音の出口。位置がある音は 3D で鳴らす（C# の PlayAt 相当）。 */
+export interface SessionSfx {
+  play(id: SfxId, volume: number): void;
+  playAt(id: SfxId, volume: number, position: THREE.Vector3): void;
+}
+
 export interface GameSessionOptions {
   launch?: LaunchOptions;
   /** 敵の数（既定 3）。名前は A, B, C… 背丈の指定が無いので役割は名前順。 */
@@ -80,7 +88,28 @@ export interface GameSessionOptions {
   heightOf?: (brain: EnemyBrain) => number;
   /** 壁の押し出し先。無ければ各アリーナの奥に 1 つずつ（見た目なし）。 */
   sites?: WallPinSite[];
+  /** 壁の叩きつけ・投げ捨ての音。描画側の WebAudio から渡す（無ければ無音）。 */
+  wallSfx?: (id: 'impact' | 'stagger' | 'hurtBelly' | 'swing' | 'bodyDrop', volume: number) => void;
+  /** 掴み・敵の予備動作・遭遇の効果音。描画側の WebAudio から渡す（無ければ無音）。 */
+  sfx?: SessionSfx;
+  /** 壁の叩きつけ・二人がかりの演出（CombatFeel.wallFeel を渡す）。 */
+  wallFeel?: { onWallSlam?(): void; onWallSplitFinisher?(): void; onWallGangHit?(strength: number): void };
+  /** ベストタイムの保存先。省略時は localStorage（無い・拒否されたら保存しない）。 */
+  storage?: { getItem(key: string): string | null; setItem(key: string, value: string): void };
   log?: (message: string) => void;
+}
+
+/** localStorage を触れない環境（Node・プライベートモード）でも落ちない保存先。 */
+function defaultStorage(): GameSessionOptions['storage'] {
+  try {
+    if (typeof localStorage === 'undefined') return undefined;
+    return {
+      getItem: key => { try { return localStorage.getItem(key); } catch { return null; } },
+      setItem: (key, value) => { try { localStorage.setItem(key, value); } catch { /* 保存できなくても進める */ } },
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 /** 壁の奥行き（彼女のレーン z = 0 から壁の表面まで、m）。敵は壁の手前（−z 側）に立つ。 */
@@ -107,7 +136,7 @@ export class GameSession {
   readonly motor: PlayerMotor;
   readonly grapple: PlayerGrapple<EnemyBrain>;
   readonly combat: PlayerCombat;
-  readonly group = new EnemyGroup<EnemyBrain>();
+  readonly group = new EnemyGroup<EnemyBrain>(RyonaConfig.instance.Group.MaxAttackers);
   readonly enemies: EnemyBrain[] = [];
   readonly encounter: EncounterDirector;
   /** 壁拘束の進行（掴み → せり上がり → 叩きつけ → 二人がかり → 投げ捨て）。 */
@@ -138,6 +167,12 @@ export class GameSession {
   readonly body = { position: new THREE.Vector3(StartX, 0, 0), yaw: Math.PI / 2, forward: new THREE.Vector3(1, 0, 0), faceTowards: (_d: THREE.Vector3) => {} };
 
   private time = 0;
+  /** 直近の update の dt（秒）。演出（HeldBellyPunchDirector）が実フレームの刻みを使うため。 */
+  private lastDt = 1 / 60;
+  /** このフレームのもがき入力。馬乗り・引き起こしの env が読む。 */
+  private struggleInput = false;
+  /** 前のフレームで馬乗りのロール中だったか（ロール終了時に判定側のうつ伏せフラグを切り替える）。 */
+  private mountRollActive = false;
   /** 描画側（VRM のリグ）が準備できたか。馬乗り・引き起こしはリグが要る。 */
   onRigReady: (() => boolean) | null = null;
   /** 敵の胸の位置（ゲームの座標）。引き起こしの間合い（KeepHeadsApart）に使う。 */
@@ -149,7 +184,7 @@ export class GameSession {
   heldPunchPose: (() => HeldPunchPoseValues) | null = null;
   private readonly heldPunchCamera = new HeldPunchCamera();
   /** 彼女の被弾姿勢（折れ・首の反動・グロッキー）を起動するアニメータ。描画側（gameMain）が付ける。無ければ姿勢は起動しない。 */
-  heldAnim: (HeldPunchAnim & { setFinisherHoist(on: boolean): void; setFinisherBuckle(seconds: number, depth: number): void }) | null = null;
+  heldAnim: (HeldPunchAnim & { setFinisherHoist(on: boolean): void; setFinisherBuckle(seconds: number, depth: number): void; finishGroundRoll?(): void }) | null = null;
   /** 敵の背丈（描画側が決める。無ければ 1.75）。壁カメラが拘束役の背丈で寄せ方を変える。 */
   private heightOfFn: ((brain: EnemyBrain) => number) | undefined;
   private lanePinCamera: LanePinCamera | null = null;
@@ -168,8 +203,6 @@ export class GameSession {
   readonly wallCamera: WallPinCamera;
   private wallCameraActive = false;
   private kneesReported = false;
-  /** 馬乗りの打撃音。 */
-  mountSfx: ((info: { zone: 'face'; left: boolean; damage: number }) => void) | null = null;
   /** 馬乗りの拳から彼女の頭までの距離（描画側が毎フレーム設定する）。null なら当たり判定しない。 */
   mountFistDistance: number | null = null;
   /**
@@ -192,6 +225,7 @@ export class GameSession {
     const launch = opts.launch ?? LaunchOptions.current;
     this.random = opts.random ?? Math.random;
     const log = opts.log ?? (() => {});
+    const sfx = opts.sfx;
 
     this.stats = new PlayerStats<EnemyBrain>(launch);
     this.motor = new PlayerMotor(this.stats);
@@ -199,9 +233,19 @@ export class GameSession {
     this.motor.log = log;
 
     this.body.faceTowards = d => { if (d.lengthSq() > 1e-6) this.body.yaw = Math.atan2(d.x, d.z); };
-    this.grapple = new PlayerGrapple<EnemyBrain>(this.stats, this.body, { AnkleStandoff: 0.85, AnkleLimitSeconds: 1.6, AnkleMashInputs: 8 });
+    // 足取りの間合い・制限時間・必要入力は RyonaConfig.Grapple が真実源。
+    this.grapple = new PlayerGrapple<EnemyBrain>(this.stats, this.body, RyonaConfig.instance.Grapple);
+    // 掴まれ判定とダウンの吹き飛ばしを PlayerStats へ渡す（Unity では PlayerStats が同じ PlayerGrapple / PlayerMotor を参照していた）。
+    // これが無いと拘束中でも移動でき、拘束中の腹パンが溜まらず、ダウンで飛ばない。
+    this.stats.grapple = this.grapple;
+    this.stats.onLaunch = (distance, height, direction) => this.motor.launchBack(distance, height, direction);
+    if (sfx) {
+      this.grapple.hooks.playSfx = (id, v) => sfx.play(id === 'impact' ? SfxId.Impact : SfxId.Guard, v);
+    }
 
     // 手首ロック。掴まれたとき輪を外して「必要入力数の倍率」を残す（PlayerGrapple.Hold.cs）。
+    // 長さ・必要入力数・移動倍率・倍率・クールタイム・猶予は RyonaConfig.WristLock が真実源。
+    const wristCfg = RyonaConfig.instance.WristLock;
     this.wristLock = new PlayerWristLock({
       time: () => this.time,
       isDead: () => this.stats.isDead,
@@ -211,7 +255,8 @@ export class GameSession {
       // 割ったとき、近くの輪を付けた敵へ怯みだけの一撃を返す（AttackLibrary.Light + flinch 12、ダメージ 0）。
       counterHit: a => { const hit = AttackLibrary.light(); hit.damage = 0; hit.flinch = 12; (a as EnemyBrain).takeHit(this.stats.state, hit); },
       distanceTo: a => (a as EnemyBrain).pos.distanceTo(this.body.position),
-    });
+    }, new WristLockRules(wristCfg.Duration, wristCfg.InputsToBreak, wristCfg.MoveScale,
+      wristCfg.EscapeNeedScale, wristCfg.Cooldown, wristCfg.Grace));
     this.wristLock.forceTest = launch.has('wristlocktest');
     this.grapple.hooks.wristPenalty = () => this.wristLock.grabPenalty();
 
@@ -232,13 +277,20 @@ export class GameSession {
       camera: this.camera,
       screenLock: this.lock,
       heightOf: opts.heightOf,
+      playBodyDrop: (position, volume) => sfx?.playAt(SfxId.BodyDrop, volume, position),
+      playEntry: (position, volume) => sfx?.playAt(SfxId.TellHeavy, volume, position),
+      playClear: () => sfx?.play(SfxId.Clear, 1),
+      storage: opts.storage ?? defaultStorage(),
       log,
     }, launch);
 
     this.heightOfFn = opts.heightOf;
-    this.sites = opts.sites ?? Array.from({ length: 5 }, (_, k) => new PlainWallSite(StartX + 10 * k));
+    // 壁はアリーナごとに 1 つ（間隔・個数は EncounterDirector の設定に従う）。
+    this.sites = opts.sites ?? Array.from({ length: this.encounter.arenaCount },
+      (_, k) => new PlainWallSite(StartX + this.encounter.arenaPitch * k));
     this.wall = new WallDirector<EnemyBrain>(this.grapple, {
       enemies: () => this.enemies, sites: this.sites, motor: this.motor, random: this.random, log,
+      sfx: opts.wallSfx, feel: opts.wallFeel,
       // 壁の腹パン・顔パンの被弾姿勢（PlayerGrapple.Wall の PlayHeldBellyPunch / PlayHeldFacePunch）。
       animator: {
         playHeldBellyPunch: (seconds, fatigue, impact) => this.heldAnim?.playBellyPunch(seconds, fatigue, impact, 0.14, false, false),
@@ -284,7 +336,7 @@ export class GameSession {
       const b = new EnemyBrain(world, RyonaConfig.instance.Enemy, this.group);
       b.name = String.fromCharCode(65 + i);
       b.role = EnemyRole.Striker;
-      b.place(new THREE.Vector3(100 + i * 2, 0, 0), -Math.PI / 2);
+      if (sfx) b.sfx = (id, v) => sfx.playAt(id === 'tell' ? SfxId.Tell : id === 'tellHeavy' ? SfxId.TellHeavy : id === 'impact' ? SfxId.Impact : SfxId.Swing, v, b.pos);
       b.registerGroup();
       this.enemies.push(b);
     }
@@ -341,14 +393,13 @@ export class GameSession {
       downIsForward: () => this.stats.downIsForward,
       getUpRequested: () => this.stats.getUpRequested,
       requestGetUp: () => this.stats.requestGetUp(),
-      strugglePressed: () => false,
-      onPunch: (info: { zone: 'face'; left: boolean; damage: number }) => {
+      strugglePressed: () => this.struggleInput,
+      onPunch: () => {
         const enemy = this.mount.attacker as unknown as EnemyBrain | null;
         if (!enemy) return;
         const punch = AttackLibrary.light();
         punch.flinch = 0;
         this.stats.receiveHit(enemy.state, punch, { position: enemy.position, brain: enemy });
-        this.mountSfx?.(info);
       },
       onEnd: () => {},
     };
@@ -360,7 +411,7 @@ export class GameSession {
       isDown: () => this.stats.isDown,
       isGettingUp: () => this.stats.isGettingUp,
       getUpRequested: () => this.stats.getUpRequested,
-      strugglePressed: () => false,
+      strugglePressed: () => this.struggleInput,
       downIsForward: () => this.stats.downIsForward,
       camera: { requestCinematicShot: (pos: THREE.Vector3, target: THREE.Vector3, cut?: boolean, fov?: number, sharp?: number) => this.cameraRig.requestCinematicShot(pos, target, cut, fov, sharp) },
       attackerHead: () => (this.haul.attacker ? this.enemyHead?.(this.haul.attacker as unknown as EnemyBrain) ?? null : null),
@@ -372,10 +423,14 @@ export class GameSession {
       onFinish: (enemy: unknown, prone: boolean) => {
         const brain = enemy as EnemyBrain;
         this.stats.endDownByHaul();
+        // うつ伏せの引き起こしは、固定ショットから拘束の寄りへ戻す補間が彼女の頭を通り抜けて画が空白になる（#240〜#247）。
+        // 仰向けは補間の終点が遠い（5.7m）ので、切ると画が飛ぶ。うつ伏せだけカットする。
+        if (prone) this.cameraRig.cutCinematicExit();
         if (!this.grapple.isGrappled && brain.isAlive) {
           const kind = prone ? GrappleKind.Pin : GrappleKind.Back;
+          // 引き起こしから直接入った拘束であることを beginHold に渡す（成功時に haulHandoff へ移る）。
+          this.grapple.haulHandoffSource = true;
           if (this.grapple.begin(brain, kind)) {
-            this.grapple.haulHandoffSource = true;
             brain.takeOverHold(Infinity);
             // begin の snapToCaptor が体を拘束の間合い（Pin は GrabStandoff 0.60m）へ寄せる。ここは haul.update の中で、
             // 直後の syncBody が motor の古い位置で体を上書きするので、寄せた位置を motor へ書き戻す（Unity は transform ひとつ）。
@@ -383,6 +438,8 @@ export class GameSession {
             const b = this.body.position;
             this.motor.position.x = b.x; this.motor.position.y = b.y; this.motor.position.z = b.z;
           }
+          // 掴めなかったときは、次の（無関係な）拘束へ引き継がない。
+          if (!this.grapple.isGrappled) this.grapple.haulHandoffSource = false;
         }
       },
     };
@@ -396,13 +453,11 @@ export class GameSession {
 
     // 背後拘束の腹パン演出（HeldBellyPunchDirector）。位置合わせコルーチンはここで進める。
     const punchCoroutines = new Coroutines();
-    let hitTimeout = 0;
     const selfPunch = this;
     this.heldPunch = new HeldBellyPunchDirector({
-      dt: () => 1 / 60,
+      dt: () => this.lastDt,
       time: () => selfPunch.time,
       log,
-      extendHitTimeout: (seconds: number) => { hitTimeout = Math.max(hitTimeout, seconds); },
       enemies: () => selfPunch.enemies,
       stats: this.stats,
       random: this.random,
@@ -422,8 +477,7 @@ export class GameSession {
         const puncher = selfPunch.enemies.find(e => e.isAlive && e !== selfPunch.grapple.captor);
         if (!puncher) return false;
         return beginOrderedAttack(puncher, zone, false, true, 5, false, 0.24, {
-          dt: () => 1 / 60, time: () => selfPunch.time, log,
-          extendHitTimeout: (seconds: number) => { hitTimeout = Math.max(hitTimeout, seconds); },
+          dt: () => selfPunch.lastDt, time: () => selfPunch.time, log,
         });
       },
       anim: () => this.heldAnim,
@@ -437,7 +491,6 @@ export class GameSession {
           launchDistance: distance, launchHeight: height, forward: false,
         });
       },
-      holdCamera: () => {},
       onFinisherImpact: zone => { log?.(`[HeldPunch] finisher hit ${zone}`); },
     });
     // 挟み撃ち（PinballDirector）と手首ロック連動の引き寄せ（WristPullDirector）。
@@ -470,7 +523,8 @@ export class GameSession {
         this.pinballHoldFrameUntil = this.time + PinballFinishHoldSeconds;
         this.pinball.cancel();
       },
-    });
+    }, new PinballRules(pinballCfg.Rounds, pinballCfg.Distance, pinballCfg.DistanceGain,
+      pinballCfg.Speed, pinballCfg.SpeedGain, pinballCfg.WindowHalfSeconds, pinballCfg.WindowNarrowing));
     this.pinball.delayFirstStart(4);
     this.stats.hitReceived.on(result => {
       if (result.damage <= 0) return;
@@ -504,7 +558,6 @@ export class GameSession {
       }
       void result;
     });
-    void hitTimeout;
 
     this.encounter.start(this.enemies);
     this.hudView = this.hud.update(this.hudSnapshot(), 0);
@@ -528,12 +581,17 @@ export class GameSession {
   /** 1 フレーム進める。dt は秒。 */
   update(dt: number, input: SessionInput = {}): HudView {
     this.time += dt;
+    this.lastDt = dt;
+    this.struggleInput = !!input.struggle;
 
     // 戦闘の寄り引きと死亡演出。Unity の CameraDirector は Update（unscaled）で回る。
     // これを呼ばないと死亡時の 1.25 引き / -0.85 見下ろしと deathFramingActive が動かない。
     this.cameraDirector.update(input.unscaledDeltaTime ?? dt);
 
     this.stats.update(dt, { strugglePressed: input.struggle, moveSqrMagnitude: (input.moveX ?? 0) ** 2, godPressed: input.god });
+    // 死亡したら馬乗りを終了する。mount.update は死亡時に呼ばれないため、ここで止めないと
+    // mount.attacker が残り、死亡姿勢の上に馬乗りの腕・膝が乗り続ける。
+    if (this.stats.isDead && this.mount.active) this.mount.resetKnockdown();
     // 馬乗り・引き起こしは「リグが準備できている倒れた彼女」に対してだけ始まる。
     if (this.stats.isDown && !this.stats.isDead) {
       const candidates = this.enemies.filter(e => e.isAlive && e.isActiveAndEnabled && e.canMountDownedPlayer);
@@ -544,7 +602,18 @@ export class GameSession {
       this.haul.update(dt);
       // 打撃の当たり判定（拳から頭までの距離は描画側の骨が分かったときに渡す）。
       if (!this.mountStrikeExternal) this.resolveMountStrike();
+      const rolling = this.mount.active && this.mount.s.stage === GMBeat.Roll;
+      if (this.mountRollActive && !rolling) {
+        // うつ伏せ→仰向けのロールが終わったら判定側も仰向けへ。ここを更新しないと、
+        // 殴打の瞬間に poseDown が「まだうつ伏せ」として再び前へ崩れる。
+        this.stats.finishGroundRoll();
+        this.heldAnim?.finishGroundRoll?.();
+      }
+      this.mountRollActive = rolling;
     }
+    // ロール中に死亡・強制起床した（mount.update を呼ばないのでロール終了を観測できない）。
+    // ここを戻さないと、次にダウンしたときロールが「終わった」扱いで finishGroundRoll が空振りする。
+    if (!this.mount.active) this.mountRollActive = false;
     // 掴まれている間は、掴みが体を動かす（引き寄せ・押し出し）ので、body の位置が正。モーターへ書き戻す。
     this.syncBody();
     this.grapple.update(dt, this.time, !!input.struggle);
@@ -772,7 +841,6 @@ export class GameSession {
         isThrowIncoming: this.heldPunch.currentPhase === HeldPunchPhase.WaitingThrow,
         isFinisherActive: this.heldPunch.currentPhase === HeldPunchPhase.Finisher ||
           this.heldPunch.currentPhase === HeldPunchPhase.FinisherDodge,
-        isFaceSequence: this.heldPunch.comboZone === PunchZone.Face,
         isPerforming: this.heldPunch.isPerforming,
         isFaceCombo: this.heldPunch.comboZone === PunchZone.Face,
         comboHitsLanded: this.heldPunch.comboHitsLanded,

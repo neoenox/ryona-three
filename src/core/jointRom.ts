@@ -186,3 +186,76 @@ export class JointRomTally {
 }
 
 const keyOf = (joint: JointId, side: JointSide) => joint * 3 + side;
+
+/** 1 件の関節警告。表示は呼び出し側が行う（このファイルは判定と重複抑止だけを持つ）。 */
+export interface JointWarningEvent {
+  /** 警告の出た対象（'player' / 'enemy0' など、呼び出し側が付けるラベル）。 */
+  readonly subject: string;
+  readonly reading: JointRomReading;
+  readonly atSeconds: number;
+  /** 同じ関節の何回目の警告か（1 = 初回）。 */
+  readonly times: number;
+  /** 表示用（例: 「enemy0 右ひざ 180°（可動域 0〜150°・曲げすぎ）」）。 */
+  readonly message: string;
+}
+
+/** 警告の重複抑止。1 つの逸脱が続いている間は 1 回だけ出す。 */
+export interface JointRomWarningOptions {
+  /** 再警告までの秒数。既定 1.5 秒。回復（可動域内に戻る）したら即座に再警告できる。 */
+  cooldownSeconds?: number;
+  /** true なら同じ関節は 1 回きり（clear するまで再警告しない）。 */
+  oncePerJoint?: boolean;
+}
+
+/** 関節逸脱の警告を、対象 × 関節 × 左右ごとに畳んで出す。副作用は持たない。 */
+export class JointRomWarnings {
+  private readonly last = new Map<string, { at: number; times: number }>();
+
+  constructor(private readonly options: JointRomWarningOptions = {}) {}
+
+  /**
+   * 1 フレームぶんの計測を渡し、このフレームで新しく警告すべきものだけ返す。
+   * 同じ関節が継続して逸脱している間はクールダウンで黙り、可動域内へ戻ると状態を捨てる。
+   */
+  report(subject: string, readings: readonly JointRomReading[], atSeconds = 0): JointWarningEvent[] {
+    const events: JointWarningEvent[] = [];
+    const active = new Set<string>();
+    const cooldown = this.options.cooldownSeconds ?? 1.5;
+    const once = this.options.oncePerJoint === true;
+
+    for (const reading of readings) {
+      if (!reading.isViolation) continue;
+      const key = warningKey(subject, reading.joint, reading.side);
+      active.add(key);
+      const prev = this.last.get(key);
+      if (prev && (once || (atSeconds >= prev.at && atSeconds - prev.at < cooldown))) continue;
+      const event: JointWarningEvent = {
+        subject, reading, atSeconds, times: (prev?.times ?? 0) + 1,
+        message: `${subject} ${reading.describe()}`,
+      };
+      events.push(event);
+      this.last.set(key, { at: atSeconds, times: event.times });
+    }
+
+    // 回復した関節の状態を消す（同じ関節が別の局面で曲がり直したら、すぐ警告するため）。
+    const prefix = `${subject}\u0000`;
+    for (const key of [...this.last.keys()]) {
+      if (key.startsWith(prefix) && !active.has(key)) this.last.delete(key);
+    }
+    return events;
+  }
+
+  /** 同じ関節をこれまでに何回警告したか。 */
+  timesOf(subject: string, joint: JointId, side: JointSide): number {
+    return this.last.get(warningKey(subject, joint, side))?.times ?? 0;
+  }
+
+  /** subject を指定するとその対象だけ、省略すると全部の警告履歴を捨てる。 */
+  clear(subject?: string): void {
+    if (subject === undefined) { this.last.clear(); return; }
+    const prefix = `${subject}\u0000`;
+    for (const key of [...this.last.keys()]) if (key.startsWith(prefix)) this.last.delete(key);
+  }
+}
+
+const warningKey = (subject: string, joint: JointId, side: JointSide) => `${subject}\u0000${joint}/${side}`;

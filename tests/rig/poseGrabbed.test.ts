@@ -121,6 +121,31 @@ describe('HeldPunch: 腹パン', () => {
     step(h, 0.2);
     expect(h.anim.held.IsHeldBellyPunch).toBe(false);
   });
+
+  test('手前の腕は腹の折れで腿へ垂れず、肘を曲げて胸の高さの前方へ伸びる', () => {
+    const h = setup(view(GrappleKind.Back), () => v3(0, 1.5, -3)); // カメラは彼女の右側 → 手前は右腕
+    step(h, 1.0);
+    h.anim.playHeldBellyPunch(0.5, 0, 1.2, 0.14);
+    step(h, 0.05);
+    const hand = h.sk.rig.RHand!.position;
+    const chest = h.sk.rig.Chest!.position;
+    expect(h.anim.cameraYawToMe()).toBeGreaterThan(0);
+    expect(h.anim.DebugArmRFore.z).toBeGreaterThan(0.6);
+    expect(hand.z - chest.z).toBeGreaterThan(0.25);
+    expect(hand.y).toBeGreaterThan(chest.y);
+    // 奥の腕は羽交い締めのまま（変更しない）
+    expect(h.sk.rig.LHand!.position.z).toBeLessThan(hand.z - 0.2);
+  });
+
+  test('最終打後のグロッキーでも手前の腕は前に残り、真下へ垂れない', () => {
+    const h = setup(view(GrappleKind.Back), () => v3(0, 1.5, -3));
+    step(h, 1.0);
+    h.anim.playHeldBellyPunch(0.8, 0.5, 1.2, 0.14, true);
+    step(h, 0.7);
+    expect(h.anim.held.HeldComboDangle).toBeGreaterThan(0.95);
+    expect(h.anim.DebugArmRFore.z).toBeGreaterThan(0.5);
+    expect(h.sk.rig.RHand!.position.z - h.sk.rig.Chest!.position.z).toBeGreaterThan(0.10);
+  });
 });
 
 describe('HeldPunch: 顔パン', () => {
@@ -133,6 +158,26 @@ describe('HeldPunch: 顔パン', () => {
     expect(fromRight.anim.held.HeldFacePunchImpulse).toBeGreaterThan(0.8);
     expect(Math.abs(fromRight.anim.DebugHeadYaw)).toBeGreaterThan(25);
     expect(Math.sign(fromRight.anim.DebugHeadYaw)).toBe(-Math.sign(fromLeft.anim.DebugHeadYaw));
+  });
+
+  test('殴られた側の腕は羽交い締めのまま畳まれ、手首が胸・顔の側へ寄る（横へ突っ張らない）', () => {
+    const calm = setup(view(GrappleKind.Back));
+    const hit = setup(view(GrappleKind.Back));
+    step(calm, 1.0); step(hit, 1.0);
+    hit.anim.playHeldFacePunch(0.5, v3(1, 0, 0), 1);
+    step(hit, 0.05);
+    expect(hit.anim.held.HeldFacePunchImpulse).toBeGreaterThan(0.8);
+
+    const lateral = (h: H) => [Math.abs(h.anim.DebugArmLUpper.x), Math.abs(h.anim.DebugArmRUpper.x)];
+    const calmLat = lateral(calm);
+    const hitLat = lateral(hit);
+    // 片腕だけ上腕が横から前へ落ちる。もう片腕は羽交い締めのまま横へ開いている。
+    expect(Math.min(...hitLat)).toBeLessThan(Math.min(...calmLat) - 0.3);
+    expect(Math.max(...hitLat)).toBeGreaterThan(0.85);
+    const foldedLeft = hitLat[0] < hitLat[1];
+    const wrist = (h: H) => (foldedLeft ? h.sk.rig.LHand! : h.sk.rig.RHand!).position;
+    const near = (h: H) => Math.min(wrist(h).distanceTo(h.sk.rig.Chest!.position), wrist(h).distanceTo(h.sk.rig.Head!.position));
+    expect(near(hit)).toBeLessThan(near(calm) - 0.03);
   });
 
   test('パンチの強さ（strength）は 0.2〜1.5 に丸める。衝撃は 0.034 秒で振り切って戻る', () => {
@@ -153,6 +198,18 @@ describe('HeldPunch: 顔パン', () => {
     expect(s.faceElapsed).toBe(0);
     s.tick(0.1, { frameCount: 11, backHold: false, released: false, buckling: false });
     expect(s.faceElapsed).toBeCloseTo(0.1, 5);
+  });
+  test('畳んでいない手前の腕も胸の前へ向き、畳んだ腕の分岐は壊さない', () => {
+    const h = setup(view(GrappleKind.Back), () => v3(0, 1.5, -3));
+    step(h, 1.0);
+    h.anim.playHeldFacePunch(0.5, v3(-1, 0, 0), 1); // 左から殴る → 左腕を畳み、手前の右腕が自由
+    step(h, 0.05);
+    expect(h.anim.DebugArmLFore.y).toBeGreaterThan(0.8); // 畳んだ腕は従来どおり上へ
+    expect(Math.abs(h.anim.DebugArmLUpper.x)).toBeLessThan(0.7);
+    const hand = h.sk.rig.RHand!.position;
+    const chest = h.sk.rig.Chest!.position;
+    expect(h.anim.DebugArmRFore.z).toBeGreaterThan(0.7);
+    expect(hand.z - chest.z).toBeGreaterThan(0.20);
   });
 });
 
@@ -252,6 +309,15 @@ describe('PoseGrabbed: 壁と突き飛ばし', () => {
     // PoseGrabbedDazed（上体 8°・首 2°）に、ApplyPose が HaulDaze（0.6 の割合で 12° / 14° へ）を重ねる
     expect(h.anim.DebugTorsoPitch).toBeCloseTo(10.4, 0);
     expect(h.anim.DebugHeadPitch).toBeCloseTo(9.2, 0);
+  });
+
+  test('引き起こし直後でも腹パンが入ればダメージ姿勢へ切り替わる', () => {
+    const h = setup(view(GrappleKind.Back, { haulHandoff: true }));
+    step(h, 0.6);
+    h.anim.playHeldBellyPunch(0.54, 0.35, 1.08, 0.14);
+    step(h, 0.07);
+    expect(h.anim.DebugTorsoPitch).toBeGreaterThan(28);
+    expect(h.anim.DebugHeadPitch).toBeLessThan(-30);
   });
 });
 

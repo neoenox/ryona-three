@@ -2,23 +2,30 @@
 //   A / D または ← / →: 移動　J: 弱　K: 強　L: 崩し　（掴まれたら J / K / L を連打）　R: 倒れたら復帰　Esc: 一時停止
 // 描画: 彼女 = VRM（CharacterAnimator が姿勢を作る）、敵 = プリミティブの骨格（EnemyFigureRunner が姿勢を作る）。
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { VRMLoaderPlugin, VRMUtils, type VRM, type VRMHumanBoneName } from '@pixiv/three-vrm';
+import { type VRM, type VRMHumanBoneName } from '@pixiv/three-vrm';
 import { ProceduralRig } from './rig/proceduralRig';
 import { sourceFromVrmNodes } from './rig/humanBones';
 import { UTransform } from './unity/transform';
-import { CharacterAnimator } from './rig/characterAnimator';
+import { CharacterAnimator, AnimState } from './rig/characterAnimator';
 import { buildEnemyFigure } from './rig/enemyFigure';
 import { EnemyFigureRunner } from './game/enemyFigureRunner';
-import { GameSession, WallFaceZ, type PlainWallSite } from './game/gameSession';
+import { JointWarningMonitor } from './rig/jointProbe';
+import { WallStage } from './game/grappleSession';
+import { AttackId, EnemyPhase } from './game/enemyBrain';
+import { HaulBeat } from './game/feel/groundHaul';
+import { HeldPunchPhase } from './game/heldBellyPunchDirector';
+import { GameSession, WallFaceZ } from './game/gameSession';
+import { PunchZone } from './game/playerStats';
+import { braceBearHugArms } from './rig/bearHugBrace';
 import { StartX } from './game/encounterDirector';
 import type { WallPinSite } from './game/wallDirector';
 import { LaunchOptions } from './game/launchOptions';
-import { PlayerFace, FaceAnimState, type PlayerFaceEnv } from './game/playerFace';
+import { PlayerFace, FaceAnimState, type FaceGrapple, type FaceMount, type PlayerFaceEnv } from './game/playerFace';
 import { VrmFaceSink } from './game/vrmFaceSink';
+import { RyonaConfig } from './game/config/ryonaConfig';
 import { PauseMenu } from './game/pauseMenu';
 import { TitleGate, shouldShowTitle, bestTimeLabel } from './game/titleGate';
-import { EnemyRole } from './core';
+import { EnemyRole, GrappleKind } from './core';
 import type { HudView, Rgba } from './game/matchHud';
 import { OcclusionFade, type FadeRenderer } from './game/feel/occlusionFade';
 import { WristLockVisual } from './game/feel/wristLockVisual';
@@ -27,7 +34,7 @@ import { makeProbe } from './game/feel/mountCamera';
 import { applyBreathing } from './rig/idlePose';
 import {
   MountBeat as GMBeat, armRecoil, fear as mountFear, cock as mountCock, drive as mountDrive, headRecoil, isLeftPunch, leftHookCentering,
-  mountFatigue, progress as mountProgress, rollPhase, rollProgress, shoulderRoll, torsoRecoil, legRecoil,
+  mountFatigue, progress as mountProgress, rollPhase, rollProgress, shoulderRoll, torsoRecoil, legRecoil, isMountKnockedOut,
 } from './game/feel/groundMount';
 import type { MountView } from './rig/mountRoll';
 import { CombatFeel } from './game/feel/combatFeel';
@@ -40,6 +47,8 @@ import { ContactShadow, createContactShadowMesh } from './game/feel/contactShado
 import { VrmCharacterSlot } from './game/vrmCharacterSlot';
 
 const opts = LaunchOptions.current;
+/** ゲームのログは ?gamelog のときだけ出す（既定のプレイ・撮影のコンソールを汚さない）。 */
+const gameLog = (message: string): void => { if (opts.has('gamelog')) console.log(message); };
 const FOV = 40; // Unity の Prototype.unity のメインカメラの field of view（壁拘束の間も毎フレーム 40.0 を記録）
 const CAM_DISTANCE = 6.4;
 
@@ -99,7 +108,6 @@ class VisualWallSite implements WallPinSite {
   private apply(): void { this.mesh.position.y = -3.6 + 3.6 * this.current; }
 }
 const wallSites = Array.from({ length: 5 }, (_, k) => new VisualWallSite(StartX + 10 * k));
-void (null as unknown as PlainWallSite);
 
 // ---------------------------------------------------------------- 接地影（彼女の足元）
 const contactShadow = new ContactShadow();
@@ -127,10 +135,25 @@ const fovHandle = { get: () => camera.fov, set: (v: number) => { camera.fov = v;
 // 敵の背丈（Unity のシーンの敵は 3 体で背丈が違う: Grappler 1.85 / Tools 1.79 / Striker 1.72。壁拘束の拘束役は最も高い敵）。
 // 壁カメラの寄せ方（shortT）が拘束役の背丈で変わる。腕の狙い（aimArm）の不具合を直したあとで、顔の読める割合が崩れないことを確認して入れた（REPORT.md の「拘束・膝」）。
 const EnemyHeights = [1.85, 1.79, 1.72];
+
+const WallSfxId = {
+  impact: SfxId.Impact, stagger: SfxId.Stagger, hurtBelly: SfxId.HurtBelly,
+  swing: SfxId.Swing, bodyDrop: SfxId.BodyDrop,
+} as const;
+/** 音は最初のキー入力のあとに作る（ブラウザの自動再生ポリシー）。GameSession の構築時に sfx の出口が呼ばれるので宣言は前へ置く。 */
+let sfx: WebAudioSfx | null = null;
+let voicesLoaded = false;
+
 const session = new GameSession({
   launch: opts, camera: beltCamera, sites: wallSites, heightOf: b => EnemyHeights[(b.name.charCodeAt(0) - 65) % EnemyHeights.length],
   project: projectUnity, fov: fovHandle,
-  log: m => { if (opts.has('gamelog')) console.log(m); },
+  wallSfx: (id, v) => sfx?.play(WallSfxId[id], v),
+  sfx: {
+    play: (id, volume) => sfx?.play(id, volume),
+    // ゲーム座標（x 反転）を Unity 空間へ戻してから 3D 再生する。
+    playAt: (id, volume, position) => sfx?.playAt({ x: -position.x, y: position.y, z: position.z }, id, volume),
+  },
+  log: gameLog,
 });
 beltCamera.currentX = session.body.position.x;
 
@@ -146,8 +169,6 @@ const figures = session.enemies.map((brain, i) => {
 });
 
 // ---------------------------------------------------------------- 馬乗りのカメラ（顔が読める画を選ぶ）に渡す、敵の体と彼女の頭
-/** three.js の位置（x 反転）→ Unity 空間。 */
-const toUnity = (p: THREE.Vector3) => new THREE.Vector3(-p.x, p.y, p.z);
 /** 敵の骨格のプリミティブを、FaceVisibility の遮蔽判定が使う形（球・カプセル・箱）に写す。Unity 空間の点を受け取る。 */
 /**
  * 敵の体の部品の逆行列のキャッシュの世代。敵の Object3D が動くのは enemyFigureRunner の更新だけなので、
@@ -231,7 +252,6 @@ session.attachMountCamera({
   hips: () => (playerRig?.Hips ? playerRig.Hips.node.getWorldPosition(new THREE.Vector3()) : session.body.position.clone().add(new THREE.Vector3(0, 0.9, 0))),
   figures: () => blockers,
 });
-void toUnity;
 session.wallHead = () => (playerRig?.Head ? playerRig.Head.node.getWorldPosition(new THREE.Vector3()) : null);
 session.aspect = () => camera.aspect;
 session.enemyChest = brain => {
@@ -339,6 +359,36 @@ function mountView(): MountView | null {
   };
 }
 
+// ---------------------------------------------------------------- 彼女の顔が読む拘束・馬乗りの状態（PlayerFaceEnv）
+/** 拘束中の怯え・連撃の表情は PlayerFace 側で実装済み。ゲーム側の状態を FaceGrapple へ写す（無拘束のときは null）。 */
+function faceGrappleView(): FaceGrapple | null {
+  const g = session.grapple;
+  if (!g.isGrappled) return null;
+  return {
+    isGrappled: g.isGrappled,
+    isHandingOff: g.isHandingOff,
+    kind: g.kind,
+    isBearHugContact: g.isBearHugContact,
+    isWallPin: g.isWallPin,
+    frontEscapePoseWeight: g.frontEscapePoseWeight,
+    frontEscapeEffort: g.frontEscapeEffort,
+    wallEntranceSurprise: session.wall.wallEntranceSurprise,
+    kneeResetLift: g.kneeResetLift,
+  };
+}
+
+/** 馬乗りの恐怖・失神の表情。姿勢の MountView と同じ状態・同じ反動を使う（Pose 側と表情がずれないように）。 */
+function faceMountView(): FaceMount | null {
+  const c = session.mount;
+  if (!c.active || c.s.stage === GMBeat.Idle) return null;
+  return {
+    fear: mountFear(c.s),
+    headRecoil: headRecoil(c.s, c.impactWasLeftPunch),
+    mountFatigue: mountFatigue(c.s),
+    isMountKnockedOut: isMountKnockedOut(c.s),
+  };
+}
+
 // ---------------------------------------------------------------- 彼女（VRM）
 let vrm: VRM | null = null;
 let animator: CharacterAnimator | null = null;
@@ -348,9 +398,13 @@ let faceSink: VrmFaceSink | null = null;
 const loading = document.getElementById('loading');
 const vrmSlot = new VrmCharacterSlot(scene, {
   fileName: 'mio_v1.vrm',
-  settings: () => ({ yawOffset: 0, scale: 1 }),
+  // 向き補正と身長は RyonaConfig.VrmSlot が真実源（既定は 0 度・1 倍）。
+  settings: () => ({
+    yawOffset: RyonaConfig.instance.VrmSlot.YawOffset,
+    scale: RyonaConfig.instance.VrmSlot.Scale,
+  }),
 });
-void vrmSlot.load(v => {
+vrmSlot.load(v => {
   vrm = v;
   const rig = new ProceduralRig(UTransform.of(v.scene), sourceFromVrmNodes(n => v.humanoid.getNormalizedBoneNode(n as VRMHumanBoneName)));
   playerRig = rig;
@@ -372,6 +426,18 @@ void vrmSlot.load(v => {
     mount: () => mountView(),
   });
   animator.teleported();
+  // 戦闘（PlayerCombat）が攻撃の構え・コンボ段・拳の位置をアニメータから読む（Unity の PlayerCombat.animator）。
+  session.combat.anim = animator;
+  // 足音・着地音（Unity の FootstepSfx）。足の接地と体が床に着いた瞬間に合わせる。
+  animator.footstep.on(side => {
+    if (session.stats.isDead || session.stats.isDown || session.stats.isStunned) return;
+    const speed = Math.min(1, Math.max(0, ((animator?.planarSpeed ?? 1.5) - 0.5) / 4));
+    sfx?.play(SfxId.Step, 0.45 + 0.55 * speed, side === 0 ? 1.03 : 0.97);
+  });
+  animator.bodyLanded.on(strength => {
+    sfx?.play(SfxId.BodyDrop, 0.7 + 0.3 * strength);
+    shake.shake(0.05 * strength, 0.14);
+  });
   // 被弾の姿勢（折れ・首の反動・グロッキー）を、腹パンの演出と壁の二人がかり・三人がかりから起動する。
   const anim = animator;
   session.heldAnim = {
@@ -383,12 +449,13 @@ void vrmSlot.load(v => {
     // 揃える差分: Verify/qa/facepush-toU.patch。背後拘束・レーンの顔パンも同じ経路を通る（影響は未計測）。
     playFacePunch: (seconds, push, strength, fatigue, finalHit, keepGroggy) => anim.playHeldFacePunch(seconds, push, strength, fatigue, finalHit, keepGroggy),
     setFinisherHoist: on => anim.setFinisherHoist(on), setFinisherBuckle: (seconds, depth) => anim.setFinisherBuckle(seconds, depth),
+    finishGroundRoll: () => anim.finishGroundRoll(),
   };
   faceSink = new VrmFaceSink(v);
   const env: PlayerFaceEnv = {
     now: () => session.now, random: Math.random,
     get isDead() { return session.stats.isDead; },
-    grapple: () => null, anim: () => ({
+    grapple: faceGrappleView, anim: () => ({
       state: session.stats.isDown ? (session.stats.isGettingUp ? FaceAnimState.GetUp : FaceAnimState.Down) : FaceAnimState.Other,
       stateTime: 0, stateDuration: 1, heldFacePunchImpulse: animator?.held.HeldFacePunchImpulse ?? 0, heldFacePunchBrace: animator?.held.HeldFacePunchBrace ?? 0,
       heldComboDangle: animator?.held.HeldComboDangle ?? 0, isHeldBellyPunch: animator?.held.IsHeldBellyPunch ?? false,
@@ -396,10 +463,13 @@ void vrmSlot.load(v => {
       heldBellyPunchAge: animator?.held.HeldBellyPunchAge ?? 0, heldBellyPunchFatigue: animator?.held.HeldBellyPunchFatigue ?? 0,
       heldBellyCaptorLift: animator?.held.HeldBellyCaptorLift ?? 0, heldFacePunchFatigue: animator?.held.HeldFacePunchFatigue ?? 0,
       dreadLook: animator?.held.DreadLook ?? 0, finisherHoistWeight: animator?.held.FinisherHoistWeight ?? 0,
-    }), mount: () => null,
+    }), mount: faceMountView,
   };
   face = new PlayerFace(env, faceSink);
-  session.stats.hitReceived.on(r => face?.onHitReceived(r, { belly: false, attackerIsCaptor: false }));
+  session.stats.hitReceived.on(r => face?.onHitReceived(r, {
+    belly: session.stats.lastHitZone === PunchZone.Body && session.stats.lastHitWasHeldBelly,
+    attackerIsCaptor: session.stats.lastAttackerBrain === session.grapple.captor,
+  }));
   loading?.remove();
 }).then(v => { if (!v && loading) loading.textContent = 'VRM の読み込みに失敗'; });
 
@@ -413,10 +483,24 @@ const tapped = (...codes: string[]) => codes.some(c => pressed.has(c));
 const timeHost = { timeScale: 1 };
 let wheel = 0;
 addEventListener('wheel', e => { wheel += Math.sign(e.deltaY) * -1; }, { passive: true });
-const title = shouldShowTitle(opts) ? new TitleGate(timeHost, opts.value('titleshot') ?? null, () => {}, m => console.log(m)) : null;
+const titleShot = opts.value('titleshot');
+if (titleShot !== null) console.warn(`[Title] ?titleshot=${titleShot} は撮影機能がこのビルドに無いため無視します`);
+const title = shouldShowTitle(opts) ? new TitleGate(timeHost, null, undefined, gameLog) : null;
+/** PauseMenu の音量つまみを実音へ繋ぐ（音は最初のキー入力まで作らないので、その間は null を返す）。 */
+const pauseSfx = {
+  get masterVolume() { return sfx?.masterVolume ?? 0.4; },
+  set masterVolume(v: number) { if (sfx) sfx.masterVolume = v; },
+  playStep: () => { sfx?.play(SfxId.Step, 0.6); },
+};
 const pauseMenu = new PauseMenu({
   time: timeHost, titleAlive: () => !!title && !title.finished, hitStopActive: () => hitStop.isActive,
-  sfx: null, camera: null, restart: () => location.reload(), quit: () => {},
+  get sfx() { return sfx ? pauseSfx : null; },
+  // ゲーム本体のカメラは固定のベルトカメラで、感度のつまみが無い。
+  camera: null,
+  restart: () => location.reload(),
+  // ブラウザはスクリプトで開いていないタブを閉じられないので、空のページへ移って終わる。
+  quit: () => { location.replace('about:blank'); },
+  log: gameLog,
 });
 
 // ---------------------------------------------------------------- 手触り（ヒットストップ・揺れ・縁の赤・音）
@@ -426,18 +510,20 @@ const hitStop = new HitStop({
 });
 const shake = new CameraShake();
 const flash = new HitFlash();
-let sfx: WebAudioSfx | null = null;
-/** 音は最初のキー入力のあとに作る（ブラウザの自動再生ポリシー）。 */
-let voicesLoaded = false;
+/** 可動域の警告は ?motiondebug / ?jointlog のときだけ出す。同じ関節につき 1 回（逸脱が続く間の毎フレーム警告でコンソールを埋めない。戻ればまた出る）。 */
+const jointRomLog = opts.has('motiondebug') || opts.has('jointlog');
+const jointWarnings = new JointWarningMonitor({
+  warn: jointRomLog ? (message, event) => { if (event.times === 1) console.warn(message); } : undefined,
+});
 /** 被弾の声（Unity の Resources/Voice/*.wav）。最初のキー入力でdecodeして登録する。 */
 const loadVoices = async () => {
   if (!sfx || voicesLoaded) return;
   voicesLoaded = true;
   const ctx = sfx.ctx as unknown as { decodeAudioData(data: ArrayBuffer): Promise<AudioBuffer> };
   const files: [SfxId, string][] = [
-    [SfxId.HurtSmall, '/voice/hurt_small.wav'],
-    [SfxId.HurtLarge, '/voice/hurt_large.wav'],
-    [SfxId.HurtBelly, '/voice/hurt_belly.wav'],
+    [SfxId.HurtSmall, `${import.meta.env.BASE_URL}voice/hurt_small.wav`],
+    [SfxId.HurtLarge, `${import.meta.env.BASE_URL}voice/hurt_large.wav`],
+    [SfxId.HurtBelly, `${import.meta.env.BASE_URL}voice/hurt_belly.wav`],
   ];
   for (const [id, url] of files) {
     try {
@@ -452,17 +538,17 @@ const startAudio = () => {
   if (!sfx) {
     sfx = createBrowserSfx();
     sfx?.hurtVoicePlayed.on(v => face?.onHurtVoice(v.id, v.clip, v.pitch));
+    if (sfx && opts.has('sfxlog')) sfx.log = m => console.log(m);
     void loadVoices();
   }
-  void (sfx?.ctx as unknown as { resume?: () => Promise<void> } | undefined)?.resume?.();
+  void sfx?.resume();
 };
 addEventListener('keydown', startAudio);
-const feel = new CombatFeel({
+new CombatFeel({
   shake: (a, d) => shake.shake(a, d), hitStop: sec => hitStop.play(sec), flash: a => flash.flashNow(a),
   playSfx: (id, v) => sfx?.play(id, v ?? 1), time: () => session.now, random: Math.random,
 }, session.combat, session.stats);
 session.stats.hitReceived.on(() => flash.onHitReceived());
-void feel;
 const flashEl = document.createElement('div');
 Object.assign(flashEl.style, { position: 'fixed', inset: '0', pointerEvents: 'none', opacity: '0', zIndex: '5',
   background: 'radial-gradient(ellipse at center, rgba(180,0,0,0) 45%, rgba(200,0,0,0.85) 100%)' });
@@ -475,19 +561,53 @@ hudEl.style.maxWidth = '420px';
 const css = (c: Rgba) => `rgba(${Math.round(c.r * 255)},${Math.round(c.g * 255)},${Math.round(c.b * 255)},${c.a})`;
 const bar = (v: number, color: string) =>
   `<div style="width:300px;height:8px;background:rgba(255,255,255,.15);border-radius:4px;margin:2px 0"><div style="width:${Math.round(v * 100)}%;height:100%;background:${color};border-radius:4px"></div></div>`;
+// 同じ内容なら innerHTML を書き換えない（毎フレームの DOM 再構築を避ける）。
+let hudHtml = '';
 function renderHud(h: HudView) {
   const grapple = h.grappleVisible
     ? `<div style="margin-top:6px;color:${css(h.grappleColor)};white-space:pre-line">${h.grappleText}</div>${bar(h.grappleFill, css(h.grappleFillColor))}` : '';
-  hudEl.innerHTML =
+  const enemy = h.enemyHpFill > 0
+    ? `<b>敵</b> <span style="opacity:.7;color:${css(h.enemyColor)}">${h.enemyText}</span>${bar(h.enemyHpFill, '#e06666')}` : '';
+  const wrist = h.wristVisible ? `<div style="color:#ffdf99">${h.wristText}</div>` : '';
+  const html =
     `<b>体力</b>${bar(h.hpFill, '#c74747')}` +
+    enemy +
     `<b>ダウン</b> <span style="opacity:.7">${h.downHitsText}</span>${bar(h.downFill, '#c2a6ff')}` +
     `<b>腹</b> <span style="opacity:.7">${h.bellyHitsText}</span>${bar(h.bellyFill, '#ffa154')}` +
     `<div style="color:${css(h.statusColor)}">${h.statusText}</div>` +
     `<div style="color:${css(h.encounterColor)}">${h.encounterText}</div>` +
     (h.lockVisible ? `<div style="color:${css(h.lockColor)}">→ 画面ロック中（倒すと進める）</div>` : '') +
+    wrist +
     grapple +
     (h.bannerVisible ? `<div style="font-size:26px;color:${css(h.bannerColor)};margin-top:10px">${h.bannerTitle}<br><span style="font-size:15px">${h.bannerDetail}</span></div>` : '') +
     `<div style="opacity:.55;margin-top:8px">A/D 移動　J 弱　K 強　L 崩し　R 復帰　G GOD モード　Esc 一時停止</div>`;
+  if (html === hudHtml) return;
+  hudHtml = html;
+  hudEl.innerHTML = html;
+}
+
+// デバッグ用: ?motiondebug で現在のモーションを右上に出す。通常の画面・撮影には出さない。
+const motionDebug = opts.has('motiondebug');
+const motionEl = document.createElement('div');
+Object.assign(motionEl.style, {
+  position: 'fixed', right: '8px', top: '8px', zIndex: '6', pointerEvents: 'none',
+  font: '12px/1.5 monospace', color: '#b8f0d0', background: 'rgba(8,12,16,.72)',
+  padding: '6px 8px', whiteSpace: 'pre', display: motionDebug ? 'block' : 'none',
+});
+document.body.appendChild(motionEl);
+function renderMotionDebug(): void {
+  if (!motionDebug) return;
+  const g = session.grapple, s = g.session, m = session.mount.s, h = session.haul.s, hp = session.heldPunch;
+  const a = animator;
+  motionEl.textContent = [
+    `彼女 ${a ? AnimState[a.current] : '-'} ${a?.stateTime.toFixed(2) ?? '0.00'}/${a?.stateDuration.toFixed(2) ?? '0.00'}s` +
+      (session.stats.isDown ? ` 倒れ=${session.stats.downIsForward ? '前' : '後'}` : '') +
+      (g.isGrappled ? ` 拘束=${GrappleKind[s.kind]}` : ''),
+    `壁 ${WallStage[s.stage]} p=${s.stageProgress.toFixed(2)}${s.wallSequenceActive ? ' seq' : ''}${s.wallPauseActive ? ' pause' : ''}` +
+      ` 二人目=${s.splitStarted ? 'あり' : 'なし'} 連撃=${HeldPunchPhase[hp.currentPhase]} ${hp.comboHitsLanded}/${hp.comboHitsTotal}`,
+    `馬乗り ${GMBeat[m.stage]} p=${mountProgress(m).toFixed(2)} 拳=${m.punches}　引き起こし ${HaulBeat[h.stage]} p=${(h.duration > 0 ? Math.min(1, h.elapsed / h.duration) : 0).toFixed(2)}`,
+    `敵 ${figures.map((f, i) => `#${i} ${f.brain.isAlive ? EnemyPhase[f.brain.phase] : 'Dead'}/${AttackId[f.brain.currentAttack]}`).join(' ')}`,
+  ].join('\n');
 }
 
 const titleEl = document.createElement('div');
@@ -496,7 +616,7 @@ titleEl.innerHTML = `<div><div style="font-size:96px">MIO</div><div style="font-
 document.body.appendChild(titleEl);
 const pauseEl = document.createElement('div');
 Object.assign(pauseEl.style, { position: 'fixed', inset: '0', display: 'none', placeItems: 'center', background: 'rgba(8,9,13,.88)', color: '#fff3dc', fontSize: '56px', zIndex: '9' });
-pauseEl.textContent = 'PAUSE（Esc で再開）';
+pauseEl.textContent = 'PAUSE（Esc で再開）　←→ 音量　R はじめから　Q 終了';
 document.body.appendChild(pauseEl);
 
 // ---------------------------------------------------------------- 毎フレーム
@@ -514,6 +634,8 @@ function frame() {
   if (!(window as unknown as { __manualFrames?: boolean }).__manualFrames) requestAnimationFrame(frame);
   const raw = manualDt ?? Math.min(clock.getDelta(), 1 / 20);
   const now = performance.now() / 1000;
+  // 3D 音の基準を彼女の位置（Unity 空間）へ。リスナーを原点のままにすると後半のアリーナで音が距離減衰して消える。
+  sfx?.setListener({ x: -session.body.position.x, y: session.body.position.y + 1.2, z: session.body.position.z });
   const anyKey = pressed.size > 0;
 
   if (title && !title.finished) {
@@ -521,7 +643,12 @@ function frame() {
     titleEl.style.opacity = String(title.alpha);
     if (title.finished) titleEl.style.display = 'none';
   } else {
-    pauseMenu.update(now, { toggle: tapped('Escape'), left: false, right: false, up: false, down: false, restart: false, quit: false });
+    pauseMenu.update(now, {
+      toggle: tapped('Escape'),
+      left: tapped('KeyA', 'ArrowLeft'), right: tapped('KeyD', 'ArrowRight'),
+      up: tapped('KeyW', 'ArrowUp'), down: tapped('KeyS', 'ArrowDown'),
+      restart: tapped('KeyR'), quit: tapped('KeyQ'),
+    });
   }
   pauseEl.style.display = pauseMenu.isPaused ? 'grid' : 'none';
 
@@ -541,7 +668,7 @@ function frame() {
     });
     wheel = 0;
     renderHud(hud);
-    // 壁の見た目の重みを進める（姿勢が読む前に）。
+    renderMotionDebug();
     {
       const ws = session.grapple.session;
       armHold = ws.isWall ? ws.wallGripWeight : moveToward(armHold, 0, dt / 0.25);
@@ -580,11 +707,29 @@ function frame() {
       vrm.humanoid.resetNormalizedPose();
       vrm.scene.updateMatrixWorld(true);
       animator.lateUpdate({ time: session.now, deltaTime: dt, unscaledDeltaTime: raw, hitStopActive: false });
+      // 羽交い締め: 彼女の腕を拘束役の胸へ押し付ける（Unity の BearHugPose.BracePlayerArm）。
+      if (playerRig?.Ready && session.grapple.isGrappled && session.grapple.kind === GrappleKind.BearHug) {
+        const holder = figures.find(f => f.brain === session.grapple.session.captor);
+        if (holder) {
+          const g = session.grapple;
+          const waiting = g.frontEscapePoseWeight;
+          braceBearHugArms(playerRig, holder.runner.joints.chest, session.body.forward, {
+            squeeze: g.squeezePulse,
+            struggle: g.strugglePulse + (g.frontEscapeEffort - g.strugglePulse) * waiting,
+            yank: g.pullPulse, waiting, height: holder.runner.height,
+          });
+        }
+      }
       // 呼吸（IdlePose の胸の揺れ。姿勢が胸の回転を決めたあとに掛ける）。
       applyBreathing(playerRig?.Chest, session.now);
       face?.update(dt);
       vrm.update(dt);
       faceSink?.flush();
+      // 可動域外の曲がりを監視（プレイヤー＝VRM 正規化ボーン、敵＝プリミティブ骨格）。
+      jointWarnings.observeAll([
+        ['player', playerRig],
+        ...figures.map((f, i) => [`enemy${i}`, f.runner.joints] as const),
+      ], session.now);
       // 手首ロックの輪（骨の位置が決まったあとに掛ける）。
       if (playerRig?.Ready && playerRig.LHand && playerRig.RHand) {
         const pose = (t: { node: THREE.Object3D }) => ({ position: t.node.getWorldPosition(new THREE.Vector3()), quaternion: t.node.getWorldQuaternion(new THREE.Quaternion()) });
@@ -635,10 +780,11 @@ function frame() {
     const wallPin = g.isGrappled && g.isWallPin;
     const captor = (g.captor as unknown) ?? null;
     const ws = g.session;
+    const faceNow = headPose().position;
     figures.forEach((f, i) => {
       const b = f.brain as unknown;
       const isCaptor = g.isGrappled && captor === b;
-      const isHeld = g.isGrappled && (isCaptor || ws.assist === b || ws.third === b || session.heldPunch.currentPuncher === b || session.heldPunch.dreadTarget === b);
+      const isHeld = g.isGrappled && (isCaptor || ws.assist === b || ws.third === b);
       fades[i].update(raw, {
         playerPosition: session.body.position, selfPosition: f.brain.pos, cameraPosition: cp, cameraForward: camFwd,
         project: w => { const d = w.clone().sub(cp).dot(camFwd); const n = w.clone().project(camera); return new THREE.Vector3((n.x + 1) / 2, (n.y + 1) / 2, d); },
@@ -646,7 +792,7 @@ function frame() {
         inMountShot: session.mount.attacker === b && session.mount.s.stage >= 2,
         wallShot: wallPin, splitShot: wallPin && ws.isSplitActive && (isCaptor || ws.assist === b || ws.third === b),
         isWallCaptor: wallPin && isCaptor, wallCaptorPosition: wallPin && captor ? (captor as { pos: THREE.Vector3 }).pos : null,
-        heldParticipant: isHeld,
+        heldParticipant: isHeld, facePoint: faceNow, proxies: blockers[i].proxies,
       });
     });
   }

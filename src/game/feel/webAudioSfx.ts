@@ -15,7 +15,17 @@ export interface SfxPanner extends SfxNode {
   panningModel: string; distanceModel: string; refDistance: number; maxDistance: number; rolloffFactor: number;
   positionX: SfxParam; positionY: SfxParam; positionZ: SfxParam;
 }
+/** AudioListener（3D 再生の基準位置）。AudioParam を持つ新しい API と旧 setPosition の両方に対応する。 */
+export interface SfxAudioListener {
+  positionX?: SfxParam; positionY?: SfxParam; positionZ?: SfxParam;
+  setPosition?(x: number, y: number, z: number): void;
+}
 export interface SfxAudioContext {
+  /** AudioContext.state。suspended / interrupted は再生前に resume が要る（テストの偽物では省略可）。 */
+  readonly state?: string;
+  readonly resume?: () => Promise<void>;
+  /** 3D 再生の基準位置。省略可（テストの偽物では不要）。 */
+  readonly listener?: SfxAudioListener;
   readonly sampleRate: number;
   readonly destination: unknown;
   createBuffer(channels: number, length: number, sampleRate: number): SfxAudioBuffer;
@@ -53,6 +63,10 @@ export class WebAudioSfx {
   private readonly spatialPanners: SfxPanner[] = [];
   /** 直近に鳴らした声の番号（テストと診断用）。 */
   readonly playCounts = new Map<SfxId, number>();
+  /** AudioContext.resume を実際に呼んだ回数（診断用）。 */
+  resumeCount = 0;
+  /** 進行中の resume。再生とキー入力から同時に呼ばれても 1 回にまとめる。 */
+  private resuming: Promise<void> | null = null;
 
   constructor(readonly ctx: SfxAudioContext, private readonly random: () => number = Math.random) {
     this.buildClips();
@@ -73,6 +87,42 @@ export class WebAudioSfx {
   }
 
   hasClip(id: SfxId): boolean { return this.clips.has(id); }
+
+  /**
+   * suspended / interrupted の AudioContext を再開する。再生側からも呼ぶので、
+   * 同時に来た resume は同じ Promise にまとめ、失敗してもログに残す（黙って消えないように）。
+   */
+  resume(): Promise<void> {
+    const state = this.ctx.state;
+    if (state !== 'suspended' && state !== 'interrupted') return Promise.resolve();
+    if (!this.ctx.resume) return Promise.resolve();
+    if (this.resuming) return this.resuming;
+    this.resumeCount++;
+    let invoked: Promise<void>;
+    try {
+      invoked = this.ctx.resume();
+    } catch (err) {
+      this.log?.(`[Sfx] resume failed: ${String(err)}`);
+      return Promise.resolve();
+    }
+    const p = invoked
+      .catch(err => { this.log?.(`[Sfx] resume failed: ${String(err)}`); })
+      .finally(() => { if (this.resuming === p) this.resuming = null; });
+    this.resuming = p;
+    return p;
+  }
+  /** AudioListener を彼女の位置（Unity 空間）へ合わせる。原点のままだと後半のアリーナで距離減衰して消える。 */
+  setListener(position: { x: number; y: number; z: number }): void {
+    const listener = this.ctx.listener;
+    if (!listener) return;
+    if (listener.positionX && listener.positionY && listener.positionZ) {
+      listener.positionX.value = position.x;
+      listener.positionY.value = position.y;
+      listener.positionZ.value = position.z;
+    } else {
+      listener.setPosition?.(position.x, position.y, position.z);
+    }
+  }
 
   private jitteredPitch(id: SfxId, pitch = 1): number {
     const j = pitchJitter(id);
@@ -173,7 +223,13 @@ export class WebAudioSfx {
       out = p;
     }
     out.connect(this.ctx.destination);
-    src.start();
+    // 止まっている context に鳴らすと、再開されるまで音が出ない（消えたように聞こえる）。
+    // resume を待ってから start する。失敗しても一度は start を試み、ログに残す。
+    const start = () => {
+      try { src.start(); } catch (err) { this.log?.(`[Sfx] start failed: ${String(err)}`); }
+    };
+    const state = this.ctx.state;
+    if (state === 'suspended' || state === 'interrupted') void this.resume().then(start); else start();
   }
 
   // ------------------------------------------------------------------ 検証用の測定（TryMeasure / TryMeasureMix）

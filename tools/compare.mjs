@@ -15,10 +15,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { chromiumLaunchOptions } from './chromium.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DEFAULT_MANIFEST = path.resolve(ROOT, '..', 'ryona-action', 'Verify', 'baseline', 'manifest.json');
-const EXE = 'C:\\Users\\neoen\\AppData\\Local\\ms-playwright\\chromium-1255\\chrome-win64\\chrome.exe';
 
 const argv = process.argv.slice(2);
 const dirs = [];
@@ -136,7 +136,7 @@ function motionSeqHtml(job) {
   </style><h1>motionseq（場面ごと）— 各行: spike ${MotionSeqLocalTimes[0]}s | Unity ${MotionSeqLocalTimes[0]}s | spike ${MotionSeqLocalTimes[1]}s | Unity ${MotionSeqLocalTimes[1]}s（場面の始まりからの秒）</h1>${body}`;
 }
 
-const browser = await chromium.launch({ headless: true, ...(fs.existsSync(EXE) ? { executablePath: EXE } : {}) });
+const browser = await chromium.launch(chromiumLaunchOptions({ headless: true }));
 try {
   const page = await browser.newPage({ viewport: { width: 1290, height: 400 }, deviceScaleFactor: 1 });
   for (const dir of dirs) {

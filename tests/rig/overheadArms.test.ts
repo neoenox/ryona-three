@@ -44,14 +44,14 @@ describe('OverheadArms: 壁の腕 IK', () => {
     expect(p.y).toBeCloseTo(1.6, 6);
   });
 
-  test('両手首が壁へ貼り付く: 高さ 1.62、壁から gap（0.075）だけ手前、左右 ±0.08', () => {
+  test('両手首が壁へ貼り付く: 高さ 1.62、壁から gap（0.075）だけ手前、左右 ±0.20', () => {
     const { L, R } = run(view());
     expect(L.y).toBeCloseTo(WallStickHeight, 1);
     expect(R.y).toBeCloseTo(WallStickHeight, 1);
     expect(L.z).toBeCloseTo(FACE_Z + 0.075, 1);
     expect(R.z).toBeCloseTo(FACE_Z + 0.075, 1);
-    expect(L.x).toBeCloseTo(-0.08, 1);
-    expect(R.x).toBeCloseTo(0.08, 1);
+    expect(L.x).toBeCloseTo(-0.20, 1);
+    expect(R.x).toBeCloseTo(0.20, 1);
   });
 
   test('手首と壁の距離（WallHandGap）を変えると、手首の位置が追従する', () => {

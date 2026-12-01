@@ -5,10 +5,11 @@ import * as THREE from 'three';
 import {
   BodyCapsule, BodyOverlap, BodyOverlapReading, BodyPartSpecs, OverlapPart, capsule, vec3,
 } from '../core/bodyOverlap';
-import { JointId, JointRom, JointRomReading, JointSide } from '../core/jointRom';
+import { JointId, JointRom, JointRomReading, JointRomWarnings, type JointRomWarningOptions, JointSide, type JointWarningEvent } from '../core/jointRom';
 import { Mathf, Vec, angleAxis, angleBetween, cross, lerpV, projectOnPlane, qInv, qMul, sub } from '../unity/math';
 import { UTransform } from '../unity/transform';
 import { ProceduralRig } from './proceduralRig';
+import type { EnemyJoints } from './enemyFigure';
 
 const RAD2DEG = 180 / Math.PI;
 
@@ -71,6 +72,34 @@ export function buildJointSkeleton(rig: ProceduralRig): JointSkeleton | null {
     s.kneeHingeLocalL = kneeHingeLocal(restLegL);
     s.kneeHingeLocalR = kneeHingeLocal(restLegR);
   }
+  return s;
+}
+
+/**
+ * 敵（プリミティブ骨格）から骨の組を作る。EnemyFigure は生成時にローカル回転が単位なので、
+ * いまの回転ではなく「単位回転」を初期姿勢として固定する（倒れや攻撃姿勢を初期姿勢と誤認しないため）。
+ */
+export function buildEnemyJointSkeleton(joints: EnemyJoints | null | undefined): JointSkeleton | null {
+  if (!joints) return null;
+  const root = UTransform.of(joints.root), hips = UTransform.of(joints.hips);
+  const chest = UTransform.of(joints.chest), head = UTransform.of(joints.head);
+  if (!root || !hips || !chest || !head) return null;
+
+  const rest = new THREE.Quaternion();
+  const elbowL = UTransform.of(joints.elbowL), elbowR = UTransform.of(joints.elbowR);
+  const hingeL = elbowHingeLocal(elbowL, rest), hingeR = elbowHingeLocal(elbowR, rest);
+  const s: JointSkeleton = {
+    root, hips, chest, head,
+    lUpperArm: UTransform.of(joints.shoulderL), lLowerArm: elbowL, lHand: UTransform.of(joints.wristL),
+    rUpperArm: UTransform.of(joints.shoulderR), rLowerArm: elbowR, rHand: UTransform.of(joints.wristR),
+    lUpperLeg: UTransform.of(joints.hipL), lLowerLeg: UTransform.of(joints.kneeL), lFoot: UTransform.of(joints.ankleL),
+    rUpperLeg: UTransform.of(joints.hipR), rLowerLeg: UTransform.of(joints.kneeR), rFoot: UTransform.of(joints.ankleR),
+    restHips: rest.clone(), restChest: rest.clone(), restHead: rest.clone(),
+    hasRestRotations: true,
+    elbowHingeLocalL: hingeL, elbowHingeLocalR: hingeR,
+    kneeHingeLocalL: kneeHingeLocal(rest), kneeHingeLocalR: kneeHingeLocal(rest),
+    hasHinges: hingeL.lengthSq() > 1e-8 && hingeR.lengthSq() > 1e-8,
+  };
   return s;
 }
 
@@ -373,3 +402,64 @@ export function measureViolations(subjectA: string, a: readonly BodyCapsule[], s
   }
   return violations;
 }
+
+// ------------------------------------------------------------------ 可動域警告の結線
+
+/** observe に渡せる実行時の骨格。プレイヤーは ProceduralRig、敵は EnemyFigureRunner.joints。 */
+export type JointWarningSource = JointSkeleton | ProceduralRig | EnemyJoints;
+
+export interface JointWarningMonitorOptions extends JointRomWarningOptions {
+  /** 新しい警告が出たときに呼ぶ（gameMain なら m => console.warn(m)）。省略時は戻り値だけ。 */
+  warn?: (message: string, event: JointWarningEvent) => void;
+}
+
+/**
+ * プレイヤーと敵の可動域逸脱をまとめて監視する。骨格は最初の observe で 1 回だけ組み、
+ * 以後は同じランタイムを渡すだけで毎フレーム測る。判定・重複抑止は core の JointRomWarnings に委譲する。
+ */
+export class JointWarningMonitor {
+  private readonly warnings: JointRomWarnings;
+  private readonly skeletons = new WeakMap<object, JointSkeleton>();
+
+  constructor(private readonly options: JointWarningMonitorOptions = {}) {
+    this.warnings = new JointRomWarnings(options);
+  }
+
+  /** 1 フレーム 1 行: observe('player', playerRig, now) / observe(`enemy${i}`, f.runner.joints, now)。 */
+  observe(subject: string, source: JointWarningSource | null | undefined, atSeconds = 0): JointWarningEvent[] {
+    const skeleton = this.skeletonOf(source);
+    if (!skeleton) return [];
+    const events = this.warnings.report(subject, measureJoints(skeleton), atSeconds);
+    if (this.options.warn) for (const event of events) this.options.warn(event.message, event);
+    return events;
+  }
+
+  /** 複数対象をまとめて 1 行で回す（結線用）。 */
+  observeAll(entries: readonly (readonly [string, JointWarningSource | null | undefined])[], atSeconds = 0): JointWarningEvent[] {
+    return entries.flatMap(([subject, source]) => this.observe(subject, source, atSeconds));
+  }
+
+  /** リスタート時などに警告履歴を捨てる。subject 省略で全件。 */
+  clear(subject?: string): void { this.warnings.clear(subject); }
+
+  /** 同じ関節を何回警告したか（診断用）。 */
+  timesOf(subject: string, joint: JointId, side: JointSide): number {
+    return this.warnings.timesOf(subject, joint, side);
+  }
+
+  private skeletonOf(source: JointWarningSource | null | undefined): JointSkeleton | null {
+    if (!source) return null;
+    const cached = this.skeletons.get(source);
+    if (cached) return cached;
+    const built = isJointSkeleton(source) ? source
+      : isProceduralRig(source) ? buildJointSkeleton(source)
+        : isEnemyJoints(source) ? buildEnemyJointSkeleton(source)
+          : null;
+    if (built) this.skeletons.set(source, built);
+    return built;
+  }
+}
+
+const isJointSkeleton = (s: object): s is JointSkeleton => 'hasRestRotations' in s && 'hips' in s && 'chest' in s;
+const isProceduralRig = (s: object): s is ProceduralRig => 'Ready' in s && 'tryGetRestRotation' in s;
+const isEnemyJoints = (s: object): s is EnemyJoints => 'shoulderR' in s && 'hipR' in s;

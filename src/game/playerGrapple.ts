@@ -100,8 +100,10 @@ const GrabContactSeconds = 0.18;
 /** 手首の輪を掴んで引き寄せる時間（秒）。 */
 export const WristPullSeconds = 0.42;
 export const ThrowExitSeconds = 0.34;
-const WallExitSeconds = 0.25;
-const WallAdhereSeconds = 0.40;
+/** 壁からレーンへ戻る通常の秒（投げ捨ては ThrowExitSeconds）。 */
+export const WallExitSeconds = 0.25;
+/** 壁へ貼り付いた手首が立ち上がるまでの秒。 */
+export const WallAdhereSeconds = 0.40;
 const KneeHoldSeconds = 0.18;
 /** 密着 → 少し離れる → 密着 の周期。 */
 const HugPullSeconds = 0.12;
@@ -260,8 +262,8 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
     const wrist = this.hooks.wristPenalty?.() ?? 'none';
     if (wrist === 'refuse') return false;
 
+    // haulHandoffSource は呼び出し側（引き起こし）が begin の前に立てる。成否は成功時に確定する。
     this.haulHandoff = false;
-    this.haulHandoffSource = false;
     this.session.captor = captor;
 
     if (blendContact) {
@@ -304,6 +306,9 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
     this.hooks.log?.(`[Grapple] begin kind=${GrappleKind[kind]} need=${this.requiredInputs.toFixed(1)} ` +
       `limit=${this.hasTimeLimit ? this.session.limitRemaining.toFixed(2) + 's' : 'none'} arm=${armInjury.toFixed(0)} captor=${captor.name ?? 'none'}`);
     this.started.emit(kind);
+    // 引き起こしから入った拘束は、腕を下ろしたままの姿勢にする（Unity の TakeOverHold）。一度だけ使う。
+    this.haulHandoff = this.haulHandoffSource;
+    this.haulHandoffSource = false;
     return true;
   }
 

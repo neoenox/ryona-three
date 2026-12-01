@@ -34,6 +34,8 @@ export interface Attacker<B = unknown> {
 export interface GrappleContext<B = unknown> {
   readonly isGrappled: boolean;
   readonly captor: B | null;
+  /** 最後に拘束が解けた時刻（PlayerGrapple.releasedAt）。解除直後の回り込み抑止に使う。 */
+  readonly releasedAt?: number;
 }
 
 /** 床での攻撃（Unity: GroundMountAttack）。馬乗り中は起き上がれない。 */
@@ -114,7 +116,14 @@ export class PlayerStats<B = unknown> {
   private _lastAttackerBrain: B | null = null;
 
   /** 最後に殴られた場所。null は「殴られた場所が無い」＝ 掴み失敗の投げなど、パンチ以外で怯んだ場合。 */
-  lastHitZone: PunchZone | null = null;
+  private _lastHitZone: PunchZone | null = null;
+  /** この一撃で部位が渡されたか。殴った側は receiveHit の前に lastHitZone へ書く（Unity の EnemyBrain と同じ経路）。 */
+  private _hitZoneGiven = false;
+  get lastHitZone(): PunchZone | null { return this._lastHitZone; }
+  set lastHitZone(zone: PunchZone | null) {
+    this._lastHitZone = zone;
+    this._hitZoneGiven = true;
+  }
   lastHitWasTagPunch = false;
   lastHitWasHeldBelly = false;
 
@@ -304,6 +313,11 @@ export class PlayerStats<B = unknown> {
   /** 攻撃を受ける。プレイヤー側の被弾はすべてここを通る。 */
   receiveHit(attacker: CombatState, attack: AttackData, attackerInfo: Attacker<B> | null = null,
     heldBellyDamage = 0, isTagPunch = false): HitResult {
+    // 部位を渡さない一撃（掴み・馬乗り・投げの保険）は、前の一撃の部位を残さない。
+    // 部位は殴った側が先に lastHitZone へ書いてからここへ来るので、この一撃で書かれたかだけを見る。
+    if (!this._hitZoneGiven) this._lastHitZone = null;
+    this._hitZoneGiven = false;
+
     const scale = this.damageScaleAgainst(attackerInfo);
     const result = DamageResolver.resolve(attacker, attack, this.state, scale);
 
@@ -349,6 +363,8 @@ export class PlayerStats<B = unknown> {
     this._getUpRequested = false;
     this._downImmuneUntil = 0;
     this._heldBellyDamage = 0;
+    this._lastHitZone = null;
+    this._hitZoneGiven = false;
     this.state.isDown = false;
     if (wasDead) this.revived.emit();
   }

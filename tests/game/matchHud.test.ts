@@ -16,7 +16,7 @@ const grapple = (o: Partial<HudGrapple> = {}): HudGrapple => ({
   wallPauseRemaining: 0, isWallSequenceActive: false, hasTimeLimit: false, remaining: 0, ...o,
 });
 const belly = (o: Partial<HudBellyPunch> = {}): HudBellyPunch => ({
-  isCameraActive: false, isThrowIncoming: false, isFinisherActive: false, isFaceSequence: false, isPerforming: false,
+  isCameraActive: false, isThrowIncoming: false, isFinisherActive: false, isPerforming: false,
   isFaceCombo: false, comboHitsLanded: 0, comboHitsTotal: 0, nextThrowRemaining: 0, ...o,
 });
 const snap = (o: Partial<HudSnapshot> = {}): HudSnapshot => ({
@@ -91,10 +91,9 @@ describe('MatchHud 拘束の案内', () => {
     expect(new MatchHud().update(snap({ player: player({ isDead: true }), grapple: grapple() }), 0.016).grappleVisible).toBe(false);
   });
 
-  it('後ろ拘束: 連打の進み・必要数は切り上げ・位置は 232', () => {
+  it('後ろ拘束: 連打の進み・必要数は切り上げ', () => {
     const v = new MatchHud().update(snap({ grapple: grapple({ progress: 0.25 }) }), 0.016);
     expect(v.grappleVisible).toBe(true);
-    expect(v.grappleY).toBe(232);
     expect(v.grappleFill).toBeCloseTo(0.25, 6);
     expect(v.grappleText).toBe('拘束中（後ろから）　連打で逃げる\nJ / K / L を連打して脱出　3/13');
   });
@@ -147,20 +146,13 @@ describe('MatchHud 拘束の案内', () => {
   });
 
   it('腹パン・顔パンの連撃・トドメ・投げ', () => {
-    expect(text({}, belly({ isFinisherActive: true, isFaceSequence: true }))).toContain('顔面トドメ！');
+    expect(text({}, belly({ isFinisherActive: true, isFaceCombo: true }))).toContain('顔面トドメ！');
     expect(text({}, belly({ isFinisherActive: true }))).toContain('腹へのトドメ！');
     expect(text({}, belly({ isPerforming: true, comboHitsLanded: 2, comboHitsTotal: 5 }))).toContain('腹パン！ 2/5');
     expect(text({}, belly({ isPerforming: true, isFaceCombo: true, comboHitsLanded: 1, comboHitsTotal: 3 }))).toContain('顔面！ 1/3');
     expect(text({}, belly({ isThrowIncoming: true }))).toContain('正面から投げが来る！');
     expect(text({}, belly({ nextThrowRemaining: 2.46 }))).toContain('投げまで 2.5s');
     expect(text({}, belly())).toContain('連打で逃げる');
-  });
-
-  it('連撃中・投げが来る間は帯を中央下（26）へ退ける', () => {
-    const v = new MatchHud().update(snap({ grapple: grapple(), bellyPunch: belly({ isCameraActive: true }) }), 0.016);
-    expect(v.grappleY).toBe(26);
-    const v2 = new MatchHud().update(snap({ grapple: grapple(), bellyPunch: belly({ isThrowIncoming: true }) }), 0.016);
-    expect(v2.grappleY).toBe(26);
   });
 
   it('受け渡し中は文言だけ出してゲージは 0', () => {
@@ -183,7 +175,6 @@ describe('MatchHud 拘束の案内', () => {
     expect(view(mount(MountBeat.Strike)).grappleText).toBe('マウント ─ 連打で脱出');
     expect(view(mount(MountBeat.Roll)).grappleText).toBe('仰向けに返される');
     expect(view(mount(MountBeat.Dismount)).grappleText).toBe('押さえ込みが解ける');
-    expect(view(mount(MountBeat.Strike)).grappleY).toBe(96);
     expect(view(mount(MountBeat.Strike)).grappleFill).toBeCloseTo(0.4, 6);
     const h = view(mount(MountBeat.Strike, { blocksGetUp: true, escapeProgress: 0.9 }));
     expect(h.grappleText).toBe('引きずり起こされる ─ 連打で振りほどく');

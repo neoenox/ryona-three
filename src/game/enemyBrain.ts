@@ -85,6 +85,8 @@ export interface EnemyWorld<B extends EnemyBrain = EnemyBrain> {
   wall?: WallQuery<any> | null;
   /** -nowallpin: 壁を無視してレーンの正面拘束を出す（検証用）。 */
   noWallPin?: boolean;
+  /** 足首掴みの確率（RyonaConfig.Grapple.AnkleChance）。無ければ設定から取る。 */
+  ankleChance?: number;
   /** 壁へ押し出して拘束を始める（Unity の PlayerGrapple.BeginWallPin / WallDirector）。 */
   beginWallPin?(captor: B, spot: THREE.Vector3, yaw: number, wallNormal: THREE.Vector3, faceZ: number, site: WallPinSite): void;
   /** 見た目の踏み込み量（EnemyFigure.LungeOffset）。攻撃終了時に位置へ吸収する。 */
@@ -558,6 +560,14 @@ export class EnemyBrain implements WallEnemy, GroupMember {
   private tryFlank(dt: number): boolean {
     const group = this.group, target = this.target, player = this.player;
     if (!group || !target || !player || player.isDead) return false;
+    // 拘束中・ダウン中・解除直後は後ろへ回り込まない。解除直後にすぐ回り込むと、
+    // 拘束が解けた瞬間に全員が背中へ散る不自然な動きになる。
+    const releasedAt = player.grapple?.releasedAt ?? Number.NEGATIVE_INFINITY;
+    if (player.grapple?.isGrappled || player.isDown || this.now - releasedAt < 1.2) {
+      this.stopFlanking();
+      this.blockedFlankSeconds = 0;
+      return false;
+    }
     if (!this.isFlanking) {
       const own = this.pos.x - target.position.x;
       if (Math.abs(own) < 1 || this.hasAttackToken || this.attackCooldownRemaining > 0) {
@@ -1260,8 +1270,8 @@ export class EnemyBrain implements WallEnemy, GroupMember {
   }
 
   /** この敵の効果音。位置を持たせて「どこから鳴ったか」が分かるようにする。 */
-  sfx?: (id: 'tell' | 'tellHeavy' | 'swing', volume: number) => void;
-  protected playSfx(id: 'tell' | 'tellHeavy' | 'swing', volume: number): void { this.sfx?.(id, volume); }
+  sfx?: (id: 'tell' | 'tellHeavy' | 'swing' | 'impact', volume: number) => void;
+  protected playSfx(id: 'tell' | 'tellHeavy' | 'swing' | 'impact', volume: number): void { this.sfx?.(id, volume); }
 
   protected dataOf(id: AttackId): AttackData | null {
     switch (id) {
@@ -1518,7 +1528,7 @@ export class EnemyBrain implements WallEnemy, GroupMember {
 
   /** RyonaConfig.Grapple.AnkleChance（設定から取得）。 */
   private get ankleChance(): number {
-    return (this.world as { ankleChance?: number }).ankleChance ?? RyonaConfig.instance.Grapple.AnkleChance;
+    return this.world.ankleChance ?? RyonaConfig.instance.Grapple.AnkleChance;
   }
 
   /** ピンポンの起点。胸を突くタッグ技の風を開始する。 */
@@ -1750,7 +1760,7 @@ export class EnemyBrain implements WallEnemy, GroupMember {
     });
     this.player.lastHitZone = PunchZone.Body;
     this.player.receiveHit(this.state, squeeze, { position: { x: this.pos.x, y: this.pos.y, z: this.pos.z }, brain: this });
-    this.world.log?.('[sfx] impact 0.55');
+    this.playSfx('impact', 0.55);
   }
 
   /** 押さえつけ中の膝蹴り。彼女は掴まれたままなので姿勢は崩れずダメージだけ入る。 */
@@ -1765,7 +1775,7 @@ export class EnemyBrain implements WallEnemy, GroupMember {
     this.player.lastHitZone = PunchZone.Body;
     this.player.receiveHit(this.state, knee, { position: { x: this.pos.x, y: this.pos.y, z: this.pos.z }, brain: this }, C.HeldKneeBellyDamage);
     grapple.kickKnee();
-    this.world.log?.('[sfx] impact 0.85');
+    this.playSfx('impact', 0.85);
     this.world.log?.(`[Pin] knee ${this.name} left=${this.pinKneesLeft} hp=${this.player.state.hp.toFixed(0)}`);
 
     if (this.pinKneesLeft === 0 && grapple.captor === this) {
@@ -1785,7 +1795,7 @@ export class EnemyBrain implements WallEnemy, GroupMember {
     this.player.lastHitZone = zone;
     this.player.receiveHit(this.state, punch, { position: { x: this.pos.x, y: this.pos.y, z: this.pos.z }, brain: this },
       zone === PunchZone.Body ? C.WallSplitPunchBelly * scale : 0);
-    this.world.log?.(`[sfx] impact ${Mathf.clamp01(0.7 + 0.1 * scale).toFixed(2)}`);
+    this.playSfx('impact', Mathf.clamp01(0.7 + 0.1 * scale));
     this.world.log?.(`[WallSplit] punch ${this.name} hp=${this.player.state.hp.toFixed(0)} belly=${this.player.heldBellyDamage.toFixed(0)}`);
   }
 
@@ -1824,13 +1834,16 @@ export class EnemyBrain implements WallEnemy, GroupMember {
   private resolveWallPunchSlot(hold: PlayerGrapple<any>, side: number): { spot: THREE.Vector3; yaw: number } {
     const her = hold.body.position;
     const forward = new THREE.Vector3(Math.sin(hold.body.yaw), 0, Math.cos(hold.body.yaw));
-    const kneeStep = hold.session.splitKick ? 0
-      : Math.max(this.wallQuery?.wallSplitKneeWeight(this) ?? 0, this.wallQuery?.wallSplitFaceStep(this) ?? 0);
-    let gap = Mathf.lerp(C.WallSplitStandGap, C.WallSplitKneeGap, kneeStep);
+    const kneeWeight = hold.session.splitKick ? 0 : (this.wallQuery?.wallSplitKneeWeight(this) ?? 0);
+    const faceStep = hold.session.splitKick ? 0 : (this.wallQuery?.wallSplitFaceStep(this) ?? 0);
+    const kneeStep = Math.max(kneeWeight, faceStep);
+    // 横は膝のときだけ詰める。顔パンで横へ詰めると、振りかぶった前腕がカメラと彼女の顔の間に横たわり、
+    // 3 人がかりで顔が隠れる（実測: アシストが 524 コマ中 33 コマ隠した）。前へは膝・顔のどちらでも踏み込む。
+    let gap = Mathf.lerp(C.WallSplitStandGap, C.WallSplitKneeGap, kneeWeight);
     let depth = Mathf.lerp(C.WallSplitStandFront, C.WallSplitKneeFront, kneeStep);
     const gangSlot = this.wallQuery?.tryGetWallGangSlot(this) ?? null;
     if (gangSlot) {
-      gap = Mathf.lerp(gangSlot.lateral, C.WallSplitKneeGap, kneeStep);
+      gap = Mathf.lerp(gangSlot.lateral, C.WallSplitKneeGap, kneeWeight);
       depth = Mathf.lerp(gangSlot.depth, C.WallSplitKneeFront, kneeStep);
     }
     const spot = her.clone().addScaledVector(new THREE.Vector3(1, 0, 0), side * gap).addScaledVector(forward, depth);

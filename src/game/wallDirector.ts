@@ -5,7 +5,8 @@ import * as THREE from 'three';
 import { CombatConstants as C } from '../core';
 import { Coroutines, Routine } from './coroutines';
 import { SplitStrike, WallStage } from './grappleSession';
-import { GrappleCaptor, PlayerGrapple, ThrowExitSeconds, lerpYaw } from './playerGrapple';
+import { GrappleCaptor, PlayerGrapple, ThrowExitSeconds, WallExitSeconds, lerpYaw } from './playerGrapple';
+import { WallStageSeconds } from './wallSequence';
 import { PunchZone } from './playerStats';
 import { Mathf } from '../unity/math';
 
@@ -97,17 +98,19 @@ export interface WallEnv<B extends WallEnemy> {
 
 enum WallStrikeKind { Belly, Knee, Face, Kick }
 
-const WallExitSeconds = 0.25;
+/** 二体目が来るまでの溜め（Unity の 0.40 秒）。膝が終わってから呼び、一拍おいて歩き出す。 */
 const WallEntranceBeatSeconds = 0.40;
+/** 膝のあとの猶予。Unity の WallPauseSeconds と同じ 1.5 秒（二体目はこの間に歩いて来る）。 */
+export const WallPauseAfterKneesSeconds = C.WallPauseSeconds;
 const WallContactDepth = 0.10;
 /** 投げ捨ての滞空時間（秒）。着地音の待ちに使う。 */
 const ThrowFlightSeconds = 0.62;
 /** 3 人がかりで打撃枠（2 枠）が空くのを待つ最大秒。 */
 const StrikeSlotWaitSeconds = 0.35;
-export const StageSeconds: Partial<Record<WallStage, number>> = {
-  [WallStage.Grab]: 0.22, [WallStage.Rise]: 0.46, [WallStage.Throw]: 0.30, [WallStage.Slam]: 0.13,
-  [WallStage.Lean]: 0.57, [WallStage.Regrip]: 0.28,
-};
+/** 3 人目の持ち場。Unity の 0.70/0.70 では蹴りの足が彼女の腹を突き抜けるので、外側・手前へずらす。 */
+export const WallGangThirdSlot = { lateral: 0.82, depth: 0.78 };
+/** 段階ごとの長さ（秒）。本体は wallSequence.ts の WallStageSeconds（Restrain を含む）。 */
+export const StageSeconds = WallStageSeconds;
 
 export class WallDirector<B extends WallEnemy = WallEnemy> implements WallQuery<B> {
   readonly coroutines = new Coroutines();
@@ -211,7 +214,12 @@ export class WallDirector<B extends WallEnemy = WallEnemy> implements WallQuery<
   /** 3 人がかりでの持ち場。3 人目は画面右の手前の外側、拘束役はその奥へ下がる。アシストは二人がかりの位置のまま（false）。 */
   tryGetWallGangSlot(who: B | null): { lateral: number; depth: number } | null {
     if (!who) return null;
-    if (who === this.s.third) return { lateral: C.WallGangThirdLateral, depth: C.WallGangThirdDepth };
+    if (who === this.s.third) {
+      // 3 人目は彼女の左（+X）。アシストと同じ右側に置くと、待ち位置から歩いて来る間に
+      // カメラと彼女の顔の間を横切る（実測: 猶予 f1120-1124 の 5 コマで顔が隠れた）。
+      // resolveWallPunchSlot は side=-1（彼女の右）を掛けるので、ここでは符号を反転して返す。
+      return { lateral: -WallGangThirdSlot.lateral, depth: WallGangThirdSlot.depth };
+    }
     if (this.s.gangActive && who === this.grapple.captor) return { lateral: C.WallGangCaptorLateral, depth: C.WallGangCaptorDepth };
     return null;
   }
@@ -361,7 +369,8 @@ export class WallDirector<B extends WallEnemy = WallEnemy> implements WallQuery<
   private tickWallTransition(dt: number): void {
     const g = this.grapple, s = this.s;
     const phase = s.stage;
-    const seconds = StageSeconds[phase] ?? 0.52;
+    // tickWallTransition は Restrain までしか走らない（Held 以降は startWallSequence が進める）。
+    const seconds = StageSeconds[phase]!;
     s.advanceStage(dt, seconds);
     const progress = Mathf.smoothStep(0, 1, s.stageProgress);
     if (!this.site) { g.release(); return; }
@@ -619,12 +628,26 @@ export class WallDirector<B extends WallEnemy = WallEnemy> implements WallQuery<
     s.splitPunchesDone = true;
   }
 
-  /** 二人がかりを終える。アシストには退避を指示する。 */
+  /**
+   * 二人がかりを終える。アシストには退避を指示する。
+   * ただし段階進行が続いていて、まだ二人がかりが始まっていないときは、待機中の候補をそのまま残す。
+   * 最終膝（EnemyBrain.doPinKnee）は「膝が終わった」の意味でこれを呼ぶので、ここで候補を捨てると
+   * 直後の呼び出し（CallWallEntrance）が空振りし、猶予の間に別の敵が選び直されて到着が 5 秒遅れる
+   * （実測: 最終膝 f616 で破棄 → f620 call none → f711 に 2.80m の別敵を再選 → f920 到着）。
+   */
   endWallSplit(): void {
     this.splitRoutine = null;
-    this.clearWallEntrance();
     const s = this.s;
     const assist = s.assist, candidate = s.assistCandidate, third = s.third;
+    const splitBegan = s.splitStarted || assist !== null;
+    if (!splitBegan && s.wallSequenceActive && this.grapple.isWallPin) {
+      // 二人がかりはまだ。候補は横で待たせたまま、続く CallWallEntrance で一緒に歩き出させる。
+      third?.releaseWallAssist?.();
+      if (this.grapple.isWallPin) this.grapple.restoreNormalResistance();
+      return;
+    }
+
+    this.clearWallEntrance();
     s.clearSplit();
     third?.releaseWallAssist?.();
     assist?.releaseWallAssist?.();
@@ -694,16 +717,22 @@ export class WallDirector<B extends WallEnemy = WallEnemy> implements WallQuery<
   private *wallSequenceSteps(): Routine {
     const s = this.s;
     // 1〜2. 猶予（連打で逃げる）→ 膝蹴り。膝は拘束役の既存の処理が入れる。終わるまで待つ。
+    // 膝は通知（OnWallKneesFinished）を待つが、通知が飛ばなくても膝の発数で進められるようにする。
+    // タイムアウトはあくまで保険。短くしすぎると 5 発目より先へ進んで Unity の順序を壊す。
+    // 膝の通知（OnWallKneesFinished）を待つが、通知が飛ばなくても膝の発数で進められるようにする。
+    // タイムアウトはあくまで保険。短くしすぎると 5 発目より先へ進んで Unity の順序を壊す。
     const timeout = C.FrontGrappleEscapeSeconds + C.PinKneeCount * C.PinKneeInterval + 4;
     let waited = 0;
-    while (this.wallSequenceAlive && !this.kneesDone && waited < timeout) { waited += this.dt; yield; }
+    while (this.wallSequenceAlive && !this.kneesDone && this.grapple.kneeCount < C.PinKneeCount && waited < timeout) {
+      waited += this.dt;
+      yield;
+    }
     if (!this.wallSequenceAlive) return;
-
-    // 膝が終わったら、待たせていた二体目を呼ぶ。一拍おいて画面外から歩いて来る。
-    this.callWallEntrance();
-
+    // Unity と同じ順番: 膝 → 呼び出し → 猶予 → 二人がかり。膝のあとに呼ぶので、
+    // 二体目が歩いて来る間（1.5 秒）が猶予になり、その間に連打で抜けられる。
+    if (!this.entranceCalled) this.callWallEntrance();
     // 3. 拘束が続く（二体目が歩いて来る間）。
-    yield* this.wallPause(C.WallPauseInputsAfterKnees);
+    yield* this.wallPause(C.WallPauseInputsAfterKnees, WallPauseAfterKneesSeconds);
     if (!this.wallSequenceAlive) return;
 
     // 4〜6. 二人がかりの腹パン → 拘束が続く → 3 人目が参戦。二体目が来なければ飛ばす。
@@ -915,12 +944,12 @@ export class WallDirector<B extends WallEnemy = WallEnemy> implements WallQuery<
   }
 
   /** 段階の間の猶予。脱出に必要な連打数を入れ直し、残り秒を数える。 */
-  private *wallPause(inputs: number): Routine {
+  private *wallPause(inputs: number, seconds: number = C.WallPauseSeconds): Routine {
     const s = this.s;
     this.grapple.resetResistance(inputs);
-    s.limitRemaining = C.WallPauseSeconds;
+    s.limitRemaining = seconds;
     s.wallPauseActive = true;
-    this.log(`[WallSequence] pause ${C.WallPauseSeconds.toFixed(1)}s need=${inputs}`);
+    this.log(`[WallSequence] pause ${seconds.toFixed(1)}s need=${inputs}`);
 
     while (this.wallSequenceAlive && s.limitRemaining > 0) yield;
 

@@ -21,6 +21,8 @@ export interface GrabbedHost {
   /** Time.time */
   readonly now: number;
   readonly held: HeldPunchState;
+  /** 引き起こし直後の短い Dazed 期間だけ true。 */
+  readonly haulHandoffActive: boolean;
   /** もがきの脈（0〜1）をプレビューで直接入れる。0 未満で無効。 */
   readonly strugglePulseOverride: number;
   poseDefaults(): PoseValues;
@@ -82,7 +84,9 @@ export function poseGrabbedDazed(host: GrabbedHost): PoseValues {
 
 export function poseGrabbed(host: GrabbedHost): PoseValues {
   const G = host.grapple;
-  if (G?.haulHandoff) return poseGrabbedDazed(host);
+  // 引き起こし直後は腕を下ろした Dazed を保つが、腹パン/顔パンが入ったら
+  // ダメージ姿勢を優先する（Dazed が毎フレーム上書きすると無反応に見える）。
+  if (host.haulHandoffActive && !host.held.IsHeldBellyPunch && !host.held.IsHeldFacePunch) return poseGrabbedDazed(host);
 
   const pose = host.poseDefaults();
   if (G && G.isHandingOff) return poseHandOff(host, G, pose);
@@ -354,6 +358,15 @@ function poseBack(host: GrabbedHost, G: GrappleView, pose: PoseValues, pull: num
   const hv = host.held;
   const time = host.now;
   const toCamera = host.cameraYawToMe();
+  // カメラ側（画面手前）の腕。カメラが左なら左、右なら右。カメラ指定が無いテストでは左を手前とみなす。
+  const nearLeft = toCamera <= 0;
+  // 手前の前腕だけを「肘を曲げて前へ」送る。x は開きの大きさなので負を渡さない。
+  const reachNearFore = (left: boolean, x: number, y: number, z: number, w: number) => {
+    const fore = left ? pose.ArmLFore : pose.ArmRFore;
+    fore.x = Mathf.lerp(fore.x, Math.abs(x), w);
+    fore.y = Mathf.lerp(fore.y, y, w);
+    fore.z = Mathf.lerp(fore.z, z, w);
+  };
   const comboDangle = hv.HeldComboDangle;
 
   // 羽交い締め。相手の腕が首に回り、上体を後ろへ反らされる。腰は相手側（後ろ）へ引かれ、膝を折って踏ん張る。
@@ -444,6 +457,8 @@ function poseBack(host: GrabbedHost, G: GrappleView, pose: PoseValues, pull: num
     pose.ArmRUpper = lerpV(pose.ArmRUpper, dangleUpper, comboDangle);
     pose.ArmLFore = lerpV(pose.ArmLFore, dangleFore, comboDangle);
     pose.ArmRFore = lerpV(pose.ArmRFore, dangleFore, comboDangle);
+    // グロッキーでも手前の腕はだらりと下ろさず、肘を曲げて胸の前へ残す（Unity の belly / face の画）。
+    reachNearFore(nearLeft, 0.10, -0.55, 0.85, comboDangle);
     pose.FootPitchL = Mathf.lerp(pose.FootPitchL, 28, comboDangle);
     pose.FootPitchR = Mathf.lerp(pose.FootPitchR, 22, comboDangle);
     pose.Grip = Mathf.lerp(pose.Grip, 0.12, comboDangle);
@@ -469,6 +484,8 @@ function poseBack(host: GrabbedHost, G: GrappleView, pose: PoseValues, pull: num
     pose.ArmRUpper = lerpV(pose.ArmRUpper, v3(0.95, 0.28, 0.14), hoist);
     pose.ArmLFore = lerpV(pose.ArmLFore, v3(0.08, -0.86, 0.44), hoist);
     pose.ArmRFore = lerpV(pose.ArmRFore, v3(0.08, -0.86, 0.44), hoist);
+    // 引き起こし晒しでも、手前の腕だけは前に出しておく（垂らしたままだと腿の横にだらりと見える）。
+    reachNearFore(nearLeft, 0.10, -0.50, 0.88, hoist);
     pose.FootPitchL = Mathf.lerp(pose.FootPitchL, 34, hoist);
     pose.FootPitchR = Mathf.lerp(pose.FootPitchR, 28, hoist);
   }
@@ -530,6 +547,9 @@ function poseBack(host: GrabbedHost, G: GrappleView, pose: PoseValues, pull: num
     pose.ArmRUpper.add(v3(0.08 * lift, armLift, -0.18 * lift));
     pose.ArmLFore = lerpV(pose.ArmLFore, v3(-0.28, -0.82, 0.42), lift);
     pose.ArmRFore = lerpV(pose.ArmRFore, v3(-0.28, -0.82, 0.42), lift);
+    // 腹で折れると肩も 1.4 倍回って前腕が腿の横へ回り込む。手前の腕は肩の回転を見越して上へ向け、
+    // 着地した向きが胸の高さの前方になるようにする（他方の腕は羽交い締めのまま変えない）。
+    reachNearFore(nearLeft, 0.10, 0.85, 0.40, fold);
 
     // 腹パンの合間は苦悶しながらも、しゃがみ込む敵と低い拳を下向きに見つめる（天井を仰がない）。
     if (bodyCombo && hv.hasDreadAngles && comboDangle < 0.99) {
@@ -582,6 +602,33 @@ function poseBack(host: GrabbedHost, G: GrappleView, pose: PoseValues, pull: num
     pose.ArmLUpper.y += 0.025 * faceImpulse;
     pose.ArmRUpper.y += 0.025 * faceImpulse;
     pose.Grip = Mathf.lerp(1, 0.20, comboDangle);
+
+    // 殴られた側の腕は、羽交い締めを解かれないまま肘が曲がり、前腕が胸の前へ畳まれる。
+    // 横へ突っ張ったままの腕は体から浮いて見える（2026-11-28）。手首は胸〜顎の高さへ寄せる。
+    // 顔が振れる側と反対の腕を畳む（同じ側だと前腕が顔を隠す）。
+    const fold = Mathf.clamp01(faceImpulse * 1.15);
+    const foldLeft = lateral < 0;
+    if (fold > 0.001) {
+      const up = foldLeft ? pose.ArmLUpper : pose.ArmRUpper;
+      const fore = foldLeft ? pose.ArmLFore : pose.ArmRFore;
+      // 上腕は横から前へ落ち、肘は開いたまま（相手の腕に預けた形は崩さない）。
+      up.x = Mathf.lerp(up.x, 0.22, fold);
+      up.y = Mathf.lerp(up.y, 0.08, fold);
+      up.z = Mathf.lerp(up.z, 0.45, fold);
+      // 前腕を内側へ巻き上げる（x は「外へ」の大きさなので 0 に近づけるほど体側へ寄る）。
+      fore.x = Mathf.lerp(Math.abs(fore.x), 0.05, fold);
+      fore.y = Mathf.lerp(fore.y, 0.90, fold);
+      fore.z = Mathf.lerp(fore.z, 0.20, fold);
+    }
+    // 畳んだ側と反対（画面手前）の腕も前腕を下へ垂らさず、胸の前へ向ける。
+    // 畳んだ側の分岐は上のまま優先し、ここでは触らない（2026-11-28 の修正を壊さない）。
+    if (!(fold > 0.001 && foldLeft === nearLeft)) {
+      // 肘も横ではなく前へ落とす。開き（x）は羽交い締めのままにして、畳んだ腕のテストを壊さない。
+      const up = nearLeft ? pose.ArmLUpper : pose.ArmRUpper;
+      up.y = Mathf.lerp(up.y, 0.06, fold);
+      up.z = Mathf.lerp(up.z, 0.50, fold);
+      reachNearFore(nearLeft, 0.10, -0.55, 0.85, fold);
+    }
 
     // 踏ん張り: 序盤は相手を見つめて怯え、打数が進むほど首が据わらなくなり傾く。
     // グロッキー中の通常顔パンでは、弾かれたあと警戒姿勢に戻らずすぐグロッキーへ落とす。
@@ -667,6 +714,10 @@ function posePin(host: GrabbedHost, G: GrappleView | null, pose: PoseValues, pul
     pose.FootR.add(v3(0, 0.085, -0.075).multiplyScalar(knee));
     // 胸にも前傾が配られるので、その分も首で打ち消して顔を前に残す。
     pose.HeadPitch = Mathf.lerp(pose.HeadPitch, -67, fold);
+    // 膝の間、拘束役の頭・肩が正面に入る。顔をカメラ側へ少し振って、
+    // 後頭部だけでなく目・頬が読める角度を残す（歩幅の向きは変えない）。
+    const toCam = host.cameraYawToMe();
+    pose.HeadYaw = Mathf.lerp(pose.HeadYaw, Mathf.clamp(toCam * 0.6, -30, 30), fold * 0.8);
   }
 
   // 二人目に右手首を掴まれて「えっ？（なにするの？）」と、掴んだ相手へ振り向く。
@@ -735,8 +786,8 @@ function posePin(host: GrabbedHost, G: GrappleView | null, pose: PoseValues, pul
     const impact = hv.HeldBellyPunchImpact;
     pose.TorsoPitch = Mathf.lerp(pose.TorsoPitch, (32 + 6 * fatigue) * impact, fold);
     // 胴の前傾を首で打ち消し、腹で折れても顔は前に残す（前髪で顔が隠れない）。
-    // 締めの impact=1.7 だと -79° まで反って天井を向くので、通常の腹パンと同じ -64° で止める。
-    const splitHeadPitch = Math.max(-64, (-52 - 4 * fatigue) * Mathf.lerp(1, impact, 0.6));
+    // 締めの impact=1.7 だと -98° まで反って天井を向くので -78° で止める。折れても目・鼻がカメラ側に残る上限（実測）。
+    const splitHeadPitch = Math.max(-78, (-62 - 4 * fatigue) * Mathf.lerp(1, impact, 0.6));
     pose.HeadPitch = Mathf.lerp(pose.HeadPitch, splitHeadPitch, fold);
     pose.HeadYaw += side * 10 * impact * fold;
     pose.TorsoRoll += side * 6 * impact * fold;
@@ -781,6 +832,13 @@ function posePin(host: GrabbedHost, G: GrappleView | null, pose: PoseValues, pul
     // 顔を殴られて足がもつれる（膝が少し沈み、腰が殴られた側と反対へ流れる）。
     pose.HipsOffset.y -= 0.05 * faceHit;
     pose.HipsOffset.x += faceSide * 0.05 * faceHit;
+  }
+
+  // 3 人がかりの顔パン中だけ、頭がカメラから 42° を超えて背かないようにする（普段は自然に垂れる）。
+  // 上体の TorsoYaw を差し引いて頭の合計で制限。42° は腹パンの折れを足しても 60° 未満に収まる値（実測）。
+  if (groggy > 0.001 && faceHit > 0.001) {
+    const camYaw = host.cameraYawToMe();
+    pose.HeadYaw = Mathf.clamp(pose.HeadYaw, camYaw - 42 - pose.TorsoYaw, camYaw + 42 - pose.TorsoYaw);
   }
 
   // 構えの足の位置から始める。Rest（T ポーズ）のままだと脚が伸びきって爪先立ちになり、「踏ん張り」ではなく「吊られている」画になる。

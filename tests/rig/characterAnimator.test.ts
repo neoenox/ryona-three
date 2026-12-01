@@ -38,76 +38,94 @@ function step(h: H, seconds: number, hook?: () => void) {
 
 const closeV = (a: THREE.Vector3, b: THREE.Vector3, d: number) => expect(a.distanceTo(b)).toBeLessThan(d);
 
-describe('CharacterAnimator: 立ち（ファイティングスタンス）', () => {
-  test('生成した直後から T ポーズではなく構えの姿勢になる', () => {
+describe('CharacterAnimator: 立ち（自然体の立ち姿）', () => {
+  test('生成した直後から T ポーズではなく自然体の立ち姿になる', () => {
     const rest = buildSkeleton().rig.LHand!.position;
     const { sk } = setup();
     expect(distance(sk.rig.LHand!.position, rest)).toBeGreaterThan(0.3);
   });
+  test('描画側がボーンをリセットしても、歩き↔アイドルの切り替えで T ポーズへ寄らない', () => {
+    const sk0 = buildSkeleton();
+    const restL = sk0.rig.LHand!.position;
+    const restR = sk0.rig.RHand!.position;
+    const h = setup();
+    const distances: number[] = [];
+    for (let i = 0; i < 12; i++) {
+      h.stats.isMoving = i % 2 === 0;
+      // gameMain が lateUpdate の直前に resetNormalizedPose() するのと同じ順序。
+      h.sk.rig.resetPose();
+      step(h, DT);
+      distances.push(distance(h.sk.rig.LHand!.position, restL), distance(h.sk.rig.RHand!.position, restR));
+    }
+    expect(Math.min(...distances)).toBeGreaterThan(0.25);
+  });
 
-  test('足は右が半歩前・左が後ろ（Stance.FootL / FootR）。IK で狙いの位置へ着く', () => {
+  test('右足を半歩前、左足を半歩後ろに置く。IK で狙いの位置へ着く', () => {
     const h = setup();
     step(h, 0.5);
     const r = h.sk.rig;
-    closeV(r.LFoot!.position, r.root.transformPoint(add(r.RestFootL, Stance.FootL)), 4e-3);
-    closeV(r.RFoot!.position, r.root.transformPoint(add(r.RestFootR, Stance.FootR)), 4e-3);
-    expect(r.RFoot!.position.z).toBeGreaterThan(r.LFoot!.position.z + 0.2);
+    closeV(r.LFoot!.position, r.root.transformPoint(add(r.RestFootL, v3(-0.04, 0, -0.10))), 4e-3);
+    closeV(r.RFoot!.position, r.root.transformPoint(add(r.RestFootR, v3(0.04, 0, 0.08))), 4e-3);
+    const lf = r.root.inverseTransformPoint(r.LFoot!.position);
+    const rf = r.root.inverseTransformPoint(r.RFoot!.position);
+    expect(rf.x - lf.x).toBeGreaterThan(0.15); // 腰幅（ローカルの −X が左）
+    expect(rf.z - lf.z).toBeGreaterThan(0.1); // 右足が前、左足が後ろ
   });
 
-  test('腰は構えの分（−0.085）沈む。呼吸で細かく上下する', () => {
+  test('腰は戦う姿勢の分（−0.04）だけ沈む。呼吸で細かく上下する', () => {
     const h = setup();
     const restY = h.sk.rig.RestHips.y;
     const ys: number[] = [];
     for (let i = 0; i < 90; i++) { step(h, DT); ys.push(h.sk.rig.Hips!.position.y - restY); }
-    for (const y of ys) expect(y).toBeGreaterThan(-0.085 - 0.02);
-    for (const y of ys) expect(y).toBeLessThan(-0.085 + 0.02);
+    for (const y of ys) expect(y).toBeGreaterThan(-0.04 - 0.02);
+    for (const y of ys) expect(y).toBeLessThan(-0.04 + 0.02);
     expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(0.002); // 止まって見えない
   });
 
-  test('構えの腕: 前の手（右）は胸〜顎の高さで前へ差し出し、後ろの手（左）は顎の横へ引く', () => {
-    // 以前は両拳がおへその前で寄り、後ろの手のほうが前に出ていた（サンドボックスで「不自然」、2026-11-26）。
-    // 右足・右手・右肩が前（ゲームのカメラ側へ体を開く。左を前にすると背中が映った）。
+  test('自然体の腕: 両手は体の横で腰の高さに垂れ、前に差し出した拳はない', () => {
+    // ファイティングスタンス（拳を胸〜顎の高さで前へ）から、力を抜いた立ち姿へ変更（ユーザー意見 2026-11-27）。
     const h = setup();
     step(h, 0.3);
     const r = h.sk.rig;
     const local = (p: THREE.Vector3) => h.anim.model.inverseTransformPoint(p);
-    const hips = local(r.Hips!.position), head = local(r.Head!.position);
-    const lh = local(r.LHand!.position), rh = local(r.RHand!.position);
-    // 高さ: 腰より十分上（胸〜顎）で、頭より下
-    for (const hand of [lh, rh]) {
-      expect(hand.y).toBeGreaterThan(hips.y + 0.22);
-      expect(hand.y).toBeLessThan(head.y);
+    const hips = local(r.Hips!.position);
+    for (const hand of [local(r.LHand!.position), local(r.RHand!.position)]) {
+      // 高さは腰の近く、前後はほぼ同じ。横は体から離す（腿へ食い込まない）。
+      expect(hand.y).toBeLessThan(hips.y + 0.05);
+      expect(hand.y).toBeGreaterThan(hips.y - 0.20);
+      expect(Math.abs(hand.z - hips.z)).toBeLessThan(0.15);
     }
-    // 前の手が後ろの手より前に出ている（右足前の構えと同じ向き）
-    expect(rh.z).toBeGreaterThan(lh.z + 0.15);
-    expect(rh.z - hips.z).toBeGreaterThan(0.2);
-    // 後ろの手は肘を締めて体の近く（前へ伸ばさない）
-    expect(lh.z - hips.z).toBeLessThan(0.15);
-    // 肘は下を向く（上腕は下向き）
-    expect(h.anim.DebugArmLUpper.y).toBeLessThan(-0.6);
-    expect(h.anim.DebugArmRUpper.y).toBeLessThan(-0.6);
+    expect(hips.x - local(r.LHand!.position).x).toBeGreaterThan(0.10);
+    expect(local(r.RHand!.position).x - hips.x).toBeGreaterThan(0.10);
+    // 上腕・前腕とも下向き（構えのように前腕が立たない）
+    expect(h.anim.DebugArmLUpper.y).toBeLessThan(-0.85);
+    expect(h.anim.DebugArmRUpper.y).toBeLessThan(-0.85);
+    expect(h.anim.DebugArmLFore.y).toBeLessThan(-0.85);
+    expect(h.anim.DebugArmRFore.y).toBeLessThan(-0.85);
   });
 
-  test('体が回っていても、腕の「外へ」が体に付いてくる（ワールドの向きで覚えない）', () => {
+  test('体が回っていても、垂れた腕の「外へ」が体に付いてくる（ワールドの向きで覚えない）', () => {
     const h = setup();
     h.sk.root.quaternion.copy(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI / 2));
     h.sk.root.updateMatrixWorld(true);
     step(h, 0.3);
-    // 体を 90° 回しても、前の手は体の前（ローカル +Z）に残る。ワールドの向きで覚えると横へずれる。
+    // 体を 90° 回しても、手は体の横（ローカル ±X）に残る。ワールドの向きで覚えると前後へずれる。
     const r = h.sk.rig;
     const local = (p: THREE.Vector3) => h.anim.model.inverseTransformPoint(p);
-    expect(local(r.RHand!.position).z - local(r.Hips!.position).z).toBeGreaterThan(0.2);
+    const hips = local(r.Hips!.position);
+    expect(hips.x - local(r.LHand!.position).x).toBeGreaterThan(0.10);
+    expect(local(r.RHand!.position).x - hips.x).toBeGreaterThan(0.10);
+    expect(Math.abs(local(r.RHand!.position).z - hips.z)).toBeLessThan(0.15);
   });
 
-  test('体幹は半身（TorsoYaw −22 度で右肩が前）。振りほどいた直後は両手で突き放す', () => {
-    // 足（右足前）と肩の前後をそろえる。移植元は左足前なのに右肩が前で、上下が逆向きにねじれていた。
+  test('体幹は少し半身。振りほどいた直後は両手で突き放す', () => {
     const h = setup();
     step(h, 0.3);
-    expect(h.anim.DebugTorsoYaw).toBeLessThan(-17);
-    expect(h.anim.DebugTorsoYaw).toBeGreaterThan(-27);
+    expect(Math.abs(h.anim.DebugTorsoYaw + 12)).toBeLessThan(2); // 構えの半身（−12°）± 呼吸
     const r = h.sk.rig;
     const local = (p: THREE.Vector3) => h.anim.model.inverseTransformPoint(p);
-    expect(local(r.RUpperArm!.position).z).toBeGreaterThan(local(r.LUpperArm!.position).z + 0.05); // 右肩が前
+    const shoulderGap = local(r.RUpperArm!.position).z - local(r.LUpperArm!.position).z;
+    expect(Math.abs(shoulderGap)).toBeGreaterThan(0.03); // 半身の分、肩も前後する
 
     // 突き放し: 拘束が解けた（escaped）瞬間に腕が前へ出る
     const escaped = new Signal();
@@ -122,7 +140,7 @@ describe('CharacterAnimator: 立ち（ファイティングスタンス）', () 
     step(h2, 0.12);
     expect(h2.anim.DebugArmLUpper.z).toBeGreaterThan(before + 0.2);
     step(h2, 0.5);
-    expect(h2.anim.DebugArmLUpper.z).toBeLessThan(before + 0.1); // 構えへ戻る
+    expect(h2.anim.DebugArmLUpper.z).toBeLessThan(before + 0.1); // 自然体へ戻る
   });
 });
 
@@ -445,7 +463,7 @@ describe('CharacterAnimator: ガード・壁の反り・押し返し', () => {
     const z0 = h.sk.rig.Hips!.position.z;
     wall = 1;
     step(h, 0.1);
-    expect(h.sk.rig.Hips!.position.y).toBeLessThan(y0 - 0.015); // −0.12 は構え −0.085 より 3.5cm 深い
+    expect(h.sk.rig.Hips!.position.y).toBeLessThan(y0 - 0.015); // −0.12 は自然体の立ち（−0.06）より 6cm 深い
     expect(h.sk.rig.Hips!.position.z).toBeLessThan(z0 - 0.04); // 壁（後ろ）へ寄る
     expect(h.anim.DebugTorsoPitch).toBeCloseTo(-3, 0);
     expect(h.anim.DebugHeadPitch).toBeCloseTo(9, 0);
@@ -491,15 +509,15 @@ describe('CharacterAnimator: ガード・壁の反り・押し返し', () => {
     expect(z0 - z1).toBeCloseTo(0.2, 2);
   });
 
-  test('向きの変換と腕の追従は、体幹のひねりに合わせて回る', () => {
+  test('垂れた腕も体に付いて回る（自然体の前腕の向き）', () => {
     const h = setup();
     step(h, 0.3);
     const yaw = h.anim.DebugTorsoYaw;
-    expect(yaw).toBeLessThan(0); // 半身（右肩が前）
+    expect(Math.abs(yaw + 12)).toBeLessThan(2); // 構えの半身（−12°）
     const dirL = h.anim.DebugArmLFore;
-    // 体幹がひねると、前腕の向きも同じ向きへ回る（肩の面）
+    // 体幹のわずかなひねりに合わせて、前腕の向きも肩の面だけ回る
     const flat = normalized(v3(dirL.x, 0, dirL.z));
     const ang = Math.atan2(flat.x, flat.z) * 180 / Math.PI;
-    expect(Math.abs(ang)).toBeGreaterThan(8);
+    expect(Math.abs(ang)).toBeGreaterThan(8); // 体の横へ開いた前腕（自然体の開き）
   });
 });
