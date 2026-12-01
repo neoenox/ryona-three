@@ -834,6 +834,13 @@ function posePin(host: GrabbedHost, G: GrappleView | null, pose: PoseValues, pul
     pose.HipsOffset.x += faceSide * 0.05 * faceHit;
   }
 
+  // 3 人がかりの顔パン中だけ、頭がカメラから 42° を超えて背かないようにする（普段は自然に垂れる）。
+  // 上体の TorsoYaw を差し引いて頭の合計で制限。42° は腹パンの折れを足しても 60° 未満に収まる値（実測）。
+  if (groggy > 0.001 && faceHit > 0.001) {
+    const camYaw = host.cameraYawToMe();
+    pose.HeadYaw = Mathf.clamp(pose.HeadYaw, camYaw - 42 - pose.TorsoYaw, camYaw + 42 - pose.TorsoYaw);
+  }
+
   // 構えの足の位置から始める。Rest（T ポーズ）のままだと脚が伸びきって爪先立ちになり、「踏ん張り」ではなく「吊られている」画になる。
   addStanceFeet(pose);
 
