@@ -1414,11 +1414,12 @@ export class CharacterAnimator implements GrabbedHost {
 
     // 前へ崩れる（腹を殴られた）: 膝が抜けて前へ倒れ、うつ伏せになる。
     if (this._downForward) {
-      // 振付: 膝が抜けて腰が落ちる（速い）→ 上体が前へ倒れ込む → 手をついて受け身 → 着地して脱力。
-      // 垂直に沈んでから倒れるのではなく、最初から前方への倒れ込みを伴うのが自然な崩れ方。
-      const drop = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.0, 0.42, rise));
+      // 振付: 前方への回転が主役。最初から上体が前へ傾き、回転と一緒に腰が下りる。
+      // 腰の落下を回転より先に終わらせると「深くしゃがんでから倒れる」ズッコケに見えるので、
+      // drop は lay と同じ窓で進め、途中は「傾いた高い体」にする。
+      const drop = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.10, 0.82, rise));
       // 体が前へ倒れる（0 → 92° でうつ伏せ）
-      const lay = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.08, 0.72, rise));
+      const lay = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.04, 0.72, rise));
       // 受け身（手が床へ向かう）→ 着地で脱力
       const brace = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.18, 0.70, rise));
       const settleDown = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.70, 1.0, rise));
@@ -1434,7 +1435,7 @@ export class CharacterAnimator implements GrabbedHost {
       // 上体は腹を庇って折れ、着地してから脱力する。
       // 倒れ始めは上体が先に前へ倒れる（膝が抜けても胴が垂直だと「沈む」ように見える）。
       // 前半で強めに倒し、寝そべるにつれ平躺へ戻す。
-      const tipFwd = Math.sin(Mathf.clamp01(rise / 0.62) * Math.PI) * 24;
+      const tipFwd = Math.sin(Mathf.clamp01(rise / 0.5) * Math.PI) * 34;
       pose.TorsoPitch = Mathf.lerp(12, 2, lay) + tipFwd;
       pose.TorsoRoll = 4 * lay;
       pose.HeadPitch = Mathf.lerp(10, 4, lay);
