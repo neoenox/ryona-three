@@ -1414,10 +1414,14 @@ export class CharacterAnimator implements GrabbedHost {
 
     // 前へ崩れる（腹を殴られた）: 膝が抜けて前へ倒れ、うつ伏せになる。
     if (this._downForward) {
-      // 腰が落ちる（膝が抜ける）
-      const drop = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.02, 0.66, rise));
+      // 振付: 膝が抜けて腰が落ちる（速い）→ 上体が前へ倒れ込む → 手をついて受け身 → 着地して脱力。
+      // 垂直に沈んでから倒れるのではなく、最初から前方への倒れ込みを伴うのが自然な崩れ方。
+      const drop = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.0, 0.42, rise));
       // 体が前へ倒れる（0 → 92° でうつ伏せ）
-      const lay = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.16, 0.78, rise));
+      const lay = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.08, 0.72, rise));
+      // 受け身（手が床へ向かう）→ 着地で脱力
+      const brace = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.18, 0.70, rise));
+      const settleDown = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.70, 1.0, rise));
 
       const lieY = 0.115 - R.RestHips.y;
       pose.HipsOffset.y = Mathf.lerp(0, lieY, drop);
@@ -1435,8 +1439,9 @@ export class CharacterAnimator implements GrabbedHost {
       pose.TorsoRoll = 4 * lay;
       pose.HeadPitch = Mathf.lerp(10, 4, lay);
       // 顔は横へ逃がす（伏せたまま正面を向くと前髪が顔を覆う）
-      pose.HeadYaw = Mathf.lerp(0, 96, lay);
-      pose.HeadRoll = Mathf.lerp(0, -30, lay);
+      // 顔は倒れている間は進行方向（床）を見たまま。着地してから横へ逃がすのが自然。
+      pose.HeadYaw = Mathf.lerp(0, 96, settleDown);
+      pose.HeadRoll = Mathf.lerp(0, -30, settleDown);
 
       // 膝から落ちる。落ちきる前に脚を伸ばして、うつ伏せで真っ直ぐにする。
       const knees = Math.sin(Mathf.clamp01(rise / 0.72) * Math.PI);
@@ -1465,12 +1470,8 @@ export class CharacterAnimator implements GrabbedHost {
       pose.ArmRUpper = lerpV(Stance.ArmRUpper, this.DownArmRUpper, drop);
       pose.ArmRFore = lerpV(Stance.ArmRFore, this.DownArmRFore, drop);
 
-      const hold = Math.sin(Mathf.clamp01(rise / 0.58) * Math.PI);
-      pose.ArmLUpper.add(v3(-0.30 * hold, -0.10 * hold, 0.44 * hold));
-      pose.ArmRUpper.add(v3(0.30 * hold, -0.10 * hold, 0.44 * hold));
-
       // 参考のうつ伏せ: 片腕は頭の先へ伸ばし、もう片方は肘を張って手を顔の横へ。
-      const spread = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.55, 1, rise));
+      const spread = settleDown;
       pose.ArmLUpper = lerpV(pose.ArmLUpper, v3(0.22, 0.95, 0.05), spread); // 左腕は頭の先へ伸ばす
       pose.ArmLFore = lerpV(pose.ArmLFore, v3(0.10, 0.95, 0.05), spread);
       pose.ArmRUpper = lerpV(pose.ArmRUpper, v3(-0.88, 0.30, -0.06), spread); // 右は肘を張る
@@ -2277,11 +2278,11 @@ export class CharacterAnimator implements GrabbedHost {
       upperR = slerpV(normalized(sub(R.RLowerArm!.position, R.RUpperArm!.position)), upperR, reach);
       foreR = slerpV(normalized(sub(R.RHand!.position, R.RLowerArm!.position)), foreR, reach);
 
-      // 着地で手をつく。倒れる途中は腕が浮き（受け身を取ろうと前へ出る）、床に着いた瞬間に叩きつけられ、わずかに跳ねてから落ち着く。
-      const fallRise = Mathf.clamp01(this._stateTime / Math.max(0.05, this._downFallSeconds));
+      // 受け身: 倒れる途中、手は床へ向かって前へ出る（上へは浮かない）。
+      // 着地の瞬間にわずかに跳ねてから落ち着く。
       const sinceLand = this.downSinceLanding();
-      let handLift = 0.45 * Math.sin(Mathf.clamp01((fallRise - 0.30) / 0.50) * Math.PI);
-      if (sinceLand >= 0) handLift += 0.22 * Math.max(0, Math.sin(sinceLand * 17)) * Math.exp(-sinceLand * 9);
+      let handLift = 0;
+      if (sinceLand >= 0) handLift += 0.16 * Math.max(0, Math.sin(sinceLand * 17)) * Math.exp(-sinceLand * 9);
       if (handLift > 0.001) {
         upperL = normalized(add(upperL, mul(up, handLift)));
         upperR = normalized(add(upperR, mul(up, handLift)));
