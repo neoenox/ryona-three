@@ -247,6 +247,7 @@ export class CharacterAnimator implements GrabbedHost {
   private _downForward = false;
   private _groundRolled = false;
   private _downEndLay = -92;
+  private _proneToeBlend = 0;
   private _airBlend = 0;
   private _downLandedAt = -1;
   private _downLandRaised = false;
@@ -1430,8 +1431,8 @@ export class CharacterAnimator implements GrabbedHost {
       pose.TorsoRoll = 4 * lay;
       pose.HeadPitch = Mathf.lerp(10, -2, lay);
       // 顔は横へ逃がす（伏せたまま正面を向くと前髪が顔を覆う）
-      pose.HeadYaw = Mathf.lerp(0, 52, lay);
-      pose.HeadRoll = Mathf.lerp(0, -8, lay);
+      pose.HeadYaw = Mathf.lerp(0, 76, lay);
+      pose.HeadRoll = Mathf.lerp(0, -13, lay);
 
       // 膝から落ちる。落ちきる前に脚を伸ばして、うつ伏せで真っ直ぐにする。
       const knees = Math.sin(Mathf.clamp01(rise / 0.72) * Math.PI);
@@ -1442,6 +1443,10 @@ export class CharacterAnimator implements GrabbedHost {
       // 足首が床へ下りず脛が上を向いて浮く（実測: 膝 y 0.045 に対し足首 y 0.127）。
       pose.FootL.z += 0.04 * lay;
       pose.FootR.z += 0.03 * lay;
+      // 右脚は膝を折り曲げる（参考のうつ伏せ: 片脚は真っ直ぐ、片脚は膝を折って崩れる）。
+      // 足を大きく前へ引くと膝が折れて脛が床に沿って折りたたまれる。
+      pose.FootR.z += 0.22 * lay;
+      pose.FootR.x += 0.05 * lay;
       // 足首の目標を床へ下ろす。rest の足首は立ち姿勢の高さ（床+0.1 程度）なので、
       // そのまま寝かせると足先全体が床から浮いて見える。
       pose.FootL.y -= 0.06 * lay;
@@ -2173,7 +2178,12 @@ export class CharacterAnimator implements GrabbedHost {
     // うつ伏せ（前へ崩れる）だけは、体を回した後に脚を解き直す。LayBody は脚の IK より後に来るので、解いた脚ごと回すと脚が宙を向く。
     if (this._downForward && inDown && needLegSolve && pose.LayAngle > 1) {
       R.solveLeg(true, M.transformPoint(pose.FootL), poleNow);
-      R.solveLeg(false, M.transformPoint(pose.FootR), poleNow);
+      // 右脚は膝を折り曲げるので、ポールを外側へ回す。下向きポールのまま脚を畳むと
+      // 膝が床へ埋没する（実測 y -0.178）。横へ折れれば膝は床に乗ったまま脛が畳まれる。
+      const bt = Mathf.clamp01(pose.LayAngle / 92);
+      const worldRight = normalized(cross(M.forward, Vec.up()));
+      const poleR = lerpV(poleNow, add(add(M.position, mul(worldRight, 1.5)), mul(Vec.up(), -0.3)), bt);
+      R.solveLeg(false, M.transformPoint(pose.FootR), poleR);
     }
 
     // うつ伏せ系の腕は、体を回した後に**世界の向き**で置き直す。回す前に「上」で組むと、体が起きるにつれて腕が上を向き、バンザイで起き上がる。
@@ -2214,10 +2224,12 @@ export class CharacterAnimator implements GrabbedHost {
     if (pose.FootPitchR > 0.01) R.raiseHeel(false, pose.FootPitchR, pole);
     // うつ伏せではつま先を伸ばす（足の甲を床へ向ける）。伸ばさないと足が脛に垂直なままで
     // つま先が床へ突き刺さる。raiseHeel だと脚 IK を解き直して膝が浮くので、足首だけ回す。
-    if (this._downForward && inDown && pose.LayAngle > 1) {
-      const t = Mathf.clamp01(pose.LayAngle / 92);
-      R.pitchFoot(true, 55 * t);
-      R.pitchFoot(false, 55 * t);
+    const toeTarget = this._downForward && inDown && pose.LayAngle > 1 ? Mathf.clamp01(pose.LayAngle / 92) : 0;
+    // 時間で平滑化する。直接 LayAngle に追随すると起き上がりの切り替わりで足先が跳ね上がる。
+    this._proneToeBlend = Mathf.moveTowards(this._proneToeBlend, toeTarget, this.deltaTime * 2.5);
+    if (this._proneToeBlend > 0.001) {
+      R.pitchFoot(true, 55 * this._proneToeBlend);
+      R.pitchFoot(false, 55 * this._proneToeBlend);
     }
     R.storeAppliedPose();
   }
