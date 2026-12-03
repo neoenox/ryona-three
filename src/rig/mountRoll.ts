@@ -441,6 +441,6 @@ function aimMountHand(R: ProceduralRig, left: boolean, outside: THREE.Vector3, t
   // 彼女は床に寝ている。極を床の下（-up）に置くと、肘が床を突き抜ける向きに解けて腕が反転する。肘は横へ出し、床すれすれに置く。
   const pole = shoulder.position.addScaledVector(outside, 0.34).addScaledVector(towardHead, -0.24).addScaledVector(Vec.up(), 0.02);
   ProceduralRig.solveTwoBone(shoulder, elbow, hand, lerpV(hand.position, goal, weight), pole);
-  // ガード中は手の甲を外側へ。0 のままだと掌が内側を向き、拳を握った手が内反りに見える。
-  R.setArm(left, sub(elbow.position, shoulder.position), sub(hand.position, elbow.position), left ? -90 : 90);
+  // 手首のひねりは入れない。±90° をかけると手首が大きく折れて捻じれて見える（実機キャプチャで比較確認）。
+  R.setArm(left, sub(elbow.position, shoulder.position), sub(hand.position, elbow.position), 0);
 }
