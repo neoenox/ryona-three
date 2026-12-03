@@ -173,6 +173,9 @@ export function solveLegIK(joints: EnemyJoints, pose: PoseTarget, state: EnemyPo
     world.x -= hipOffsetX;
     const hipPos = hip.getWorldPosition(new THREE.Vector3());
     const target = hipPos.clone().add(world);
+    // 床の貫通を防ぐ。歩幅や腰の落としで脚が伸びきると足首が床下へ潜る（実測 -0.09m）。
+    // 足首の関節は足裏より 0.01h ほど上にあるので、そのぶんを残して clamp する。
+    target.y = Math.max(target.y, 0.016);
     const pole = hipPos.clone().add(new THREE.Vector3(s * 0.5, 0.15, c * 0.5));
     const a = upperLen, b = lowerLen;
     const to = target.clone().sub(hipPos);
@@ -184,20 +187,58 @@ export function solveLegIK(joints: EnemyJoints, pose: PoseTarget, state: EnemyPo
     if (poleDir.lengthSq() < 1e-8) poleDir.set(0, 0, 1);
     poleDir.normalize();
     const axis = new THREE.Vector3().crossVectors(dir, poleDir).normalize();
-    const kneeDir = dir.clone().applyAxisAngle(axis, -bend);
+
+    // 正しい2骨IK: 太腿（hip）を thighDir へ向け、膝は残りの角度だけ折る。
+    // 従来は hip を回さず膝だけで解こうとしていたため、股関節が FK のままでは
+    // 足首が目標へ届かず、床を貫通したり浮いたりしていた（実測 ankle y = -0.09）。
+    // hips から上は yaw 回転だけなので、yaw 済みのこのフレームで方向を扱えば
+    // ローカル minimal-arc 回転として正しく合成できる。
+    const unrot = new THREE.Vector3(dir.x * c - dir.z * s, dir.y, dir.x * s + dir.z * c);
+    const axisLocal = new THREE.Vector3(axis.x * c - axis.z * s, axis.y, axis.x * s + axis.z * c);
+    const dirL = unrot.normalize();
+    const axL = axisLocal.normalize();
+    const thighDirL = dirL.clone().applyAxisAngle(axL, -bend).normalize();
+    const down = new THREE.Vector3(0, -1, 0);
+    const q1 = new THREE.Quaternion().setFromUnitVectors(down, thighDirL);
+    hip.quaternion.copy(q1);
+    // 膝位置を world で求め、脛が指すべき方向を計算する
+    const kneePosW = hipPos.clone().addScaledVector(new THREE.Vector3(
+      thighDirL.x * c + thighDirL.z * s, thighDirL.y, -thighDirL.x * s + thighDirL.z * c), a);
+    const shinDirW = target.clone().sub(kneePosW).normalize();
+    const shinDirL = new THREE.Vector3(shinDirW.x * c - shinDirW.z * s, shinDirW.y, shinDirW.x * s + shinDirW.z * c);
+    const shinInKnee = shinDirL.clone().applyQuaternion(q1.clone().invert());
+    knee.quaternion.setFromUnitVectors(down, shinInKnee.normalize());
     knee.position.set(0, -a, 0);
-    // kneeDir は上の式でワールド（敵の向き rootWorldYaw ぶん回した値）。knee.quaternion は敵の局所なので、回した分を戻す。
-    // （戻さないと、敵が向きを変えるたびに脚の向きが振り回される。親が回っていない向き 0 では従来と同じ。）
-    const kneeLocal = new THREE.Vector3(kneeDir.x * c - kneeDir.z * s, kneeDir.y, kneeDir.x * s + kneeDir.z * c);
-    knee.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), kneeLocal.normalize());
+
     ankle.position.set(0, -b, 0);
     // 足首の关节。脛の傾きを打ち消して足裏を床へ水平に保ち、歩行の底屈/背屈（pose.FootPitch*）を載せる。
-    // 補正は脛（kneeLocal、敵ローカル）の前傾きから直接求める。脚全体の傾きで近似すると膝が曲がるほど誤差が出て、
-    // 接地中でも爪先が 30〜50° 下を向く（実測）。
-    const shinTilt = Math.asin(Math.max(-1, Math.min(1, kneeLocal.z))) * 180 / Math.PI;
-    const footPitch = right ? pose.FootPitchR : pose.FootPitchL;
-    ankle.rotation.set((shinTilt + footPitch) * Math.PI / 180, 0, 0);
-    void kneeDir;
+    // 足裏の床合わせをワールド空間で厳密に求める。
+    // 脛の傾き方向は歩行方向に依存し膝ローカルの x 軸とは一致しないため、
+    // チェーンの合成回転から足の前方向のワールド傾きを取り、水平へ戻す回転を共役でローカルへ写す。
+    const hipsQ = joints.hips.getWorldQuaternion(new THREE.Quaternion());
+    const chainQ = hipsQ.clone().multiply(q1).multiply(knee.quaternion);
+    const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(chainQ);
+    const flatLen2 = Math.hypot(fwd.x, fwd.z);
+    const footPitchDeg = right ? pose.FootPitchR : pose.FootPitchL;
+    if (flatLen2 > 1e-4) {
+      const fwdFlat = new THREE.Vector3(fwd.x / flatLen2, 0, fwd.z / flatLen2);
+      // 水平へ戻す回転 + 歩行周期の底屈/背屈（爪先を上下へ追加で振る）
+      const gait = -footPitchDeg * Math.PI / 180;
+      const axis = new THREE.Vector3().crossVectors(fwd, fwdFlat);
+      let angle = Math.acos(Math.max(-1, Math.min(1, fwd.dot(fwdFlat))));
+      if (axis.lengthSq() < 1e-8) axis.set(1, 0, 0); else axis.normalize();
+      const qc = new THREE.Quaternion().setFromAxisAngle(axis, angle);
+      // 底屈/背屈は水平化のあと、足の横軸まわりに追加する
+      const sideAxis = new THREE.Vector3().crossVectors(fwdFlat, new THREE.Vector3(0, 1, 0)).normalize();
+      const qg = new THREE.Quaternion().setFromAxisAngle(sideAxis, gait);
+      const corr = qg.multiply(qc);
+      const chainInv = chainQ.clone().invert();
+      const local = chainInv.clone().multiply(corr).multiply(chainQ);
+      ankle.quaternion.copy(local);
+    } else {
+      ankle.rotation.set(0, 0, 0);
+    }
+    void 0;
   };
   solve(joints.hipR, joints.kneeR, joints.ankleR, pose.legTargetR, state.hipsX, true);
   solve(joints.hipL, joints.kneeL, joints.ankleL, pose.legTargetL, state.hipsX, false);
