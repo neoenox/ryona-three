@@ -2181,7 +2181,7 @@ export class CharacterAnimator implements GrabbedHost {
       // 右脚は膝を折り曲げるので、ポールを外側へ回す。下向きポールのまま脚を畳むと
       // 膝が床へ埋没する（実測 y -0.178）。横へ折れれば膝は床に乗ったまま脛が畳まれる。
       const bt = Mathf.clamp01(pose.LayAngle / 92);
-      const worldRight = normalized(cross(M.forward, Vec.up()));
+      const worldRight = normalized(cross(Vec.up(), M.forward));
       const poleR = lerpV(poleNow, add(add(M.position, mul(worldRight, 1.5)), mul(Vec.up(), -0.3)), bt);
       R.solveLeg(false, M.transformPoint(pose.FootR), poleR);
     }
