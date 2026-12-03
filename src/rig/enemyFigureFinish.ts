@@ -197,7 +197,9 @@ export function solveLegIK(joints: EnemyJoints, pose: PoseTarget, state: EnemyPo
     const axisLocal = new THREE.Vector3(axis.x * c - axis.z * s, axis.y, axis.x * s + axis.z * c);
     const dirL = unrot.normalize();
     const axL = axisLocal.normalize();
-    const thighDirL = dirL.clone().applyAxisAngle(axL, -bend).normalize();
+    // axis = dir × poleDir の符号で正回りに回すと dir は poleDir へ近づく。
+    // 膝は進行方向（pole）へ折れるのが正しく、負に回すと膝が逆向きに折れる。
+    const thighDirL = dirL.clone().applyAxisAngle(axL, bend).normalize();
     const down = new THREE.Vector3(0, -1, 0);
     const q1 = new THREE.Quaternion().setFromUnitVectors(down, thighDirL);
     hip.quaternion.copy(q1);
@@ -211,10 +213,10 @@ export function solveLegIK(joints: EnemyJoints, pose: PoseTarget, state: EnemyPo
     knee.position.set(0, -a, 0);
 
     ankle.position.set(0, -b, 0);
-    // 足首の关节。脛の傾きを打ち消して足裏を床へ水平に保ち、歩行の底屈/背屈（pose.FootPitch*）を載せる。
-    // 足裏の床合わせをワールド空間で厳密に求める。
-    // 脛の傾き方向は歩行方向に依存し膝ローカルの x 軸とは一致しないため、
-    // チェーンの合成回転から足の前方向のワールド傾きを取り、水平へ戻す回転を共役でローカルへ写す。
+    // 足首の関節。接地中は足裏を床へ完全に水平に保ち、歩行の底屈/背屈（pose.FootPitch*）を載せる。
+    // 足の目標姿勢をワールド空間で直接構成する: 前方向を水平化し up をワールド上方向に固定する
+    // （ピッチだけでなくロールも消えるので、横移動で足が外縁/内縁に傾かない）。
+    // ankleWorld = chainQ · ankleLocal なので ankleLocal = chainQ⁻¹ · desiredWorld。
     const hipsQ = joints.hips.getWorldQuaternion(new THREE.Quaternion());
     const chainQ = hipsQ.clone().multiply(q1).multiply(knee.quaternion);
     const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(chainQ);
@@ -222,23 +224,19 @@ export function solveLegIK(joints: EnemyJoints, pose: PoseTarget, state: EnemyPo
     const footPitchDeg = right ? pose.FootPitchR : pose.FootPitchL;
     if (flatLen2 > 1e-4) {
       const fwdFlat = new THREE.Vector3(fwd.x / flatLen2, 0, fwd.z / flatLen2);
-      // 水平へ戻す回転 + 歩行周期の底屈/背屈（爪先を上下へ追加で振る）
+      const up = new THREE.Vector3(0, 1, 0);
+      const xAxis = new THREE.Vector3().crossVectors(up, fwdFlat).normalize();
+      const m = new THREE.Matrix4().makeBasis(xAxis, up, fwdFlat);
+      const qFlat = new THREE.Quaternion().setFromRotationMatrix(m);
+      // 歩行周期の底屈/背屈は、水平化した足の横軸まわりに加える
       const gait = -footPitchDeg * Math.PI / 180;
-      const axis = new THREE.Vector3().crossVectors(fwd, fwdFlat);
-      let angle = Math.acos(Math.max(-1, Math.min(1, fwd.dot(fwdFlat))));
-      if (axis.lengthSq() < 1e-8) axis.set(1, 0, 0); else axis.normalize();
-      const qc = new THREE.Quaternion().setFromAxisAngle(axis, angle);
-      // 底屈/背屈は水平化のあと、足の横軸まわりに追加する
-      const sideAxis = new THREE.Vector3().crossVectors(fwdFlat, new THREE.Vector3(0, 1, 0)).normalize();
+      const sideAxis = new THREE.Vector3().crossVectors(fwdFlat, up).normalize();
       const qg = new THREE.Quaternion().setFromAxisAngle(sideAxis, gait);
-      const corr = qg.multiply(qc);
-      const chainInv = chainQ.clone().invert();
-      const local = chainInv.clone().multiply(corr).multiply(chainQ);
-      ankle.quaternion.copy(local);
+      const desiredWorld = qg.multiply(qFlat);
+      ankle.quaternion.copy(chainQ.clone().invert().multiply(desiredWorld));
     } else {
       ankle.rotation.set(0, 0, 0);
     }
-    void 0;
   };
   solve(joints.hipR, joints.kneeR, joints.ankleR, pose.legTargetR, state.hipsX, true);
   solve(joints.hipL, joints.kneeL, joints.ankleL, pose.legTargetL, state.hipsX, false);
