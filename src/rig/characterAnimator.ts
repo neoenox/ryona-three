@@ -1447,6 +1447,7 @@ export class CharacterAnimator implements GrabbedHost {
       pose.FootL.y -= 0.06 * lay;
       pose.FootR.y -= 0.06 * lay;
 
+
       // 両手が腹へ寄る（腹パンの直後）→ 着地で床へ広がる
       pose.ArmLUpper = lerpV(Stance.ArmLUpper, this.DownArmLUpper, drop);
       pose.ArmLFore = lerpV(Stance.ArmLFore, this.DownArmLFore, drop);
@@ -2211,6 +2212,13 @@ export class CharacterAnimator implements GrabbedHost {
     // かかと上げは最後。つま先を床に残したまま足首を回す（IK の解き直しを含む）。
     if (pose.FootPitchL > 0.01) R.raiseHeel(true, pose.FootPitchL, pole);
     if (pose.FootPitchR > 0.01) R.raiseHeel(false, pose.FootPitchR, pole);
+    // うつ伏せではつま先を伸ばす（足の甲を床へ向ける）。伸ばさないと足が脛に垂直なままで
+    // つま先が床へ突き刺さる。raiseHeel だと脚 IK を解き直して膝が浮くので、足首だけ回す。
+    if (this._downForward && inDown && pose.LayAngle > 1) {
+      const t = Mathf.clamp01(pose.LayAngle / 92);
+      R.pitchFoot(true, 55 * t);
+      R.pitchFoot(false, 55 * t);
+    }
     R.storeAppliedPose();
   }
 
