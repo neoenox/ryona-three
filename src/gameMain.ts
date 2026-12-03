@@ -657,7 +657,7 @@ function frame() {
       // 伏せの間は髪の重力を強めて床へ散らばらせる（剛性のままだと顔に被さって横顔が見えない）。
       const hairTarget = session.stats.isDown && session.stats.downIsForward ? 1 : 0;
       hairProneBlend = hairProneBlend + Math.sign(hairTarget - hairProneBlend) * Math.min(Math.abs(hairTarget - hairProneBlend), dt * 2);
-      if (hairProneBlend > 0.001 || hairTarget > 0) setHairProneDrape(vrm, hairProneBlend);
+      setHairProneDrape(vrm, hairProneBlend);
       vrm.update(dt);
       faceSink?.flush();
       // 可動域外の曲がりを監視（プレイヤー＝VRM 正規化ボーン、敵＝プリミティブ骨格）。

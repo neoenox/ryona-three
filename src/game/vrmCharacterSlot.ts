@@ -90,7 +90,7 @@ export class VrmCharacterSlot {
  * そのままだと髪が頭に剛体のように追従し、前屈みでも倒れても形を保った板に見える。
  * 髪（名前に Hair を持つボーン）だけ重力を効かせ、形を保つ剛性は残しつつ垂れるようにする。
  */
-const hairJointsPerVrm = new WeakMap<VRM, { settings: { gravityPower: number; dragForce: number; stiffness: number } }[]>();
+const hairJointsPerVrm = new WeakMap<VRM, { settings: { gravityPower: number; dragForce: number; stiffness: number }; baseGravity: number; baseStiffness: number }[]>();
 
 function tuneHairSprings(vrm: VRM): void {
   const manager = vrm.springBoneManager;
@@ -107,6 +107,8 @@ function tuneHairSprings(vrm: VRM): void {
     if (groups.length > 0 && (joint.colliderGroups?.length ?? 0) === 0) {
       joint.colliderGroups = groups as never;
     }
+    (joint as { baseGravity?: number; baseStiffness?: number }).baseGravity = joint.settings.gravityPower;
+    (joint as { baseGravity?: number; baseStiffness?: number }).baseStiffness = joint.settings.stiffness;
     hair.push(joint);
   }
   hairJointsPerVrm.set(vrm, hair);
@@ -120,7 +122,8 @@ export function setHairProneDrape(vrm: VRM, amount: number): void {
   const hair = hairJointsPerVrm.get(vrm);
   if (!hair) return;
   for (const joint of hair) {
-    joint.settings.gravityPower = 0.8 + amount * 2.4;
-    joint.settings.stiffness = Math.min(joint.settings.stiffness, 0.35) * (1 - amount * 0.55);
+    // 毎フレーム元の値から計算する（現在値に掛けると逓減して戻らなくなる）。
+    joint.settings.gravityPower = joint.baseGravity + amount * 2.4;
+    joint.settings.stiffness = joint.baseStiffness * (1 - amount * 0.55);
   }
 }

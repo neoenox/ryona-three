@@ -2182,7 +2182,7 @@ export class CharacterAnimator implements GrabbedHost {
     if (Math.abs(pose.LayAngle) > 0.01) R.layBody(pose.LayAngle, pose.LaySide);
 
     // うつ伏せ（前へ崩れる）だけは、体を回した後に脚を解き直す。LayBody は脚の IK より後に来るので、解いた脚ごと回すと脚が宙を向く。
-    if (this._downForward && inDown && needLegSolve && pose.LayAngle > 1) {
+    if (this._downForward && this._state === AnimState.Down && needLegSolve && pose.LayAngle > 1) {
       R.solveLeg(true, M.transformPoint(pose.FootL), poleNow);
       // 右脚は膝を折り曲げるので、ポールを外側へ回す。下向きポールのまま脚を畳むと
       // 膝が床へ埋没する（実測 y -0.178）。横へ折れれば膝は床に乗ったまま脛が畳まれる。
