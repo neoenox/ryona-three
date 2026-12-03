@@ -2265,10 +2265,12 @@ export class CharacterAnimator implements GrabbedHost {
 
     if (this._state === AnimState.Down) {
       // うつ伏せ: 左腕は頭の先へ伸ばし、右腕は肘を張って手を顔の横へ
-      upperL = comb([fwd, 0.92], [left, 0.22], [up, -0.10]);
-      foreL = comb([fwd, 0.96], [left, 0.10], [up, -0.04]);
-      upperR = comb([fwd, 0.52], [left, -0.62], [up, -0.20]);
-      foreR = comb([fwd, 0.58], [left, 0.52], [up, -0.26]);
+      // 参考のうつ伏せ: 伸展腕も肘は少し曲がり気味で脱力。曲げる腕は肘を外へ張り、
+      // 前腕を顔の横へ折り返す（肘が内へ崩れると手が顔から離れて不自然）。
+      upperL = comb([fwd, 0.82], [left, 0.40], [up, -0.10]);
+      foreL = comb([fwd, 0.95], [left, -0.05], [up, -0.04]);
+      upperR = comb([fwd, 0.15], [left, -0.92], [up, -0.15]);
+      foreR = comb([fwd, 0.72], [left, 0.60], [up, -0.26]);
       const reach = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.22, 0.86, this._stateTime / Math.max(0.05, this._downFallSeconds)));
       upperL = slerpV(normalized(sub(R.LLowerArm!.position, R.LUpperArm!.position)), upperL, reach);
       foreL = slerpV(normalized(sub(R.LHand!.position, R.LLowerArm!.position)), foreL, reach);
