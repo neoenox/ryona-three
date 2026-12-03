@@ -2233,7 +2233,7 @@ export class CharacterAnimator implements GrabbedHost {
     if (this._proneToeBlend > 0.001) {
       R.pitchFoot(true, 55 * this._proneToeBlend);
       // 右脚は膝を折って脛が床に沿う分、足が上を向きやすい。強めに伸ばして床へ寝かせる。
-      R.pitchFootWorld(false, 70 * this._proneToeBlend);
+      R.pitchFootWorld(false, 52 * this._proneToeBlend);
     }
     R.storeAppliedPose();
   }
