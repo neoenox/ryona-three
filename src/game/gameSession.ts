@@ -331,7 +331,9 @@ export class GameSession {
       log,
       onDied: e => this.encounter.onDied(e),
     };
-    const count = opts.enemyCount ?? 1;
+    // 検証フラグ（挟み撃ち・手首ロック）は敵が揃わないと始まらないので、指定が無ければ 3 体に戻す。
+    const needsMulti = launch.has('pinballtest') || launch.has('wristlocktest');
+    const count = opts.enemyCount ?? (needsMulti ? 3 : 1);
     for (let i = 0; i < count; i++) {
       const b = new EnemyBrain(world, RyonaConfig.instance.Enemy, this.group);
       b.name = String.fromCharCode(65 + i);

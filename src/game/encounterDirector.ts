@@ -15,6 +15,11 @@ export const StartX = -6;
 export const EntrySpacing = 1.6;
 export const BestTimeKey = 'Mio.BestClearSeconds.Normal10.v3';
 
+/** ベストタイムの保存枠。敵の数でルールが違うので、数ごとに別の鍵にする（1 対 1 の記録で 3 体時代の記録を潰さない）。 */
+export function bestTimeKeyFor(enemyCount: number): string {
+  return `${BestTimeKey}.n${enemyCount}`;
+}
+
 export interface EncounterHost {
   /** 現在時刻（秒）。 */
   now(): number;
@@ -115,7 +120,7 @@ export class EncounterDirector {
     this.assignRoles();
     this.log(`[Encounter] 敵 ${this.enemies.length} 体を登録 arena=${this.arenaCount} × ${this.wavesPerArena} 波 pitch=${this.arenaPitch.toFixed(1)}m`);
 
-    const stored = this.host.storage?.getItem(BestTimeKey);
+    const stored = this.host.storage?.getItem(bestTimeKeyFor(this.enemies.length));
     const best = stored ? parseFloat(stored) : 0;
     this.bestClearSeconds = Number.isFinite(best) ? best : 0;
 
@@ -178,7 +183,7 @@ export class EncounterDirector {
       this.clearTimeSeconds = this.runSeconds;
       if (this.recordEligible && (this.bestClearSeconds <= 0 || this.clearTimeSeconds < this.bestClearSeconds)) {
         this.bestClearSeconds = this.clearTimeSeconds;
-        try { this.host.storage?.setItem(BestTimeKey, String(this.clearTimeSeconds)); } catch { /* 保存できなくても進める */ }
+        try { this.host.storage?.setItem(bestTimeKeyFor(this.enemies.length), String(this.clearTimeSeconds)); } catch { /* 保存できなくても進める */ }
       }
       this.host.playClear?.();
       this.host.screenLock?.release();
