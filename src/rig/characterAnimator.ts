@@ -2230,7 +2230,8 @@ export class CharacterAnimator implements GrabbedHost {
     if (pose.FootPitchR > 0.01) R.raiseHeel(false, pose.FootPitchR, pole);
     // うつ伏せではつま先を伸ばす（足の甲を床へ向ける）。伸ばさないと足が脛に垂直なままで
     // つま先が床へ突き刺さる。raiseHeel だと脚 IK を解き直して膝が浮くので、足首だけ回す。
-    const toeTarget = this._downForward && inDown && pose.LayAngle > 1 ? Mathf.clamp01(pose.LayAngle / 92) : 0;
+    // 起き上がり（GetUp）では足を畳んで床を押す必要があるので適用しない。倒れて伏せている間だけ。
+    const toeTarget = this._downForward && this._state === AnimState.Down && pose.LayAngle > 1 ? Mathf.clamp01(pose.LayAngle / 92) : 0;
     // 時間で平滑化する。直接 LayAngle に追随すると起き上がりの切り替わりで足先が跳ね上がる。
     this._proneToeBlend = Mathf.moveTowards(this._proneToeBlend, toeTarget, this.deltaTime * 2.5);
     if (this._proneToeBlend > 0.001) {
