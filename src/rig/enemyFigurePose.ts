@@ -213,9 +213,11 @@ export function buildPhasePose(pose: PoseTarget, input: PoseInput, motion: Figur
       motion.walkPhase = u;
 
       const bob = lerp(0.008, 0.020, jog);
-      const hipBase = h * lerp(0.455, 0.437, jog) + bob * Math.cos(4 * Math.PI * u);
+      // 歩行中は腰を少し落とす。高いままだと脚が伸びきり、膝の屈伸が出ない。
+      const hipBase = h * lerp(0.445, 0.424, jog) + bob * Math.cos(4 * Math.PI * u);
       pose.HipsY = hipBase + h * 0.030;
-      const liftHeight = lerp(0.10, 0.16, jog);
+      // 足の上げ高さ: 大きいほど遊脚の膝が深く折れる（小さいと脚が棒のまま滑るように見える）。
+      const liftHeight = lerp(0.15, 0.24, jog);
       const R = footPath(u, reachEff, duty, liftHeight);
       const L = footPath(Mathf.repeat(u + 0.5, 1), reachEff, duty, liftHeight);
 
