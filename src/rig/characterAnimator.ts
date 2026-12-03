@@ -460,6 +460,9 @@ export class CharacterAnimator implements GrabbedHost {
       this._airBlend = this._downLaunched ? 1 : 0;
       this.log?.(`[Anim] Down launched=${this._downLaunched} forward=${this._downForward} fall=${this._downFallSeconds.toFixed(2)}s airborne=${!!this.motor?.isAirborne}`);
       this._downEndLay = this._downForward ? 92 : -92;
+      // 新しい倒れでは前回のブレンドを捨てる。残っていると体が傾く前から足が滑り出す。
+      this._proneFoldBlend = 0;
+      this._proneToeBlend = 0;
     }
   }
 
