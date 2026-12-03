@@ -1448,8 +1448,8 @@ export class CharacterAnimator implements GrabbedHost {
       // 足を大きく前へ引くと膝が折れて脛が床に沿って折りたたまれる。
       // 時間で平滑化する。lay 直結だと起き上がりの切り替わりで足が後ろへ急に滑る。
       this._proneFoldBlend = Mathf.moveTowards(this._proneFoldBlend, lay, this.deltaTime * 1.6);
-      pose.FootR.z += 0.22 * this._proneFoldBlend;
-      pose.FootR.x += 0.05 * this._proneFoldBlend;
+      pose.FootR.z += 0.40 * this._proneFoldBlend;
+      pose.FootR.x += 0.07 * this._proneFoldBlend;
       // 足首の目標を床へ下ろす。rest の足首は立ち姿勢の高さ（床+0.1 程度）なので、
       // そのまま寝かせると足先全体が床から浮いて見える。
       pose.FootL.y -= 0.06 * lay;
@@ -2231,7 +2231,7 @@ export class CharacterAnimator implements GrabbedHost {
     // 時間で平滑化する。直接 LayAngle に追随すると起き上がりの切り替わりで足先が跳ね上がる。
     this._proneToeBlend = Mathf.moveTowards(this._proneToeBlend, toeTarget, this.deltaTime * 2.5);
     if (this._proneToeBlend > 0.001) {
-      R.pitchFoot(true, 55 * this._proneToeBlend);
+      R.pitchFootWorld(true, 55 * this._proneToeBlend);
       // 右脚は膝を折って脛が床に沿う分、足が上を向きやすい。強めに伸ばして床へ寝かせる。
       R.pitchFootWorld(false, 52 * this._proneToeBlend);
     }
