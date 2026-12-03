@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { Mathf } from '../unity/math';
 import type { EnemyJoints } from './enemyFigure';
-import { solveTwoBone, settleElbowHinge, braceHoldUpperBody } from './holdPoseIk';
+import { solveTwoBone, settleElbowHinge, braceHoldUpperBody, GripPullback } from './holdPoseIk';
 
 const clamp01 = Mathf.clamp01;
 const vup = new THREE.Vector3(0, 1, 0);
@@ -23,7 +23,7 @@ export function solvePinHold(joints: EnemyJoints, left: boolean,
   goal.lerp(targetUpperArm.clone().addScaledVector(myForward, -0.045), clamp01(contact));
   pole.lerp(upper.getWorldPosition(new THREE.Vector3()).addScaledVector(myRight, side * 0.25)
     .addScaledVector(myUp, -0.24), clamp01(contact));
-  solveTwoBone(upper, elbow, wrist, goal, pole, myRight);
+  solveTwoBone(upper, elbow, wrist, goal, pole, myRight, GripPullback);
   settleElbowHinge(upper, elbow, wrist);
 }
 

@@ -5,7 +5,7 @@ import { Mathf } from '../unity/math';
 import { EnemyPhase, AttackId, PunchZone } from '../game/enemyBrain';
 import { GrappleKind } from '../core';
 import type { EnemyJoints } from './enemyFigure';
-import { solveTwoBone, settleElbowHinge } from './holdPoseIk';
+import { solveTwoBone, settleElbowHinge, GripPullback } from './holdPoseIk';
 
 const clamp01 = Mathf.clamp01;
 const smooth = (t: number) => Mathf.smoothStep(0, 1, t);
@@ -165,7 +165,7 @@ function aimShoulderGrip(joints: EnemyJoints, left: boolean, shoulder: THREE.Vec
     .addScaledVector(myUp, -0.24);
   const prevUpper = upper.quaternion.clone();
   const prevElbow = elbow.quaternion.clone();
-  solveTwoBone(upper, elbow, wrist, goal, pole, myRight);
+  solveTwoBone(upper, elbow, wrist, goal, pole, myRight, GripPullback);
   settleElbowHinge(upper, elbow, wrist);
   const aimedUpper = upper.quaternion.clone();
   const aimedElbow = elbow.quaternion.clone();
@@ -319,7 +319,7 @@ function solveBackHoldArm(joints: EnemyJoints, input: BackHoldInput,
       .addScaledVector(torsoForward, -0.025 * (1 - 0.6 * dangle) * lift);
     pole.lerp(upper.getWorldPosition(new THREE.Vector3()).addScaledVector(myRight, side * 0.25)
       .addScaledVector(myUp, -0.24), clamp01(input.grabContactWeight));
-    solveTwoBone(upper, elbow, wrist, goal, pole, myRight);
+    solveTwoBone(upper, elbow, wrist, goal, pole, myRight, GripPullback);
     settleElbowHinge(upper, elbow, wrist);
   }
   void myPos;
