@@ -95,6 +95,9 @@ export interface PoseTarget {
   KneeR: number; KneeL: number;
   Fall: number;
   LegsExact: boolean;
+  /** 足首の屈曲（度。正 = 爪先を下げる底屈、負 = 背屈）。歩行の接地/遊脚で足を床に合わせる。 */
+  FootPitchR: number;
+  FootPitchL: number;
   /** C# では PoseTarget の外のフィールド。歩行の足首目標（腰から見たローカル）。 */
   legTargetR?: THREE.Vector3;
   legTargetL?: THREE.Vector3;
@@ -114,6 +117,7 @@ export function neutralPose(height: number): PoseTarget {
     LegRPitch: 0, LegLPitch: 0,
     KneeR: 10, KneeL: 10,
     Fall: 0, LegsExact: false,
+    FootPitchR: 0, FootPitchL: 0,
   };
 }
 
@@ -214,6 +218,20 @@ export function buildPhasePose(pose: PoseTarget, input: PoseInput, motion: Figur
       const liftHeight = lerp(0.10, 0.16, jog);
       const R = footPath(u, reachEff, duty, liftHeight);
       const L = footPath(Mathf.repeat(u + 0.5, 1), reachEff, duty, liftHeight);
+
+      // 足首の关节: 接地中は足裏を床に水平に保ち（脛の前傾を打ち消す）、
+      // 遊脚では蹴り出し直後に爪先を下げ、着地前に踵から入るように背屈させる。
+      // 足首が固定だと脛の向きに足が引きずられて爪先立ちの人形に見える。
+      const footPitchFor = (uu: number, sweep: number): number => {
+        const lean = Math.atan2(Math.max(-0.5, Math.min(0.5, dirY * sweep)), hipBase) * 180 / Math.PI;
+        if (uu < duty) return -lean;
+        const a = (uu - duty) / Math.max(0.01, 1 - duty);
+        const toeOff = 22 * Math.max(0, 1 - a / 0.35);
+        const heelIn = -12 * smooth((a - 0.55) / 0.45);
+        return toeOff + heelIn;
+      };
+      pose.FootPitchR = footPitchFor(u, R.sweep);
+      pose.FootPitchL = footPitchFor(Mathf.repeat(u + 0.5, 1), L.sweep);
 
       pose.HipsX = Math.cos(2 * Math.PI * (u - 0.30)) * h * 0.016 * amp;
       pose.TorsoRoll = -dirX * 4.5 * amp;

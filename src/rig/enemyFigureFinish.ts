@@ -166,7 +166,7 @@ export function floorLift(joints: EnemyJoints, fallAngle: number): number {
 export function solveLegIK(joints: EnemyJoints, pose: PoseTarget, state: EnemyPoseState,
   rootWorldYaw: number, upperLen: number, lowerLen: number): void {
   if (!pose.legTargetR || !pose.legTargetL) return;
-  const solve = (hip: THREE.Group, knee: THREE.Group, ankle: THREE.Group, local: THREE.Vector3, hipOffsetX: number) => {
+  const solve = (hip: THREE.Group, knee: THREE.Group, ankle: THREE.Group, local: THREE.Vector3, hipOffsetX: number, right: boolean) => {
     const c = Math.cos(rootWorldYaw), s = Math.sin(rootWorldYaw);
     const world = new THREE.Vector3(
       local.x * c + local.z * s, local.y, -local.x * s + local.z * c);
@@ -191,9 +191,12 @@ export function solveLegIK(joints: EnemyJoints, pose: PoseTarget, state: EnemyPo
     const kneeLocal = new THREE.Vector3(kneeDir.x * c - kneeDir.z * s, kneeDir.y, kneeDir.x * s + kneeDir.z * c);
     knee.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), kneeLocal.normalize());
     ankle.position.set(0, -b, 0);
-    ankle.quaternion.identity();
+    // 足首の关节。歩行では pose.FootPitch* に床合わせの角度が入る（applyPhasePose では 0 固定だった）。
+    // 正 = 爪先を下げる底屈。脛のローカル x 軸まわり。
+    const footPitch = right ? pose.FootPitchR : pose.FootPitchL;
+    ankle.rotation.set(footPitch * Math.PI / 180, 0, 0);
     void kneeDir;
   };
-  solve(joints.hipR, joints.kneeR, joints.ankleR, pose.legTargetR, state.hipsX);
-  solve(joints.hipL, joints.kneeL, joints.ankleL, pose.legTargetL, state.hipsX);
+  solve(joints.hipR, joints.kneeR, joints.ankleR, pose.legTargetR, state.hipsX, true);
+  solve(joints.hipL, joints.kneeL, joints.ankleL, pose.legTargetL, state.hipsX, false);
 }
