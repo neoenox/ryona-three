@@ -51,7 +51,9 @@ export function walkDutyFor(speed: number): number {
 }
 /** 一歩の振れ幅の半分（C# の WalkReach）。 */
 export function walkReach(speed: number): number {
-  return clamp(0.10 + speed * 0.085, 0.11, 0.31);
+  // 歩幅を大きく。小さい歩幅だと速度に対して歩数が多くなり、ちょこまかと滑っているように見える。
+  // 速度2m/sで歩行周期が人間のジョグ程度（2.3〜2.5歩/秒）に収まる程度に合わせる。
+  return clamp(0.12 + speed * 0.14, 0.13, 0.40);
 }
 
 /** 振りかぶりの値（C# の CockArm / CockElbow / CockYaw / CockPitch）。 */
@@ -214,7 +216,7 @@ export function buildPhasePose(pose: PoseTarget, input: PoseInput, motion: Figur
 
       const bob = lerp(0.008, 0.020, jog);
       // 歩行中は腰を少し落とす。高いままだと脚が伸びきり、膝の屈伸が出ない。
-      const hipBase = h * lerp(0.445, 0.424, jog) + bob * Math.cos(4 * Math.PI * u);
+      const hipBase = h * lerp(0.452, 0.433, jog) + bob * Math.cos(4 * Math.PI * u);
       pose.HipsY = hipBase + h * 0.030;
       // 足の上げ高さ: 大きいほど遊脚の膝が深く折れる（小さいと脚が棒のまま滑るように見える）。
       const liftHeight = lerp(0.15, 0.24, jog);
@@ -249,9 +251,10 @@ export function buildPhasePose(pose: PoseTarget, input: PoseInput, motion: Figur
       pose.ArmLPitch = s * swing * amp * fwdness;
       pose.ArmRSpread = -8 - s * 6 * amp * latness;
       pose.ArmLSpread = 8 - s * 6 * amp * latness;
-      const elbowBase = lerp(24, 62, jog * fwdness);
-      pose.ElbowR = elbowBase + Math.abs(s) * 14 * (0.35 + 0.65 * fwdness);
-      pose.ElbowL = elbowBase + Math.abs(s) * 14 * (0.35 + 0.65 * fwdness);
+      // 歩行中の肘は軽く曲がる程度。深く曲がっていると腕が常に前へ掲げているように見える。
+      const elbowBase = lerp(14, 42, jog * fwdness);
+      pose.ElbowR = elbowBase + Math.abs(s) * 8 * (0.35 + 0.65 * fwdness);
+      pose.ElbowL = elbowBase + Math.abs(s) * 8 * (0.35 + 0.65 * fwdness);
       pose.TorsoPitch = 5 * amp * (dirY >= 0 ? dirY : dirY * 0.45);
       pose.TorsoYaw = s * lerp(4, 7, jog) * amp;
 
