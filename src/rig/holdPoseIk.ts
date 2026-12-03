@@ -41,18 +41,26 @@ export function solveTwoBone(upper: THREE.Object3D, lower: THREE.Object3D, end: 
   if (upperLen < 1e-6 || lowerLen < 1e-6) return;
 
   if (gripPullback > 0) {
-    const len0 = goal.distanceTo(origin);
-    if (len0 > 1e-6) {
-      const pull = Math.min(gripPullback, len0 * 0.5);
-      goal = goal.clone().addScaledVector(goal.clone().sub(origin).normalize(), -pull);
+    // 拳は手首関節から「前腕の向き」に伸びる。肩→狙いの方向へ引くと、肘を深く曲げた姿勢では
+    // 前腕とずれて拳が掴む位置から離れる。一度素の狙いで解いて前腕の向きを測り、その向きに引いて解き直す。
+    const forearm = solveCore(upper, lower, end, goal, pole, bendAxis, origin, upperLen, lowerLen);
+    if (forearm) {
+      const pull = Math.min(gripPullback, goal.distanceTo(origin) * 0.5);
+      goal = goal.clone().addScaledVector(forearm, -pull);
     }
   }
+  solveCore(upper, lower, end, goal, pole, bendAxis, origin, upperLen, lowerLen);
+}
 
+/** solveTwoBone の本体。解いたあとの前腕の向き（肘→手首、ワールド）を返す。到達不能などで解けないときは null。 */
+function solveCore(upper: THREE.Object3D, lower: THREE.Object3D, end: THREE.Object3D,
+  goal: THREE.Vector3, pole: THREE.Vector3, bendAxis: THREE.Vector3,
+  origin: THREE.Vector3, upperLen: number, lowerLen: number): THREE.Vector3 | null {
   const to = goal.clone().sub(origin);
   const max = upperLen + lowerLen - 0.001;
   const min = Math.abs(upperLen - lowerLen) + 0.001;
   const d = Math.min(max, Math.max(min, to.length()));
-  if (to.lengthSq() < 1e-10) return;
+  if (to.lengthSq() < 1e-10) return null;
   const dir = to.clone().normalize();
 
   // 肘の向き（pole）を進行方向に直交させる
@@ -77,6 +85,7 @@ export function solveTwoBone(upper: THREE.Object3D, lower: THREE.Object3D, end: 
   lower.position.set(0, -upperLen, 0);
   end.position.set(0, -lowerLen, 0);
   end.quaternion.identity();
+  return endDir;
 }
 
 /** オブジェクトの局所 -Y が world で指定方向を向くように、親の回転を打ち消して設定する。 */
