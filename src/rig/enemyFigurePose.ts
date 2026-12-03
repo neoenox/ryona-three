@@ -231,7 +231,9 @@ export function buildPhasePose(pose: PoseTarget, input: PoseInput, motion: Figur
         // 脛の傾きの打ち消しは IK 側で行う。ここでは歩行周期の底屈/背屈だけを返す。
         if (uu < duty) return 0;
         const a = (uu - duty) / Math.max(0.01, 1 - duty);
-        const toeOff = 22 * Math.max(0, 1 - a / 0.35);
+        // 蹴り出しの底屈は足が持ち上がってから入れる。離地直後に全開だと
+        // 足首が床近くにある間に爪先が下を向き、床へめり込む。
+        const toeOff = 22 * smooth(a / 0.18) * Math.max(0, 1 - a / 0.45);
         const heelIn = -12 * smooth((a - 0.55) / 0.45);
         return toeOff + heelIn;
       };
