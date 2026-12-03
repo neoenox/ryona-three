@@ -321,6 +321,21 @@ export class ProceduralRig {
     foot.rotation = qMul(angleAxis(degrees, this.root.right), foot.rotation);
   }
 
+  /** 足首をワールド座標で「つま先が下がる」向きへ回す。伏せなど体が寝ている姿勢用（pitchFoot は体の右軸なので寝ると軸がずれる）。 */
+  pitchFootWorld(left: boolean, degrees: number): void {
+    const foot = left ? this.LFoot : this.RFoot;
+    const shin = left ? this.LLowerLeg : this.RLowerLeg;
+    if (!foot || !shin || Math.abs(degrees) < 0.01) return;
+    // 脛の向きに垂直な水平軸まわりに回す（正でつま先が床側へ）。
+    // UTransform の position/rotation はワールド空間として扱う（pitchFoot と同じ約束）。
+    const shinDir = sub(foot.position, shin.position);
+    shinDir.y = 0;
+    if (shinDir.lengthSq() < 1e-6) return;
+    shinDir.normalize();
+    const axis = cross(Vec.up(), shinDir).normalize();
+    foot.rotation = qMul(angleAxis(degrees, axis), foot.rotation);
+  }
+
   setArm(left: boolean, upperDirection: THREE.Vector3, forearmDirection: THREE.Vector3, handRollDegrees = 0): void {
     const upper = left ? this.LUpperArm : this.RUpperArm;
     const lower = left ? this.LLowerArm : this.RLowerArm;
