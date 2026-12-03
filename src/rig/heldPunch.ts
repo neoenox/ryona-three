@@ -222,7 +222,7 @@ export class HeldPunchState {
   get HeldThrowLead(): number { return this.throwLead; }
   get HeldFacePunchFatigue(): number { return this.faceFatigue; }
   get HeldBellyPunchFatigue(): number { return this.bellyFatigue; }
-  /** 腹パンの重さ（1 = 標準）。壁の二体がかりで、序盤は浅く、締めは深く折る。 */
+  /** 腹パンの重さ（1 = 標準）。 */
   get HeldBellyPunchImpact(): number { return this.bellyImpact; }
   get bellyElapsed(): number { return this.bellyTotal - this.bellyRemaining; }
   get bellyHold(): number { return this.bellyHoldSeconds; }

@@ -72,14 +72,6 @@ describe('ダウン', () => {
     expect(launches, '前へ崩れるときに飛ばしている').toEqual([]);
   });
 
-  test('壁の投げ捨てだけは、前へ崩れるときも飛ばせる', () => {
-    const s = make();
-    const launches: number[] = [];
-    s.onLaunch = d => launches.push(d);
-    s.forceDown({ reason: 'toss', attacker: behind(), launchWhenForward: true, launchDistance: 1.2 });
-    expect(s.downIsForward).toBe(true);
-    expect(launches).toEqual([1.2]);
-  });
 
   test('攻撃者が分からなければ後ろ向きへ（プレイヤーの後ろ）飛ぶ', () => {
     const s = make();
@@ -378,7 +370,7 @@ describe('掴まれている間', () => {
 
   test('腹ダメージが満ちたら、拘束が解けたあとにだけ前へ崩れてダウンする', () => {
     const s = grappled();
-    // 20 発打っても HP が尽きないよう、ダメージの小さい腹パン（Unity の壁の腹パンと同じ 4 前後）にする
+    // 20 発打っても HP が尽きないよう、ダメージの小さい腹パン（4 前後）にする
     const punch = new AttackData({ kind: AttackKind.Light, damage: 1 });
     for (let i = 0; i < 20; i++) hit(s, inFront(captor), punch, 10);
     expect(s.hasHeldBellyDown).toBe(true);

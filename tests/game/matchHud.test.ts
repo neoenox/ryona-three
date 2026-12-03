@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import { MatchHud, clock, type HudSnapshot, type HudGrapple, type HudBellyPunch, type HudPlayer } from '../../src/game/matchHud';
 import { AttackLibrary, CombatConstants, GrappleKind } from '../../src/core';
 import { EnemyPhase } from '../../src/game/enemyBrain';
-import { WallStage } from '../../src/game/grappleSession';
 import { MountBeat } from '../../src/game/feel/groundMount';
 
 const player = (o: Partial<HudPlayer> = {}): HudPlayer => ({
@@ -10,10 +9,9 @@ const player = (o: Partial<HudPlayer> = {}): HudPlayer => ({
   isDown: false, isDead: false, godMode: false, isStunned: false, ...o,
 });
 const grapple = (o: Partial<HudGrapple> = {}): HudGrapple => ({
-  isGrappled: true, isHandingOff: false, kind: GrappleKind.Back, isWallPin: false, progress: 0, requiredInputs: 12.2, inputCount: 3,
-  isStruggleSuppressed: false, isWallTransition: false, wallPhase: WallStage.None, frontEscapeRemaining: 0,
-  isPreparingPinHandOff: false, isWallGangActive: false, wallGangHits: 0, wallGangTotal: 3, isWallSplitActive: false, wallSplitHits: 0,
-  wallPauseRemaining: 0, isWallSequenceActive: false, hasTimeLimit: false, remaining: 0, ...o,
+  isGrappled: true, isHandingOff: false, kind: GrappleKind.Back, progress: 0, requiredInputs: 12.2, inputCount: 3,
+  isStruggleSuppressed: false, frontEscapeRemaining: 0,
+  isPreparingPinHandOff: false, hasTimeLimit: false, remaining: 0, ...o,
 });
 const belly = (o: Partial<HudBellyPunch> = {}): HudBellyPunch => ({
   isCameraActive: false, isThrowIncoming: false, isFinisherActive: false, isPerforming: false,
@@ -100,7 +98,6 @@ describe('MatchHud 拘束の案内', () => {
 
   it('掴み方ごとの括弧書き', () => {
     expect(text({ kind: GrappleKind.Pin })).toContain('（押さえつけ）');
-    expect(text({ kind: GrappleKind.Pin, isWallPin: true })).toContain('（壁に押さえつけ）');
     expect(text({ kind: GrappleKind.BearHug })).toContain('（ベアハッグ）');
     expect(text({ kind: GrappleKind.AnkleGrab })).toContain('（足を掴まれている）');
   });
@@ -109,17 +106,6 @@ describe('MatchHud 拘束の案内', () => {
     expect(text({ isStruggleSuppressed: true })).toContain('連打は一時停止中');
   });
 
-  it('壁の遷移段階ごとの文言（危険色）', () => {
-    const cases: [WallStage, string][] = [
-      [WallStage.Grab, '掴まれた'], [WallStage.Rise, '壁がせり上がる'], [WallStage.Throw, '壁へ投げられる'],
-      [WallStage.Slam, '壁に叩きつけられた'], [WallStage.Lean, '壁をずり落ちる'], [WallStage.Regrip, '両腕を掴まれる'],
-      [WallStage.Restrain, '引き起こされる'], [WallStage.TossWindup, 'レーンへ投げられる'], [WallStage.TossAir, 'レーンへ投げられる'],
-      [WallStage.TossLand, '着地'], [WallStage.Held, '両手首を押さえられる'],
-    ];
-    for (const [phase, label] of cases) expect(text({ isWallTransition: true, wallPhase: phase })).toContain(label);
-    const v = new MatchHud().update(snap({ grapple: grapple({ isWallTransition: true, wallPhase: WallStage.Slam }) }), 0.016);
-    expect(v.grappleColor.g).toBeCloseTo(0.40, 6);
-  });
 
   it('正面拘束の膝蹴り / 締め付けまでの残り。0.5 秒以下で危険色', () => {
     expect(text({ kind: GrappleKind.Pin, frontEscapeRemaining: 1.34 })).toContain('膝蹴りまで 1.3s');
@@ -130,13 +116,6 @@ describe('MatchHud 拘束の案内', () => {
     expect(danger.grappleColor.g).toBeCloseTo(0.40, 6);
   });
 
-  it('壁の人数・猶予・連打', () => {
-    expect(text({ isPreparingPinHandOff: true })).toContain('背後から敵が来る');
-    expect(text({ isWallGangActive: true, wallGangHits: 2, wallGangTotal: 3 })).toContain('3人がかり 2/3');
-    expect(text({ isWallSplitActive: true, wallSplitHits: 4 })).toContain(`2人がかり 4/${CombatConstants.WallSplitPunchCount}`);
-    expect(text({ wallPauseRemaining: 0.8 })).toContain('次の攻撃まで 0.8s');
-    expect(text({ isWallSequenceActive: true })).toContain('連打で逃げる');
-  });
 
   it('時間切れ: 解放 / 足取りは転ぶ。危険色にはしない', () => {
     expect(text({ hasTimeLimit: true, remaining: 3.25 })).toContain('あと 3.3s で解放');

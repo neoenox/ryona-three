@@ -29,19 +29,14 @@ export function solvePinHold(joints: EnemyJoints, left: boolean,
 
 /** 腹の表面（膝を当てる点）を求める（C# の PinHoldPose.LateUpdate の膝合わせ部分）。 */
 export function pinBellyPoint(spine: THREE.Vector3, chest: THREE.Vector3, herForward: THREE.Vector3,
-  herPos: THREE.Vector3, height: number, isWallPin: boolean): { belly: THREE.Vector3; reach: number; front: THREE.Vector3 } {
-  // 壁では水平、レーンでは胴の線へ射影した正面を使う
-  let front = isWallPin
-    ? herForward.clone().projectOnPlane(vup)
-    : herForward.clone().projectOnPlane(chest.clone().sub(spine));
+  herPos: THREE.Vector3, height: number): { belly: THREE.Vector3; reach: number; front: THREE.Vector3 } {
+  // 胴の線へ射影した正面を使う
+  let front = herForward.clone().projectOnPlane(chest.clone().sub(spine));
   if (front.lengthSq() < 1e-4) front = herForward.clone().projectOnPlane(vup);
   front.normalize();
   const surface = 0.085 + height * 0.039;
-  const kneeRadius = height * 0.039;
-  const squash = 0.015;
-  const reach = isWallPin ? surface + kneeRadius - squash : surface;
+  const reach = surface;
   const axis = spine.clone().lerp(chest, 0.60);
-  if (isWallPin) axis.y = spine.y - 0.03;
   return { belly: axis.addScaledVector(front, reach), reach, front };
   void herPos;
 }
@@ -53,7 +48,7 @@ export interface KneeReachInfo {
 }
 
 export function alignPinKnee(joints: EnemyJoints, left: boolean, belly: THREE.Vector3, weight: number,
-  isWallPin: boolean, myUp: THREE.Vector3, myForward: THREE.Vector3, myRotation: THREE.Quaternion): KneeReachInfo {
+  myUp: THREE.Vector3, myForward: THREE.Vector3, myRotation: THREE.Quaternion): KneeReachInfo {
   const hip = left ? joints.hipL : joints.hipR;
   const knee = left ? joints.kneeL : joints.kneeR;
   const ankle = left ? joints.ankleL : joints.ankleR;
@@ -77,26 +72,12 @@ export function alignPinKnee(joints: EnemyJoints, left: boolean, belly: THREE.Ve
     toBelly.clone().normalize(),
   ).multiply(hip.getWorldQuaternion(new THREE.Quaternion()));
 
-  if (isWallPin) {
-    slerpWorld(hip, aimed, weight);
-    hip.updateWorldMatrix(false, true);
-    const moved = belly.clone().sub(knee.getWorldPosition(new THREE.Vector3()));
-    moved.y = Mathf.clamp(moved.y, -0.10, 0.06);
-    const flat = Math.hypot(moved.x, moved.z);
-    if (flat > 0.40) {
-      const scale = 0.40 / flat;
-      moved.x *= scale; moved.z *= scale;
-    }
-    info.reach = toBelly.length() - thighLength;
-    info.shift = moved.length();
-    shiftWorld(joints.hips, moved);
-  } else {
     const shift = toBelly.clone().normalize().multiplyScalar(Math.max(-0.065, toBelly.length() - thighLength));
     info.reach = toBelly.length() - thighLength;
     info.shift = shift.length();
     shiftWorld(joints.hips, shift.multiplyScalar(weight));
     slerpWorld(hip, aimed, weight);
-  }
+
 
   // 膝頭を当て、脛と足先は相手と反対側へ畳む
   hip.updateWorldMatrix(false, true);

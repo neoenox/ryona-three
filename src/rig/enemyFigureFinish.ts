@@ -3,7 +3,6 @@
 import * as THREE from 'three';
 import { Mathf } from '../unity/math';
 import { AttackId, EnemyPhase, PunchZone } from '../game/enemyBrain';
-import { WallStage } from '../game/grappleSession';
 import { GrappleKind, CombatConstants as C } from '../core';
 import type { PlayerGrapple } from '../game/playerGrapple';
 import type { EnemyJoints } from './enemyFigure';
@@ -17,7 +16,7 @@ const clamp = Mathf.clamp;
 const lerp = Mathf.lerp;
 const smooth = (t: number) => Mathf.smoothStep(0, 1, t);
 
-/** 立ち上がり・手首・壁の腕の入力。 */
+/** 立ち上がり・手首の入力。 */
 export interface FinishPoseInput {
   phase: EnemyPhase;
   height: number;
@@ -35,14 +34,10 @@ export interface FinishPoseInput {
   isHolding: boolean;
   /** 武器の表示可否を書き込むコールバック（C# の SetWeaponVisible）。 */
   setWeaponVisible(visible: boolean): void;
-  /** 壁の位相・進行・投げ捨ての向き（WallDirector / GrappleSession から受け取る）。 */
-  wallStage?: WallStage;
-  wallPhaseProgress?: number;
-  wallTossSide?: number;
 }
 
 /**
- * 立ち上がり・手首・壁の腕の上書き（C# の BuildGetUpPose + BuildWristPose）。
+ * 立ち上がり・手首の上書き（C# の BuildGetUpPose + BuildWristPose）。
  * grabbing を返す（武器を隠す判定に使う）。
  */
 export function buildFinishPose(pose: PoseTarget, input: FinishPoseInput,
@@ -113,38 +108,6 @@ export function buildFinishPose(pose: PoseTarget, input: FinishPoseInput,
     pose.HipsX = -pose.HipsX;
   }
 
-  // --- 壁の段階による上書き（C# の BuildWristPose の WallPin 分） ---
-  const stage = input.wallStage ?? (hold?.session.isWall ? hold.session.stage : WallStage.None);
-  if (hold?.session.isWall && stage >= WallStage.Grab) {
-    const progress = smooth(input.wallPhaseProgress ?? 0);
-    if (stage === WallStage.Throw) {
-      pose.TorsoPitch = 18 * progress;
-      pose.ArmRPitch = pose.ArmLPitch = lerp(-48, -72, progress);
-      pose.ElbowR = pose.ElbowL = lerp(65, 22, progress);
-      pose.ArmRSpread = -12;
-      pose.ArmLSpread = 12;
-    } else if (stage >= WallStage.TossWindup) {
-      const side = input.wallTossSide ?? 1;
-      if (stage === WallStage.TossWindup) {
-        pose.TorsoYaw = -side * 24 * progress;
-        pose.TorsoPitch = lerp(9, -6, progress);
-        pose.HipsY -= 0.08 * progress;
-      } else {
-        const follow = stage === WallStage.TossAir ? 1 - progress : 0;
-        pose.TorsoYaw = side * 42 * follow;
-        pose.TorsoPitch = 16 * follow;
-        pose.ArmRPitch = pose.ArmLPitch = lerp(-18, -75, follow);
-        pose.ArmRSpread = -12 - side * 32 * follow;
-        pose.ArmLSpread = 12 - side * 32 * follow;
-        pose.ElbowR = pose.ElbowL = lerp(44, 15, follow);
-      }
-    } else if (stage === WallStage.Slam || stage === WallStage.Lean) {
-      const release = stage === WallStage.Slam ? progress * 0.55 : lerp(0.55, 1, progress);
-      pose.TorsoPitch = lerp(18, 6, release);
-      pose.ArmRPitch = pose.ArmLPitch = lerp(-72, -14, release);
-      pose.ElbowR = pose.ElbowL = lerp(22, 42, release);
-    }
-  }
   return grabbing;
 }
 

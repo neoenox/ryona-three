@@ -67,21 +67,6 @@ export function buildImpact(): Float32Array {
   return finish(data, 0.003);
 }
 
-/** 壁に叩きつける音（62Hz + 41Hz サブ + パネル + クラック）。 */
-export function buildWallSlam(): Float32Array {
-  const data = newBuffer(0.44);
-  let seed = 2014;
-  for (let i = 0; i < data.length; i++) {
-    const t = i / SampleRate;
-    const thud = Math.sin(2 * Math.PI * (62 * t - 70 * t * t)) * Math.exp(-16 * t);
-    const sub = Math.sin(2 * Math.PI * 41 * t) * Math.exp(-9 * t) * 0.55;
-    const panel = (0.26 * Math.sin(2 * Math.PI * 118 * t) + 0.14 * Math.sin(2 * Math.PI * 197 * t)) * Math.exp(-13 * t);
-    const n = nextNoise(seed); seed = nextSeed(seed);
-    data[i] = thud + sub + panel + 0.75 * n * Math.exp(-90 * t);
-  }
-  return finish(data, 0.002);
-}
-
 /** 素手のガード音（1.1kHz ローパス + 150Hz）。 */
 export function buildGuard(): Float32Array {
   const data = newBuffer(0.11);
@@ -221,12 +206,11 @@ export function buildClear(): Float32Array {
   return finish(data, 0.02);
 }
 
-/** C# の BuildClips 相当: 15 種の波形をすべて作る（声は録音素材なのでここでは無音）。 */
+/** C# の BuildClips 相当: 14 種の波形をすべて作る（声は録音素材なのでここでは無音）。 */
 export function buildAllWaveforms(): Map<SfxId, Float32Array> {
   const clips = new Map<SfxId, Float32Array>();
   clips.set(SfxId.Swing, buildSwing());
   clips.set(SfxId.Impact, buildImpact());
-  clips.set(SfxId.WallSlam, buildWallSlam());
   clips.set(SfxId.Guard, buildGuard());
   clips.set(SfxId.Stagger, buildStagger());
   clips.set(SfxId.Break, buildBreak());

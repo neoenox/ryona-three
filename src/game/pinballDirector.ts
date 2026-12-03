@@ -512,7 +512,7 @@ export class PinballDirector {
     this.finishStepIn = false;
     // 正常終了・キャンセル・例外のどこから来ても通す（C# の Cancel → SetPinball(false)）。
     // もがきの抑制は消さない: スパイクは pinballActive の早期 return でもがきを止めているので、
-    // ここで clearStruggleSuppression を呼ぶと壁拘束が立てた抑制まで巻き戻ってしまう。
+    // ここで clearStruggleSuppression を呼ぶと、演出側が立てた抑制まで巻き戻ってしまう。
     if (grapple) grapple.session.pinballActive = false;
   }
 

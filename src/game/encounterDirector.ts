@@ -9,7 +9,7 @@ import type { LaunchOptions } from './launchOptions';
 import type { EnemyBrain } from './enemyBrain';
 import type { BeltScreenLock } from './beltScreenLock';
 
-/** 最初のアリーナ中心。壁の並びと同じ X。 */
+/** 最初のアリーナ中心。 */
 export const StartX = -6;
 /** 入場時に横へずらす間隔（m）。到着時刻をずらして「1 体ずつ来る」ようにする（歩行 約 2m/s で 0.8 秒ずつ）。 */
 export const EntrySpacing = 1.6;

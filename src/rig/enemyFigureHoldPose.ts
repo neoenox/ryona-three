@@ -1,4 +1,4 @@
-// EnemyFigure.Step.cs の BuildHeldPose 群（掴み・タッグパンチ・押し・受け止め・ベアハッグ/Pin・壁の膝）。
+// EnemyFigure.Step.cs の BuildHeldPose 群（掴み・タッグパンチ・押し・受け止め・ベアハッグ/Pin）。
 // 式・定数は C# を逐語で写す。Unity の MonoBehaviour / Camera 依存は入力の値で受け取る。
 import * as THREE from 'three';
 import { Mathf } from '../unity/math';
@@ -46,7 +46,6 @@ export interface HoldPoseInput {
   isHandOffLocked: boolean;
   isBearHugging: boolean;
   isPinning: boolean;
-  isWallPinning: boolean;
   pinKneePrep: number;
   /** タッグの構え（撮影用の起動引数、既定は 26 / 83 / 10）。 */
   tagArmL: number;
@@ -74,7 +73,7 @@ export function holdInputFromBrain(brain: EnemyBrain, height: number, dt: number
     isPushing: brain.isPushing, pushElapsed: brain.pushElapsed,
     isCatching: brain.isCatching, catchImpact: brain.isCatching ? brain.catchImpact : 0,
     isHandOffLocked: brain.isHandOffLocked,
-    isBearHugging: brain.isBearHugging, isPinning: brain.isPinning, isWallPinning: brain.isWallPinning,
+    isBearHugging: brain.isBearHugging, isPinning: brain.isPinning,
     pinKneePrep: brain.pinKneePrep,
     tagArmL: tagPose.armL, tagElbowL: tagPose.elbowL, tagSpreadL: tagPose.spreadL,
     cameraOnRight,
@@ -82,24 +81,9 @@ export function holdInputFromBrain(brain: EnemyBrain, height: number, dt: number
   void dt;
 }
 
-/** 壁の二体がかりの入力（WallDirector の WallQuery から受け取る）。 */
-export interface WallKneeInput {
-  coil: number;
-  thrust: number;
-  kick: boolean;
-  /** 彼女に近い側の脚が左か。 */
-  leftKnee: boolean;
-}
-
 /** 引き起こしの体の使い方の入力（GroundHaulUp の Crouch / Lean / EmbraceWeight）。 */
 export interface HaulBodyInput { crouch: number; lean: number; embrace: number }
 
-/**
- * 引きずり起こし（GroundHaulUp）の体の使い方（C# の EnemyFigure.BuildHaulPose）。
- * 腕は HaulUpPose が彼女の脇の下へ合わせるので、ここは腰・脚・上体だけ。かがんで掴み、立ちながら後ろへ反って引き上げる。
- * かがみは足取り（AnkleGrab）の低い姿勢を下敷きにする: 前の足を踏み込み、後ろの足は膝を落として沈む。
- * この骨格の TorsoPitch は「負 = 前傾」「正 = 後ろへ反る」。
- */
 export function buildHaulPose(pose: PoseTarget, haul: HaulBodyInput, height: number): void {
   const { crouch, lean, embrace } = haul;
   const restY = height * 0.515;
@@ -123,14 +107,13 @@ export function buildHaulPose(pose: PoseTarget, haul: HaulBodyInput, height: num
 
 /** BuildHeldPose のまとめ。現状の足 IK 目標も pose に書き込む。 */
 export function buildHeldPose(pose: PoseTarget, input: HoldPoseInput,
-  hold: PlayerGrapple<any> | null, wallKnee: WallKneeInput | null): boolean {
+  hold: PlayerGrapple<any> | null): boolean {
   const restY = input.height * 0.515;
   buildGrabPose(pose, input, hold, restY);
   buildPunchPose(pose, input, restY);
   buildPushPose(pose, input, restY);
   buildCatchPose(pose, input, hold, restY);
   buildHugPinPose(pose, input, hold, restY);
-  if (wallKnee) buildWallSplitKneePose(pose, input, wallKnee);
   return pose.LegsExact;
 }
 
@@ -384,32 +367,20 @@ function buildHugPinPose(pose: PoseTarget, input: HoldPoseInput,
   if (input.isPinning) {
     const progress = hold ? clamp(hold.progress, 0, 1) : 0;
     const prep = input.pinKneePrep;
-    const lanePrep = input.isWallPinning ? 0 : prep;
+    const lanePrep = prep;
     pose.TorsoPitch += lerp(12, -6, progress) - 8 * lanePrep;
     pose.HipsY -= 0.06 + 0.03 * lanePrep;
     pose.KneeR += 10 + 12 * prep;
     pose.KneeL += 10 + 12 * prep;
     pose.LegLPitch += 16 * prep;
 
-    if (input.isWallPinning) {
-      pose.TorsoPitch += 9;
-      pose.HipsZ += 0.06;
-      const reachDown = hold ? hold.session.wallSlideWeight * hold.session.wallGripWeight : 0;
-      pose.HipsY -= 0.14 * reachDown;
-      pose.TorsoPitch += 17 * reachDown;
-      pose.KneeR += 22 * reachDown;
-      pose.KneeL += 22 * reachDown;
-    }
-
     const knee = hold?.kneePulse ?? 0;
     if (knee > 0) {
       const leftKnee = !input.cameraOnRight;
       pose.HipsY += 0.02 * knee;
-      const wallKnee = input.isWallPinning;
-      if (wallKnee) pose.HipsY -= 0.26 * knee;
-      pose.HipsZ += (wallKnee ? 0 : 0.08) * knee;
-      const raise = wallKnee ? 70 : 105;
-      const swing = wallKnee ? -85 : -115;
+      pose.HipsZ += 0.08 * knee;
+      const raise = 105;
+      const swing = -115;
       if (leftKnee) {
         pose.HipsX += 0.10 * knee;
         pose.KneeL += raise * knee;
@@ -424,28 +395,5 @@ function buildHugPinPose(pose: PoseTarget, input: HoldPoseInput,
     }
   }
   void restY;
-}
-
-/** 壁の二体がかりの締め（C# の BuildWallSplitKneePose）。 */
-function buildWallSplitKneePose(pose: PoseTarget, _input: HoldPoseInput, w: WallKneeInput): void {
-  const { coil, thrust, kick, leftKnee } = w;
-  if (coil <= 0 && thrust <= 0) return;
-  pose.LegsExact = false;
-  const prep = coil * (1 - thrust);
-  pose.HipsY -= (kick ? 0.08 : 0.22) * coil * (1 - 0.5 * thrust);
-  pose.TorsoPitch += (kick ? -8 : 14) * thrust - 6 * prep;
-  const raise = (kick ? 8 : 90) * thrust + (kick ? 0 : 14) * prep;
-  const swing = (kick ? -92 : -105) * thrust - 10 * prep;
-  if (leftKnee) {
-    pose.HipsX += 0.10 * coil;
-    pose.KneeL += raise;
-    pose.LegLPitch += swing;
-    pose.KneeR += 10 * coil;
-  } else {
-    pose.HipsX -= 0.10 * coil;
-    pose.KneeR += raise;
-    pose.LegRPitch += swing;
-    pose.KneeL += 10 * coil;
-  }
 }
 

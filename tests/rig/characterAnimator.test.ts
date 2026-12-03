@@ -1,4 +1,4 @@
-// CharacterAnimator（状態機械・立ち・歩き・壁の反り・顔の弾き・腕の左右）の移植のテスト。
+// CharacterAnimator（状態機械・立ち・歩き・顔の弾き・腕の左右）の移植のテスト。
 // 実モデル（mio_v1.vrm）の T ポーズの骨格で、Unity 空間の数値として確かめる。期待値は CharacterAnimator.*.cs の式・定数から出した。
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
@@ -130,8 +130,8 @@ describe('CharacterAnimator: 立ち（自然体の立ち姿）', () => {
     // 突き放し: 拘束が解けた（escaped）瞬間に腕が前へ出る
     const escaped = new Signal();
     const g: GrappleView = {
-      isGrappled: false, isHandingOff: false, kind: GrappleKind.Pin, pushPulse: 0, wallPinWeight: 0,
-      isWallTransition: false, wallSplitWeight: 0, wallGangWeight: 0, captor: null, escaped,
+      isGrappled: false, isHandingOff: false, kind: GrappleKind.Pin, pushPulse: 0,
+      captor: null, escaped,
     };
     const h2 = setup({ grapple: g });
     step(h2, 0.2);
@@ -233,8 +233,8 @@ describe('CharacterAnimator: 状態機械', () => {
   test('掴まれると Grabbed。解けると Idle（怯み中なら Stagger）', () => {
     let grappled = false;
     const g: GrappleView = {
-      get isGrappled() { return grappled; }, isHandingOff: false, kind: GrappleKind.Back, pushPulse: 0, wallPinWeight: 0,
-      isWallTransition: false, wallSplitWeight: 0, wallGangWeight: 0, captor: null,
+      get isGrappled() { return grappled; }, isHandingOff: false, kind: GrappleKind.Back, pushPulse: 0,
+      captor: null,
     };
     const h = setup({ grapple: g });
     step(h, 0.1);
@@ -256,8 +256,8 @@ describe('CharacterAnimator: 状態機械', () => {
   test('掴まれている間の被弾は怯みに入らない（拘束姿勢を維持）', () => {
     let grappled = true;
     const g: GrappleView = {
-      get isGrappled() { return grappled; }, isHandingOff: false, kind: GrappleKind.Pin, pushPulse: 0, wallPinWeight: 0,
-      isWallTransition: false, wallSplitWeight: 0, wallGangWeight: 0, captor: null,
+      get isGrappled() { return grappled; }, isHandingOff: false, kind: GrappleKind.Pin, pushPulse: 0,
+      captor: null,
     };
     const h = setup({ grapple: g });
     h.stats.grapple = { get isGrappled() { return grappled; }, captor: null };
@@ -442,7 +442,7 @@ describe('CharacterAnimator: 歩き', () => {
   });
 });
 
-describe('CharacterAnimator: ガード・壁の反り・押し返し', () => {
+describe('CharacterAnimator: ガード・押し返し', () => {
   test('ガードは両腕を顔の前へ（前腕が立つ）。押し返しで腕が少し動く', () => {
     const h = setup();
     const guard = h.anim.poseGuard();
@@ -451,44 +451,14 @@ describe('CharacterAnimator: ガード・壁の反り・押し返し', () => {
     expect(guard.HipsOffset.y).toBeLessThan(Stance.HipsY - 0.03); // 構えよりさらに沈む
   });
 
-  test('壁押さえつけの重みで、腰が沈んで壁側へ寄り、反りが小さくなる（Idle に重ねる）', () => {
-    let wall = 0;
-    const g: GrappleView = {
-      isGrappled: false, isHandingOff: false, kind: GrappleKind.Pin, pushPulse: 0,
-      get wallPinWeight() { return wall; }, isWallTransition: false, wallSplitWeight: 0, wallGangWeight: 0, captor: null,
-    };
-    const h = setup({ grapple: g });
-    step(h, 0.3);
-    const y0 = h.sk.rig.Hips!.position.y;
-    const z0 = h.sk.rig.Hips!.position.z;
-    wall = 1;
-    step(h, 0.1);
-    expect(h.sk.rig.Hips!.position.y).toBeLessThan(y0 - 0.015); // −0.12 は自然体の立ち（−0.06）より 6cm 深い
-    expect(h.sk.rig.Hips!.position.z).toBeLessThan(z0 - 0.04); // 壁（後ろ）へ寄る
-    expect(h.anim.DebugTorsoPitch).toBeCloseTo(-3, 0);
-    expect(h.anim.DebugHeadPitch).toBeCloseTo(9, 0);
-  });
 
-  test('壁の反りは Grabbed では PoseGrabbed の中で 1 回だけ掛かる（外から二重に重ねない）', () => {
-    let wall = 1;
-    let grappled = true;
-    const g: GrappleView = {
-      get isGrappled() { return grappled; }, isHandingOff: false, kind: GrappleKind.Pin, pushPulse: 0,
-      get wallPinWeight() { return wall; }, isWallTransition: false, wallSplitWeight: 0, wallGangWeight: 0, captor: null,
-    };
-    const h = setup({ grapple: g });
-    step(h, 0.3);
-    expect(h.anim.current).toBe(AnimState.Grabbed);
-    expect(h.anim.usedFallbackPose).toBeNull();
-    expect(h.anim.DebugTorsoPitch).toBeCloseTo(-3, 0); // 壁の反り -3° が 1 回だけ（二重なら -3 を lerp し直すだけで変わらないが、膝・腹パンの前に置く順序を保つ）
-  });
 
   test('突き飛ばされた瞬間（pushPulse）、上体が前へ・腕が後ろへ動き、足が踏ん張る', () => {
     let pulse = 0;
     let grappled = true;
     const g: GrappleView = {
       get isGrappled() { return grappled; }, isHandingOff: false, kind: GrappleKind.Pin,
-      get pushPulse() { return pulse; }, wallPinWeight: 0, isWallTransition: false, wallSplitWeight: 0, wallGangWeight: 0, captor: null,
+      get pushPulse() { return pulse; }, captor: null,
     };
     const h = setup({ grapple: g });
     step(h, 0.2);

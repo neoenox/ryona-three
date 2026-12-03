@@ -1,11 +1,11 @@
 // PlayerGrapple.cs / .Hold.cs / .Escape.cs / .Release.cs / .BearHug.cs の移植。掴まれた状態（仕様書 §4.3 の抵抗システム）。
 // 数値の本体は RyonaCore の GrappleResistance が持っていて、ここは「入力を受け取る・時間切れで解放する・演出に知らせる」だけを担当する。
 // 掴まれたら連打で必要回数ぶんもがくと振りほどける。後ろ拘束（Back）は時間切れで解けない。
-// 未移植（別の段で足す）: 引き渡し（HandOff）、壁の段階進行（Wall。いまは WallSequence が持つ）、二体目の登場・3 人がかり。
+// 未移植（別の段で足す）: 引き渡し（HandOff）の残り。
 // Unity の MonoBehaviour への依存（敵・手首ロック・音・モーター）は hooks / 注入されたインターフェースへ寄せた。
 import * as THREE from 'three';
 import { BodyPart, CombatConstants as C, GrappleKind, GrappleResistance, ResistanceMath } from '../core';
-import { GrappleSession, SessionBrain, WallStage } from './grappleSession';
+import { GrappleSession, SessionBrain } from './grappleSession';
 import { Mathf } from '../unity/math';
 import { PlayerStats } from './playerStats';
 import { Signal } from './signal';
@@ -67,24 +67,12 @@ export interface GrappleBody {
 
 export enum HugStage { Rest, Pull, Contact, Release }
 
-/** 外へ出す効果（音・手首ロック・壁・敵の列挙）。省略すると何もしない。 */
+/** 外へ出す効果（音・手首ロック・敵の列挙）。省略すると何もしない。 */
 export interface GrappleHooks {
   playSfx?(id: 'impact' | 'guard', volume: number): void;
   log?(message: string): void;
   /** 手首ロックの罰（掴まれたとき）。ロックされていれば外し、必要入力数に掛ける倍率を返す。null なら掴みを拒む（猶予中）。 */
   wristPenalty?(): { escapeNeedScale: number } | 'none' | 'refuse';
-  /** 壁押さえつけを終える（壁の外し・二体目を離す・戻りの開始）。 */
-  endWallPin?(): void;
-  endWallSplit?(): void;
-  /** 壁からレーンへの戻りを打ち切る（引き渡しで、掴まれたまま別の移動が始まるとき）。 */
-  clearWallExit?(): void;
-  /** 壁の段階が Held のまま時間切れ → 投げ捨てへ。 */
-  beginWallToss?(): void;
-  /** 壁の見た目の毎フレーム（二体目の登場・掴みの経過・手の伸び）。 */
-  tickWallVisual?(dt: number): void;
-  /** 壁の移動中・投げ捨て中の毎フレームの進行。 */
-  tickWallToss?(dt: number): void;
-  tickWallTransition?(dt: number): void;
   /** 拘束を解いた直後に追撃を止める対象（彼女の周り 6m）。 */
   nearbyEnemies?(): GrappleCaptor[];
 }
@@ -100,10 +88,6 @@ const GrabContactSeconds = 0.18;
 /** 手首の輪を掴んで引き寄せる時間（秒）。 */
 export const WristPullSeconds = 0.42;
 export const ThrowExitSeconds = 0.34;
-/** 壁からレーンへ戻る通常の秒（投げ捨ては ThrowExitSeconds）。 */
-export const WallExitSeconds = 0.25;
-/** 壁へ貼り付いた手首が立ち上がるまでの秒。 */
-export const WallAdhereSeconds = 0.40;
 const KneeHoldSeconds = 0.18;
 /** 密着 → 少し離れる → 密着 の周期。 */
 const HugPullSeconds = 0.12;
@@ -157,8 +141,6 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
   handOffTurn = 0;
   recoveryDistance = 0;
 
-  /** 二体目が近づいて腕を掴むまでの見た目（0..1）。壁の進行が書く。 */
-  wallAssistGrip = 0;
   isGrappled = false;
   isHandingOff = false;
   /** 最後に拘束が解けた時刻。解除の直後は、もがきの連打がそのまま攻撃として出てしまうので、攻撃入力を少し止めるのに使う。 */
@@ -182,10 +164,6 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
   /** 突き飛ばされた瞬間の 0..1。 */
   pushPulse = 0;
   frontEscapeEffort = 0;
-  /** 壁押さえつけの見た目 0..1。姿勢のブレンドに使う。 */
-  wallPinWeight = 0;
-  /** 両手首を壁面へ貼り付けた見た目 0..1。Held に入ってから WallAdhereSeconds かけて立ち上がる。 */
-  wallAdhereWeight = 0;
 
   constructor(readonly stats: PlayerStats<B>, readonly body: GrappleBody, readonly settings: GrappleSettings) {
     // 足取りの入力回数は RyonaCore から RyonaConfig が見えないので、ここで写す。
@@ -195,7 +173,6 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
   // ------------------------------------------------------------------ 読み取り
   get captor(): B | null { return this.session.captor; }
   get kind(): GrappleKind { return this.session.kind; }
-  get isWallPin(): boolean { return this.session.isWall; }
   get progress(): number { return this.resistance ? this.resistance.progress : 0; }
   get inputCount(): number { return this.resistance ? this.resistance.inputCount : 0; }
   get heldSeconds(): number { return this.session.heldSeconds; }
@@ -216,18 +193,17 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
   /** 腹パン演出などで、もがき入力を一時的に止めているか。 */
   get isStruggleSuppressed(): boolean {
     const s = this.session;
-    return this.isHandingOff || s.suppressRemaining > 0 || s.isWallToss ||
-      (s.isWallTransition && s.stage >= WallStage.Throw && s.stage <= WallStage.Lean);
+    return this.isHandingOff || s.suppressRemaining > 0;
   }
 
   /** 膝蹴りと膝蹴りの合間に、押さえ役が彼女の両肩を引き起こして腹を晒させる度合い（0..1）。 */
   get kneeResetLift(): number {
-    return this.isGrappled && this.kind === GrappleKind.Pin && !this.isWallPin && this.kneeCount > 0 && this.kneeCount < C.PinKneeCount
+    return this.isGrappled && this.kind === GrappleKind.Pin && this.kneeCount > 0 && this.kneeCount < C.PinKneeCount
       ? Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.45, 0.08, this.kneePulse)) : 0;
   }
   /** 5 発の膝蹴りを食らい切ったあとの脱力・膝崩れ度合い（0..1）。 */
   get kneeExhaustion(): number {
-    return this.isGrappled && this.kind === GrappleKind.Pin && !this.isWallPin && this.kneeCount >= C.PinKneeCount
+    return this.isGrappled && this.kind === GrappleKind.Pin && this.kneeCount >= C.PinKneeCount
       ? Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.55, 0.10, this.kneePulse)) : 0;
   }
 
@@ -312,20 +288,6 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
     return true;
   }
 
-  /** 壁押さえつけで掴まれる（壁の進行が呼ぶ）。立つ位置は壁の前に差し替わる。掴めなければ false。 */
-  beginWallHold(captor: B): boolean { return this.beginHold(captor, GrappleKind.Pin, true); }
-  /** 接触のブレンドを打ち切る（壁は位置を段階が決める）。 */
-  clearGrabContact(): void { this.grabContactRemaining = 0; }
-  /** もがきの必要数を入れ直す（段階の間の猶予・二人がかり）。 */
-  resetResistance(inputs: number): void {
-    this.requiredInputs = inputs;
-    this.resistance = new GrappleResistance(this.kind, inputs);
-  }
-  /** 腕の負傷を反映した、通常の必要入力数へ戻す。 */
-  restoreNormalResistance(): void {
-    this.requiredInputs = ResistanceMath.requiredInputs(this.kind, 1, this.stats.state.body.get(BodyPart.Arms));
-  }
-
   /** 掴まれる位置（相手から見て、掴み方に応じた距離）。突き飛ばしと瞬間的な寄せの両方で同じ計算を使う。 */
   grabSpot(captor: B, kind: GrappleKind): THREE.Vector3 {
     const pos = this.body.position;
@@ -354,9 +316,6 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
   /** 掴まれた瞬間の引き寄せ。相手の体の前に、掴み方に応じた距離まで詰める（これをしないと腕だけ伸びて手が届かない）。 */
   snapToCaptor(captor: B | null, kind: GrappleKind): void {
     if (!captor) return;
-    // 壁押さえつけは「捕まえた相手の前」ではなく「壁の前」に立つ（位置は壁の段階進行が決める）。
-    if (this.isWallPin) return;
-
     const spot = this.grabSpot(captor, kind);
     this.body.position = spot;
 
@@ -402,7 +361,6 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
 
   /** 振りほどけた。 */
   escape(): void {
-    this.hooks.endWallPin?.();
     const captor = this.captor;
     const inputs = this.inputCount;
     const spent = this.session.heldSeconds;
@@ -426,17 +384,8 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
     this.escaped.emit();
   }
 
-  /**
-   * 押さえつけ（Pin）の時間切れ。後ろ拘束では呼ばない。壁では投げてから解放する。
-   * resolveBellyDown: 拘束中に溜まった腹ダメージをダウンとして消化するか（壁の投げ捨ては自分でダウンを起こすので false）。
-   */
-  fail(resolveBellyDown = true): void {
-    if (this.isWallPin && this.session.stage === WallStage.Held && !this.stats.isDown) {
-      this.hooks.endWallSplit?.();
-      this.hooks.beginWallToss?.();
-      return;
-    }
-
+  /** 押さえつけ（Pin）の時間切れ。後ろ拘束では呼ばない。 */
+  fail(): void {
     const captor = this.captor;
     const inputs = this.inputCount;
     const kind = this.kind;
@@ -446,7 +395,7 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
     // 足取りは、振りほどけなければ前へ転ぶ（うつ伏せ。飛ばさず、足を取られて崩れる）。
     if (ankleTrip) {
       this.stats.forceDown({ seconds: C.DownDuration, reason: 'ankle-trip', attacker: captor ? { position: captor.position } as never : null, forward: true });
-    } else if (resolveBellyDown) {
+    } else {
       this.stats.resolveHeldBellyDown();
     }
 
@@ -463,8 +412,6 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
 
   /** 罰なしで解放する（相手が倒れた・プレイヤーが倒れた・腹パン演出が終わった）。 */
   release(): void {
-    this.hooks.endWallSplit?.();
-    this.hooks.endWallPin?.();
     const wasGrappled = this.isGrappled;
     this.clearPinHandOff();
 
@@ -499,8 +446,6 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
   /** プレビュー用のリセット。 */
   resetForMotionPreview(): void {
     this.release();
-    this.wallPinWeight = 0;
-    this.wallAdhereWeight = 0;
     this.kneePulse = 0;
     this.kneeCount = 0;
     this.squeezePulse = 0;
@@ -516,24 +461,7 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
     this.now = now;
     const s = this.session;
 
-    // 壁押さえつけの見た目は、掴まれていなくても抜けきるまで減衰させる（姿勢だけ先に抜けると、位置が壁際に残って立ち姿で横滑りする）。
-    const wallTarget = this.isGrappled && this.isWallPin && s.stage >= WallStage.Slam ? 1 : 0;
-    this.wallPinWeight = Mathf.moveTowards(this.wallPinWeight, wallTarget, dt / WallExitSeconds);
-
-    // 両手首を壁面へ貼り付ける見た目。引き上げ（Restrain）が終わってからゆっくり立ち上げる。
-    const adhereTarget = this.isWallPin && s.stage === WallStage.Held ? 1 : 0;
-    this.wallAdhereWeight = Mathf.moveTowards(this.wallAdhereWeight, adhereTarget, dt / WallAdhereSeconds);
-
-    // 二体がかり（Y 字）の見た目。二人そろってから手首を広げる。
-    this.hooks.tickWallVisual?.(dt);
-    s.tickSplitWeight(dt);
-    s.tickGangWeight(dt);
-
     if (this.strugglePulse > 0) this.strugglePulse = Math.max(0, this.strugglePulse - dt * 4);
-
-    // 二人目が腕を掴みに来る瞬間だけ、小さく身をゆらす（連打の加算はしない）。
-    const grip = this.wallAssistGrip;
-    if (grip > 0.12 && grip < 0.99 && this.isGrappled) this.strugglePulse = Math.max(this.strugglePulse, 0.30 * (0.5 + 0.5 * Math.sin(now * 20)));
 
     // 膝蹴りの見た目は掴まれていなくても抜けきるまで減衰させる（解放された直後に残らない）
     if (this.kneeHold > 0) {
@@ -572,13 +500,6 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
     if (this.stats.isDead) { this.release(); return; }
     if (this.isHandingOff) { this.tickShove(dt); return; }
 
-    if (s.isWallToss) { this.hooks.tickWallToss?.(dt); return; }
-    if (s.isWallTransition) {
-      this.hooks.tickWallTransition?.(dt);
-      if (!this.isStruggleSuppressed && strugglePressed) this.struggle();
-      return;
-    }
-
     // ベアハッグ: 体を引き寄せて密着させ、少し離してからまた締める。
     if (this.grabContactRemaining > 0) {
       this.grabContactRemaining = Math.max(0, this.grabContactRemaining - dt);
@@ -608,8 +529,7 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
     // 後ろ拘束は時間切れで解けない。
     if (this.hasTimeLimit) {
       s.limitRemaining = Math.max(0, s.limitRemaining - dt);
-      // 壁拘束の段階進行が動いている間は、進行が自分で次へ進める（時間切れで投げ捨てにしない）。
-      if (s.limitRemaining <= 0 && !s.wallSequenceActive) {
+      if (s.limitRemaining <= 0) {
         this.fail();
         return;
       }
@@ -683,7 +603,6 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
   handOff(next: B, kind: GrappleKind = GrappleKind.Back, shove = false): void {
     if (!this.isGrappled || this.isHandingOff || !next || !next.isAlive || next === this.captor || this.stats.isDead) return;
 
-    this.hooks.endWallPin?.();
 
     // 引き渡しは掴まれたままなので、解除時刻（releasedAt）は更新しない（更新すると、たらい回しの途中で攻撃入力にロックがかかる）。
     const previous = this.captor;
@@ -706,9 +625,6 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
       this.beginShove(next, kind);
       return;
     }
-
-    // 押し出しの経路は戻り補間へ任せる。即座に寄せる経路は snapToCaptor が位置を決めるので、戻り補間が残ると置いた位置から壁際へ引き戻される。ここで打ち切る。
-    this.hooks.clearWallExit?.();
 
     this.snapToCaptor(next, kind);
     this.applyHandOffHold(kind);

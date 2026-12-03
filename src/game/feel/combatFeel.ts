@@ -121,32 +121,6 @@ export class CombatFeel {
     this.playHurtVoice(voice);
   }
 
-  // ------------------------------------------------------------------ 壁の演出（WallDirector の feel）
-  onWallSlam(): void { this.env.shake(0.22, 0.30); }
-
-  /** 3 人がかりの 1 発ごとの手応え。weight が大きいほど、揺れ・止まり・フラッシュが強い。受けた被弾の汎用の反応に上乗せする。 */
-  onWallGangHit(weight: number): void {
-    this.env.shake(0.08 + 0.16 * weight, 0.20);
-    this.env.hitStop(0.04 + 0.05 * weight);
-    if (weight >= 0.7) this.env.flash?.(0.25 + 0.25 * weight);
-  }
-
-  /** 壁の二人がかりの締めの一撃。大きく揺れ、一瞬止まり、画面の縁が赤く光る。 */
-  onWallSplitFinisher(): void {
-    this.env.shake(0.30, 0.45);
-    this.env.hitStop(0.16);
-    this.env.flash?.(0.7);
-  }
-
-  /** WallDirector の feel にそのまま渡せる形。 */
-  get wallFeel() {
-    return {
-      onWallSlam: () => this.onWallSlam(),
-      onWallSplitFinisher: () => this.onWallSplitFinisher(),
-      onWallGangHit: (w: number) => this.onWallGangHit(w),
-    };
-  }
-
   private playHurtVoice(id: SfxId): void {
     const t = this.env.time();
     if (t < this.nextHurtVoiceAt) return;

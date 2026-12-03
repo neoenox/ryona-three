@@ -1,8 +1,7 @@
-// CharacterAnimator.PoseGrabbed.cs の移植。拘束（後ろ = 羽交い締め / 正面 = 押さえつけ / ベアハッグ / 足取り / 壁）の姿勢。
+// CharacterAnimator.PoseGrabbed.cs の移植。拘束（後ろ = 羽交い締め / 正面 = 押さえつけ / ベアハッグ / 足取り）の姿勢。
 // 腕のポーズ値は (開き, 高さ, 前後)。C# の構造体コピーは、ここでは v3() で別々に作って表す（同じ参照を共有すると片方の加算がもう片方へ移る）。
 import * as THREE from 'three';
 import { GrappleKind } from '../core';
-import { WallStage } from '../game/grappleSession';
 import { ShoveLandingFraction } from '../game/playerGrapple';
 import { Mathf, lerpV, v3 } from '../unity/math';
 import type { GrappleView } from './characterAnimator';
@@ -27,7 +26,6 @@ export interface GrabbedHost {
   readonly strugglePulseOverride: number;
   poseDefaults(): PoseValues;
   cameraYawToMe(limit?: number): number;
-  applyWallBrace(pose: PoseValues, weight: number): void;
   /** ワールドの向きを彼女のローカルへ。 */
   localDirection(world: THREE.Vector3): THREE.Vector3;
   localPoint(world: THREE.Vector3): THREE.Vector3;
@@ -108,8 +106,6 @@ export function poseGrabbed(host: GrabbedHost): PoseValues {
     : 1 - Mathf.smoothStep(0, 1, (cycle - 0.62) / 0.12); // 止められて引き戻される
   let strain = Mathf.clamp01(ramp * 0.6 + pulse * 0.55) * pull;
   strain *= 1 - 0.8 * frontWait;
-
-  if (G && G.isWallTransition) return poseWallTransition(host, G, pose);
 
   const heldSeconds = G?.heldSeconds ?? 0;
 
@@ -284,71 +280,6 @@ function poseHandOff(host: GrabbedHost, G: GrappleView, pose: PoseValues): PoseV
     pose.ArmRUpper.z -= 0.36 * imbalance;
     pose.ArmLFore.z -= 0.38 * momentum;
     pose.ArmRFore.z -= 0.38 * momentum;
-  }
-  return pose;
-}
-
-/** 壁へ運ばれる途中（叩きつけ・ずり落ち・投げ捨て）。 */
-function poseWallTransition(host: GrabbedHost, G: GrappleView, pose: PoseValues): PoseValues {
-  const t = Mathf.smoothStep(0, 1, G.wallPhaseProgress ?? 0);
-  const stage = G.wallPhase ?? WallStage.None;
-  addStanceFeet(pose);
-  pose.TorsoPitch = 8;
-  pose.HeadPitch = 6;
-  pose.HeadYaw = 0;
-  pose.TorsoYaw = 0;
-  pose.ArmLUpper = v3(0.50, -0.20, 0.55);
-  pose.ArmRUpper = v3(0.50, -0.20, 0.55);
-  pose.ArmLFore = v3(-0.15, 0.25, 0.80);
-  pose.ArmRFore = v3(-0.15, 0.25, 0.80);
-  if (stage === WallStage.Throw) {
-    const flight = Math.sin(Math.PI * t);
-    pose.TorsoPitch = -14 * flight - 8 * t;
-    pose.HeadPitch = 12 * flight + 10 * t;
-    pose.HipsOffset.y += 0.04 * flight;
-    pose.FootL.add(v3(0, 0.12 * flight, -0.10 * flight));
-    pose.FootR.add(v3(0, 0.08 * flight, -0.14 * flight));
-    pose.ArmLUpper.y = 0.20;
-    pose.ArmRUpper.y = 0.20;
-  } else if (stage === WallStage.TossWindup) {
-    pose.TorsoPitch = Mathf.lerp(-7, 12, t);
-    pose.HeadPitch = Mathf.lerp(6, 16, t);
-    pose.HipsOffset.y = -0.12;
-    pose.HipsOffset.z = -0.04;
-  } else if (stage === WallStage.TossAir) {
-    const hang = Math.sin(Math.PI * (G.wallPhaseProgress ?? 0));
-    pose.TorsoPitch = Mathf.lerp(12, 24, t) - 31 * hang;
-    pose.TorsoRoll = -(G.wallTossSide ?? 0) * 17 * hang;
-    pose.HeadPitch = 12 + 9 * hang;
-    pose.HipsOffset.y = -0.12 + 0.10 * hang;
-    pose.FootL.add(v3(0, 0.12 * hang, 0.18 * t));
-    pose.FootR.add(v3(0, 0.19 * hang, -0.12 * t));
-    pose.ArmLUpper.x += 0.36 * hang;
-    pose.ArmRUpper.x += 0.52 * hang;
-  } else if (stage === WallStage.TossLand) {
-    const absorb = Math.sin(Math.PI * t);
-    pose.TorsoPitch = Mathf.lerp(24, 6, t) + 14 * absorb;
-    pose.HeadPitch = Mathf.lerp(12, 4, t);
-    pose.HipsOffset.y = Mathf.lerp(-0.12, Stance.HipsY, t) - 0.14 * absorb;
-    pose.FootL.z += 0.18;
-    pose.FootR.z -= 0.12;
-  } else if (stage >= WallStage.Slam) {
-    const slide = G.wallSlideWeight ?? 0;
-    const lift = G.wallRestraintWeight ?? 0;
-    const impact = stage === WallStage.Slam ? Math.sin(Math.PI * t) : 0;
-    // 腰の沈みに合わせて背中を壁へ預け、足を前に出して座面を作る。膝だけを曲げると座面のない「空気椅子」に見える（実測）。
-    pose.TorsoPitch = Mathf.lerp(-8, 8, slide) - 10 * impact;
-    pose.HeadPitch = Mathf.lerp(Mathf.lerp(10, 6, lift), 14, slide) + 12 * impact;
-    pose.HipsOffset.y -= Mathf.lerp(0.06, 0.38, slide) + 0.04 * impact;
-    pose.HipsOffset.z -= 0.04 + 0.12 * slide;
-    const armsDrop = stage === WallStage.Slam ? t : 1;
-    pose.ArmLUpper = lerpV(v3(0.50, 0.20, 0.55), v3(0.30, -0.75, 0.10), armsDrop);
-    pose.ArmRUpper = lerpV(v3(0.50, 0.20, 0.55), v3(0.30, -0.75, 0.10), armsDrop);
-    pose.ArmLFore = lerpV(v3(-0.15, 0.25, 0.80), v3(-0.10, -0.75, 0.45), armsDrop);
-    pose.ArmRFore = lerpV(v3(-0.15, 0.25, 0.80), v3(-0.10, -0.75, 0.45), armsDrop);
-    pose.HipsOffset.y -= 0.06 * lift;
-    pose.FootL.z += 0.12 + 0.30 * slide;
-    pose.FootR.z += 0.08 + 0.34 * slide;
   }
   return pose;
 }
@@ -661,7 +592,7 @@ function poseBack(host: GrabbedHost, G: GrappleView, pose: PoseValues, pull: num
   return pose;
 }
 
-/** 押さえつけ（Pin）。正面から両肩を押され、膝が折れかけて耐える。壁押さえつけ・膝蹴り・3 人がかりの腹パン／顔パンもここ。 */
+/** 押さえつけ（Pin）。正面から両肩を押され、膝が折れかけて耐える。膝蹴り・拘束中の腹パン／顔パンもここ。 */
 function posePin(host: GrabbedHost, G: GrappleView | null, pose: PoseValues, pull: number, strain: number, pulse: number,
   frontWait: number, heldSeconds: number): PoseValues {
   const hv = host.held;
@@ -699,9 +630,6 @@ function posePin(host: GrabbedHost, G: GrappleView | null, pose: PoseValues, pul
   pose.ArmLFore.add(v3(0, -0.12 * give, 0));
   pose.ArmRFore.add(v3(0, -0.12 * give, 0));
 
-  // 壁押さえつけ: 背中を壁に付けて押されるので、上体を反らせて耐える。膝蹴りより先に置くこと（後に置くと、膝で折れた上体をこの反りが打ち消す）。
-  host.applyWallBrace(pose, G?.wallPinWeight ?? 0);
-
   // 膝に押された腹を引き、みぞおちから上を前へ折る。足は一瞬だけ浮く。
   const knee = G?.kneePulse ?? 0;
   if (knee > 0) {
@@ -720,24 +648,7 @@ function posePin(host: GrabbedHost, G: GrappleView | null, pose: PoseValues, pul
     pose.HeadYaw = Mathf.lerp(pose.HeadYaw, Mathf.clamp(toCam * 0.6, -30, 30), fold * 0.8);
   }
 
-  // 二人目に右手首を掴まれて「えっ？（なにするの？）」と、掴んだ相手へ振り向く。
-  const entranceLook = G?.wallEntranceLook ?? 0;
-  if (entranceLook > 0.001 && G?.wallEntrantPosition) {
-    const to = G.wallEntrantPosition.clone().sub(host.position);
-    to.y = 0;
-    if (to.lengthSq() > 1e-4) {
-      const local = host.localDirection(to.normalize());
-      const yaw = Mathf.clamp(Math.atan2(local.x, local.z) * DEG, -42, 42);
-      pose.HeadYaw = Mathf.lerp(pose.HeadYaw, yaw, entranceLook);
-      // 顔を上げて相手を見る（膝のあとの前かがみから首だけ起こす）。
-      pose.HeadPitch = Mathf.lerp(pose.HeadPitch, -6, entranceLook);
-      pose.TorsoYaw = Mathf.lerp(pose.TorsoYaw, yaw * 0.18, entranceLook);
-      // 「なにするの？」の戸惑いで、首を少しかしげる。
-      pose.HeadRoll += 7 * (G.wallEntranceSurprise ?? 0) * sgn(yaw) * entranceLook;
-    }
-  }
-
-  if (G && !G.isWallPin) {
+  if (G) {
     const kneeReset = G.kneeResetLift ?? 0;
     if (kneeReset > 0) {
       pose.TorsoPitch = Mathf.lerp(pose.TorsoPitch, 6, kneeReset);
@@ -756,74 +667,22 @@ function posePin(host: GrabbedHost, G: GrappleView | null, pose: PoseValues, pul
 
   pose.Grip = 1;
 
-  // 3 人がかり: 彼女はグロッキーで、壁にもたれてずり落ちる。腰が落ち、足が前へ投げ出され、上体は壁に背中を預けて
-  // （前へ倒さず、わずかに反らせる）、頭は力なく後ろへ傾いて横へ垂れる。腹で折れる動きや顔パンの反応は、この上に重なる
-  // （順番が逆だと、グロッキーの角度が折れの動きを上書きして、殴られても体が動かない。実測）。
-  const groggy = G?.wallGangWeight ?? 0;
-  if (groggy > 0.001) {
-    pose.HipsOffset.y -= 0.26 * groggy;
-    pose.TorsoPitch = Mathf.lerp(pose.TorsoPitch, -4, groggy);
-    pose.HeadPitch = Mathf.lerp(pose.HeadPitch, -8, groggy);
-    pose.HeadRoll += (16 + Math.sin(time * 1.3) * 3) * groggy;
-    pose.TorsoRoll += Math.sin(time * 1.7) * 2.0 * groggy;
-
-    // 壁をずり落ちて、足が前へ投げ出される（壁から離れる向きが前）。
-    pose.FootL.add(v3(0, 0, 0.20 * groggy));
-    pose.FootR.add(v3(0, 0, 0.26 * groggy));
+  // 拘束中の腹パン: 腹で折れて膝が抜ける。
+  const hit = hv.HeldBellyPunchFold;
+  if (hit > 0) {
+    const impact = hv.HeldBellyPunchImpact;
+    pose.TorsoPitch = Mathf.lerp(pose.TorsoPitch, Mathf.clamp(42 * impact, 30, 52), hit);
+    pose.HeadPitch = Mathf.lerp(pose.HeadPitch, -54, hit);
+    pose.HipsOffset.y -= 0.065 * impact * hit;
+    pose.HipsOffset.z -= 0.075 * impact * hit;
   }
 
-  // 二体がかり（Y 字）の腹パン: 両腕は壁に固定されたまま、腹で折れて膝が抜ける。腕のポーズ値は触らない。
-  // 手首は SolveOverheadArms が world 固定しているので、上体が折れると肘が曲がり「押さえ込まれたまま殴られている」形になる。
-  const wallHit = hv.HeldBellyPunchFold;
-  if (wallHit > 0 && G && G.wallSplitWeight > 0.5) {
-    // 打った側と逆へ逃げる（拘束役が左で打てば、彼女の左から来るので右へ）。
-    const side = G.wallSplitPunchLeft ? -1 : 1;
-    const fatigue = hv.HeldBellyPunchFatigue;
-    const fold = wallHit;
-
-    // 壁の反り（-3°）から前へ折る。正面の押さえつけ（52°）ほど深くは折らない（深いと、腕を伸ばしたまま吊られた画になる）。
-    // 重さ（序盤 0.7 → 締め 1.7）で折れの深さ・沈み・横揺れが変わる。
-    const impact = hv.HeldBellyPunchImpact;
-    pose.TorsoPitch = Mathf.lerp(pose.TorsoPitch, (32 + 6 * fatigue) * impact, fold);
-    // 胴の前傾を首で打ち消し、腹で折れても顔は前に残す（前髪で顔が隠れない）。
-    // 締めの impact=1.7 だと -98° まで反って天井を向くので -78° で止める。折れても目・鼻がカメラ側に残る上限（実測）。
-    const splitHeadPitch = Math.max(-78, (-62 - 4 * fatigue) * Mathf.lerp(1, impact, 0.6));
-    pose.HeadPitch = Mathf.lerp(pose.HeadPitch, splitHeadPitch, fold);
-    pose.HeadYaw += side * 10 * impact * fold;
-    pose.TorsoRoll += side * 6 * impact * fold;
-    pose.HipsOffset.y -= (0.10 + 0.03 * fatigue) * impact * fold;
-    // ローカルの -Z が壁側。殴られて上体が前へ折れるぶん、腰は壁から少し離れる。
-    // 締めの膝入れ（重さ 1.5 以上）は、腰が膝の側へ出ると腹が膝へ食い込むので出さない。
-    pose.HipsOffset.z += (impact > 1.5 ? 0 : 0.03 * impact) * fold;
-    pose.HipsOffset.x += side * 0.03 * impact * fold;
-
-    // 締めの膝は腹を突き上げるので、当たった瞬間に体が持ち上がる（足が床から浮く）。
-    const lift = Mathf.clamp01((impact - 1.2) / 0.5) * fold;
-    pose.HipsOffset.y += 0.07 * lift;
-    pose.FootL.y += 0.05 * lift;
-    pose.FootR.y += 0.05 * lift;
-
-    // 当たった瞬間だけ頭と肩が短く揺れる（0.15 秒で消える）。重いほど大きい。
-    const age = hv.HeldBellyPunchAge;
-    const shake = Math.exp(-age * 14) * Math.sin(age * 55) * fold * impact;
-    pose.HeadPitch += shake * 3;
-    pose.TorsoRoll += shake * 2;
-  } else if (wallHit > 0) {
-    const impact = hv.HeldBellyPunchImpact;
-    pose.TorsoPitch = Mathf.lerp(pose.TorsoPitch, Mathf.clamp(42 * impact, 30, 52), wallHit);
-    pose.HeadPitch = Mathf.lerp(pose.HeadPitch, -54, wallHit);
-    pose.HipsOffset.y -= 0.065 * impact * wallHit;
-    pose.HipsOffset.z -= 0.075 * impact * wallHit;
-  }
-
-  // 3 人がかり・レーン拘束の顔パン: 殴られた側と反対へ頭が弾かれる（腹の折れとは別に、頭だけが動く）。
+  // 拘束中の顔パン: 殴られた側と反対へ頭が弾かれる（腹の折れとは別に、頭だけが動く）。
   const faceHit = hv.HeldFacePunchImpulse;
   if (faceHit > 0) {
-    const faceSide = G && G.wallSplitFace
-      ? (hv.facePunchLocalX >= 0 ? -1 : 1)
-      : (hv.hasFacePunchDirection && Math.abs(hv.facePunchLocalX) >= 0.15
-        ? sgn(hv.facePunchLocalX)
-        : (host.cameraYawToMe() >= 0 ? 1 : -1));
+    const faceSide = hv.hasFacePunchDirection && Math.abs(hv.facePunchLocalX) >= 0.15
+      ? sgn(hv.facePunchLocalX)
+      : (host.cameraYawToMe() >= 0 ? 1 : -1);
     pose.HeadYaw += faceSide * 62 * faceHit;
     pose.HeadRoll += faceSide * 18 * faceHit;
     pose.HeadPitch += 14 * faceHit;
@@ -832,13 +691,6 @@ function posePin(host: GrabbedHost, G: GrappleView | null, pose: PoseValues, pul
     // 顔を殴られて足がもつれる（膝が少し沈み、腰が殴られた側と反対へ流れる）。
     pose.HipsOffset.y -= 0.05 * faceHit;
     pose.HipsOffset.x += faceSide * 0.05 * faceHit;
-  }
-
-  // 3 人がかりの顔パン中だけ、頭がカメラから 42° を超えて背かないようにする（普段は自然に垂れる）。
-  // 上体の TorsoYaw を差し引いて頭の合計で制限。42° は腹パンの折れを足しても 60° 未満に収まる値（実測）。
-  if (groggy > 0.001 && faceHit > 0.001) {
-    const camYaw = host.cameraYawToMe();
-    pose.HeadYaw = Mathf.clamp(pose.HeadYaw, camYaw - 42 - pose.TorsoYaw, camYaw + 42 - pose.TorsoYaw);
   }
 
   // 構えの足の位置から始める。Rest（T ポーズ）のままだと脚が伸びきって爪先立ちになり、「踏ん張り」ではなく「吊られている」画になる。

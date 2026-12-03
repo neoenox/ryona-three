@@ -3,7 +3,6 @@
 // 画面の中央には常にキャラクターが立つので、HUD は左下と左上の隅に寄せる（配置は DOM 側）。
 import { AttackLibrary, CombatConstants, GrappleKind } from '../core';
 import { EnemyPhase } from './enemyBrain';
-import { WallStage } from './grappleSession';
 import { MountBeat } from './feel/groundMount';
 import { Mathf } from '../unity/math';
 
@@ -41,22 +40,12 @@ export interface HudGrapple {
   isGrappled: boolean;
   isHandingOff: boolean;
   kind: GrappleKind;
-  isWallPin: boolean;
   progress: number;
   requiredInputs: number;
   inputCount: number;
   isStruggleSuppressed: boolean;
-  isWallTransition: boolean;
-  wallPhase: WallStage;
   frontEscapeRemaining: number;
   isPreparingPinHandOff: boolean;
-  isWallGangActive: boolean;
-  wallGangHits: number;
-  wallGangTotal: number;
-  isWallSplitActive: boolean;
-  wallSplitHits: number;
-  wallPauseRemaining: number;
-  isWallSequenceActive: boolean;
   hasTimeLimit: boolean;
   remaining: number;
 }
@@ -301,7 +290,7 @@ export class MatchHud {
 
     // 後ろから掴まれたときは振りほどきにくい。見た目は同じ掴みなので、せめて文字で分かるようにする。
     const where = g.kind === GrappleKind.Back ? '（後ろから）'
-      : g.kind === GrappleKind.Pin ? (g.isWallPin ? '（壁に押さえつけ）' : '（押さえつけ）')
+      : g.kind === GrappleKind.Pin ? '（押さえつけ）'
         : g.kind === GrappleKind.BearHug ? '（ベアハッグ）'
           : g.kind === GrappleKind.AnkleGrab ? '（足を掴まれている）' : '';
 
@@ -314,31 +303,11 @@ export class MatchHud {
   }
 
   private grappleTail(g: HudGrapple, bp: HudBellyPunch | null): { tail: string; danger: boolean } {
-    if (g.isWallTransition) {
-      let tail: string;
-      switch (g.wallPhase) {
-        case WallStage.Grab: tail = '掴まれた'; break;
-        case WallStage.Rise: tail = '壁がせり上がる'; break;
-        case WallStage.Throw: tail = '壁へ投げられる'; break;
-        case WallStage.Slam: tail = '壁に叩きつけられた'; break;
-        case WallStage.Lean: tail = '壁をずり落ちる'; break;
-        case WallStage.Regrip: tail = '両腕を掴まれる'; break;
-        case WallStage.Restrain: tail = '引き起こされる'; break;
-        case WallStage.TossWindup: case WallStage.TossAir: tail = 'レーンへ投げられる'; break;
-        case WallStage.TossLand: tail = '着地'; break;
-        default: tail = '両手首を押さえられる';
-      }
-      return { tail, danger: true };
-    }
     if (g.frontEscapeRemaining > 0) {
       const attack = g.kind === GrappleKind.BearHug ? '締め付け' : '膝蹴り';
       return { tail: `${attack}まで ${g.frontEscapeRemaining.toFixed(1)}s`, danger: g.frontEscapeRemaining <= 0.5 };
     }
     if (g.isPreparingPinHandOff) return { tail: '背後から敵が来る', danger: true };
-    if (g.isWallGangActive) return { tail: `3人がかり ${g.wallGangHits}/${g.wallGangTotal}`, danger: true };
-    if (g.isWallSplitActive) return { tail: `2人がかり ${g.wallSplitHits}/${CombatConstants.WallSplitPunchCount}`, danger: true };
-    if (g.wallPauseRemaining > 0) return { tail: `次の攻撃まで ${g.wallPauseRemaining.toFixed(1)}s`, danger: g.wallPauseRemaining <= 0.5 };
-    if (g.isWallSequenceActive) return { tail: '連打で逃げる', danger: true };
     if (g.hasTimeLimit) {
       // 足取りは時間切れで「解放」ではなく前へ転ぶので、文言を分ける。時間切れは危険色にはしない。
       return { tail: g.kind === GrappleKind.AnkleGrab ? `あと ${g.remaining.toFixed(1)}s で転ぶ` : `あと ${g.remaining.toFixed(1)}s で解放`, danger: false };

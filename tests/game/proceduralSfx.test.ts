@@ -10,7 +10,6 @@ describe('効果音の定義', () => {
     expect(SfxId.Swing).toBe(0);
     expect(SfxId.Impact).toBe(1);
     expect(SfxId.Tell).toBe(5);
-    expect(SfxId.WallSlam).toBe(14);
   });
 
   test('定数（44.1kHz・ピーク 0.9・ボイス 6/4）', () => {
@@ -20,10 +19,9 @@ describe('効果音の定義', () => {
     expect(SpatialVoices).toBe(4);
   });
 
-  test('音量の表（Swing は 3dB 下、WallSlam は 1.35、Step 0.30）', () => {
+  test('音量の表（Swing は 3dB 下、Step 0.30）', () => {
     expect(gain(SfxId.Swing)).toBeCloseTo(0.38, 6);
     expect(gain(SfxId.Impact)).toBeCloseTo(0.95, 6);
-    expect(gain(SfxId.WallSlam)).toBeCloseTo(1.35, 6);
     expect(gain(SfxId.Stagger)).toBeCloseTo(1.00, 6);
     expect(gain(SfxId.Step)).toBeCloseTo(0.30, 6);
     expect(gain(SfxId.HurtBelly)).toBeCloseTo(0.80, 6);

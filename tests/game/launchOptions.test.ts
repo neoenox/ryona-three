@@ -81,11 +81,11 @@ describe('LaunchOptions: URL のクエリ', () => {
   afterEach(() => { vi.restoreAllMocks(); });
 
   test('?flag&key=value を -flag -key=value として読む', () => {
-    const o = LaunchOptions.fromQuery('?pintest&pinburstframes=200&wallhandgap=0.09&nowallpin');
+    const o = LaunchOptions.fromQuery('?pintest&pinburstframes=200&speed=0.09&pinballtest');
     expect(o.has('-pintest')).toBe(true);
-    expect(o.has('-nowallpin')).toBe(true);
+    expect(o.has('-pinballtest')).toBe(true);
     expect(o.tryInt('-pinburstframes')).toBe(200);
-    expect(o.tryFloat('-wallhandgap')).toBe(0.09);
+    expect(o.tryFloat('-speed')).toBe(0.09);
     expect(o.value('-pintest'), '値なしのフラグは、次の項目を値として拾わない').toBeNull();
   });
 
@@ -109,11 +109,6 @@ describe('LaunchOptions: URL のクエリ', () => {
     expect(o.value('game'), '壊れたキーは game の値を奪わない').toBeNull();
   });
 
-  test('?walladapter は WallDirector 差し替えのフラグとして読める', () => {
-    expect(LaunchOptions.fromQuery('?walladapter').has('walladapter')).toBe(true);
-    expect(LaunchOptions.fromQuery('?animpose&walladapter').has('walladapter')).toBe(true);
-    expect(LaunchOptions.fromQuery('?animpose').has('walladapter')).toBe(false);
-  });
 });
 
 describe('LaunchOptions: フラグの登録簿', () => {
@@ -121,7 +116,7 @@ describe('LaunchOptions: フラグの登録簿', () => {
 
   test('登録済みのフラグは警告しない', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    new LaunchOptions(['-game', '-walladapter', '-wallhandgap=0.09', '-cam=2', '-holdmove', '-holdlight', '-title']);
+    new LaunchOptions(['-game', '-pinballtest', '-speed=0.09', '-cam=2', '-holdmove', '-holdlight', '-title']);
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -154,16 +149,16 @@ describe('LaunchOptions: フラグの登録簿', () => {
     expect(isKnownLaunchFlag('holdmove')).toBe(true);
     expect(isKnownLaunchFlag('-HOLDMASH')).toBe(true);
     expect(isKnownLaunchFlag('hold')).toBe(true);
-    expect(isKnownLaunchFlag('-WallAdapter')).toBe(true);
-    expect(isKnownLaunchFlag('walladapterx')).toBe(false);
+    expect(isKnownLaunchFlag('-PinballTest')).toBe(true);
+    expect(isKnownLaunchFlag('pinballtestx')).toBe(false);
     expect(isKnownLaunchFlag('gaem')).toBe(false);
   });
 
   test('登録簿は読み取り側のフラグを網羅し、項目の形が揃っている', () => {
     const used = [
-      'sandbox', 'demo', 'spike', 'game', 'animpose', 'walladapter', 'wallhandgap', 'speed', 'loop', 'walllog',
-      'nosway', 'paused', 'cam', 'lab', 'gamelog', 'titleshot', 'motiondebug', 'jointlog', 'sfxlog',
-      'wristlocktest', 'nowallpin', 'pinballtest', 'handoffkind', 'wristpulltest', 'wristpullcounter',
+      'sandbox', 'game', 'speed',
+      'nosway', 'paused', 'cam', 'gamelog', 'titleshot', 'motiondebug', 'jointlog', 'sfxlog',
+      'wristlocktest', 'pinballtest', 'handoffkind', 'wristpulltest', 'wristpullcounter',
       'holdmove', 'holdright', 'holdlight', 'leftpunch', 'holdattack', 'holdmash', 'attackinterval',
       'downlaunch', 'statlog', 'title', 'sfxaudition', 'encountertest', 'grappletest', 'hudshot',
       'occlog', 'camlog', 'vrmlog', 'maxwaves', 'screenspan', 'state', 'kind',

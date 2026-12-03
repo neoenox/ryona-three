@@ -157,7 +157,7 @@ describe('再生（Play）', () => {
   test('定数: 声は 2D 6 本・3D 4 本。基準音量の表は C# どおり', () => {
     expect(Voices).toBe(6);
     expect(SpatialVoices).toBe(4);
-    expect([SfxId.Swing, SfxId.Impact, SfxId.WallSlam, SfxId.Stagger].map(gain)).toEqual([0.38, 0.95, 1.35, 1.00]);
+    expect([SfxId.Swing, SfxId.Impact, SfxId.Stagger].map(gain)).toEqual([0.38, 0.95, 1.00]);
   });
   test('AudioListener を彼女の位置へ動かす（後半のアリーナでも 3D 音が減衰しない）', () => {
     const { ctx, sfx } = (() => { const h = fakeContext(); return { ...h, sfx: new WebAudioSfx(h.ctx, fixed(0.5)) }; })();

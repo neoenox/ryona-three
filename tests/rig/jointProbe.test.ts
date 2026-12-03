@@ -27,8 +27,7 @@ function run(grapple: GrappleView | null, seconds: number, hook?: (a: CharacterA
 }
 
 const view = (kind: GrappleKind): GrappleView => ({
-  isGrappled: true, isHandingOff: false, kind, pushPulse: 0, wallPinWeight: 0, isWallTransition: false,
-  wallSplitWeight: 0, wallGangWeight: 0, captor: null,
+  isGrappled: true, isHandingOff: false, kind, pushPulse: 0, captor: null,
 });
 
 describe('数式の部品', () => {
@@ -125,7 +124,7 @@ describe('移植した姿勢の一巡: 人体の可動域に収まる', () => {
       const sk = buildSkeleton();
       const stats = new PlayerStats(new LaunchOptions([]));
       const combat = { isAttacking: false } as { isAttacking: boolean; currentAttack?: unknown };
-      const g = { isGrappled: false, isHandingOff: false, kind: 0, pushPulse: 0, wallPinWeight: 0, isWallTransition: false, wallSplitWeight: 0, wallGangWeight: 0, captor: null } as Record<string, unknown>;
+      const g = { isGrappled: false, isHandingOff: false, kind: 0, pushPulse: 0, captor: null } as Record<string, unknown>;
       const anim = new CharacterAnimator({ rig: sk.rig, model: UTransform.of(sk.root), stats, combat: combat as never, grapple: g as never });
       setup(anim, combat, g);
       for (let t = 0; t < secs; t += DT) { stats.update(DT); anim.lateUpdate({ time: t, deltaTime: DT }); }

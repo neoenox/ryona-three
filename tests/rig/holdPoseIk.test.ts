@@ -1,11 +1,11 @@
-// AnkleHoldPose / WallKneeStrikePose / EnemyFigure.HoldPose の移植のテスト。
+// AnkleHoldPose / EnemyFigure.HoldPose の移植のテスト。
 // 期待値は C# の定数・式から出した。
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { buildEnemyFigure } from '../../src/rig/enemyFigure';
 import {
   braceHoldUpperBody, isAnkle, plantHoldFeet, poseBackHold, settleElbowHinge,
-  solveAnkleHold, solveTwoBone, solveWallKneeStrike,
+  solveAnkleHold, solveTwoBone,
 } from '../../src/rig/holdPoseIk';
 import { GrappleKind } from '../../src/core';
 import { v3 } from '../../src/unity/math';
@@ -80,33 +80,6 @@ describe('AnkleHoldPose（足取り）', () => {
   });
 });
 
-describe('WallKneeStrikePose（壁の膝）', () => {
-  test('突き上げで内側の脚の付け根が腹の点へ向く（効きは thrust の SmoothStep）', () => {
-    const { joints } = buildEnemyFigure();
-    joints.root.updateMatrixWorld(true);
-    const her = v3(0, 0, 0.4);
-    const herForward = v3(0, 0, -1); // 彼女は壁（-Z）を向く
-    const before = joints.hipR.quaternion.clone();
-    solveWallKneeStrike(joints, her, herForward, 1, false);
-    expect(joints.hipR.quaternion.angleTo(before)).toBeGreaterThan(0.01);
-
-    const { joints: j2 } = buildEnemyFigure();
-    j2.root.updateMatrixWorld(true);
-    const b2 = j2.hipR.quaternion.clone();
-    solveWallKneeStrike(j2, her, herForward, 0.01, false);
-    expect(j2.hipR.quaternion.angleTo(b2)).toBeCloseTo(0, 6); // thrust <= 0.02 で何もしない
-  });
-
-  test('蹴りは膝ではなく足首を腹へ向ける（狙いの高さ 0.86 / 前 0.14）', () => {
-    const { joints } = buildEnemyFigure();
-    joints.root.updateMatrixWorld(true);
-    const her = v3(0, 0, 0.4);
-    const herForward = v3(0, 0, -1);
-    const q0 = joints.hipR.quaternion.clone();
-    solveWallKneeStrike(joints, her, herForward, 1, true);
-    expect(joints.hipR.quaternion.angleTo(q0)).toBeGreaterThan(0.01);
-  });
-});
 
 describe('EnemyFigure.HoldPose（背面拘束の上体と足）', () => {
   test('PoseBackHold: 腰が沈み、上体が折れ、足は元の位置へ戻る', () => {
@@ -174,29 +147,4 @@ describe('肘の蝶番は親が回っていても手首を動かさない（実�
       expect(after.distanceTo(goal)).toBeLessThan(0.05);
     });
   }
-});
-
-describe('膝蹴りの腰の回転は親が回っていても同じ（world の回転差を局所へ掛けていた不具合の回帰）', () => {
-  const measure = (yaw: number) => {
-    const { joints } = buildEnemyFigure();
-    const holder = new THREE.Group();
-    holder.add(joints.root);
-    holder.position.set(-5.3, 0, 0.1);
-    holder.rotation.set(0, yaw, 0);
-    holder.updateWorldMatrix(true, true);
-    const front = new THREE.Vector3(0, 0, 1).applyQuaternion(holder.quaternion);
-    const her = holder.position.clone().addScaledVector(front, 0.7);
-    solveWallKneeStrike(joints, her, front.clone().negate(), 1, false);
-    holder.updateWorldMatrix(true, true);
-    const knee = [joints.kneeL, joints.kneeR].map(n => holder.worldToLocal(n.getWorldPosition(new THREE.Vector3())));
-    return knee;
-  };
-  test('敵の局所で測った膝の位置が親の向きによらず同じ', () => {
-    const base0 = measure(0);
-    for (const yaw of [-Math.PI / 2, 1.1, Math.PI]) {
-      const r = measure(yaw);
-      expect(r[0].distanceTo(base0[0])).toBeLessThan(0.02);
-      expect(r[1].distanceTo(base0[1])).toBeLessThan(0.02);
-    }
-  });
 });

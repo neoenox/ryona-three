@@ -36,14 +36,6 @@ export interface OcclusionInput {
   readonly screenHeight: number;
   /** この敵が馬乗りの攻撃役で起き上がりを塞いでいる間。 */
   readonly inMountShot: boolean;
-  /** 壁拘束中。 */
-  readonly wallShot: boolean;
-  /** 壁の二人・三人がかりの正面ショットで、この敵が拘束役／アシスト／三人目。 */
-  readonly splitShot: boolean;
-  /** この敵が壁拘束の拘束役。 */
-  readonly isWallCaptor: boolean;
-  /** 壁拘束の拘束役と彼女の位置（InFrontOfWallShot 用）。拘束役が居なければ null。 */
-  readonly wallCaptorPosition: THREE.Vector3 | null;
   /** 拘束中の拘束役と殴打役。消すと腹パン／顔パンの演出が成立しないので近接フェードから守る。 */
   readonly heldParticipant: boolean;
   /** 彼女の顔の位置。カメラと顔を結ぶ線に体の一部が入ったら、体の中心が外れていても透かす。 */
@@ -89,9 +81,7 @@ export class OcclusionFade {
   update(dt: number, input: OcclusionInput | null): void {
     if (!input) return;
 
-    const inFrontOfWallShot = input.wallShot && !input.isWallCaptor && !input.splitShot && this.inFrontOfWallShot(input);
-
-    let target = inFrontOfWallShot ? 0 : 1;
+    let target = 1;
     // 拘束の参加者（拘束役・殴り役）は透かさない。掴んでいる本人が消えると、彼女だけが空中に
     // ポーズを取っているように見えて状況が読めず、透けた体との貫通も丸見えになる。
     // 顔が腕で隠れることはあるが、それは拘束の画として自然なので許容する。
@@ -100,10 +90,10 @@ export class OcclusionFade {
     else this.faceHold = Math.max(0, this.faceHold - dt);
     const faceBlocked = this.faceHold > 0;
     if (faceBlocked) target = this.minAlpha;
-    else if (!input.heldParticipant && !input.wallShot && !input.inMountShot && this.isOccluding(input)) target = this.minAlpha;
+    else if (!input.heldParticipant && !input.inMountShot && this.isOccluding(input)) target = this.minAlpha;
     if (Math.abs(target - this._alpha) < 1e-5 && this.applied) return;
 
-    this._alpha = inFrontOfWallShot || faceBlocked || input.inMountShot || this.fadeSeconds <= 0.001
+    this._alpha = faceBlocked || input.inMountShot || this.fadeSeconds <= 0.001
       ? target
       : Mathf.moveTowards(this._alpha, target, dt / this.fadeSeconds);
 
@@ -177,13 +167,6 @@ export class OcclusionFade {
       if (segmentHits(proxy, eye, end)) { this.debugWhy = 'face'; return true; }
     }
     return false;
-  }
-
-  /** 腕や胴が画面を塞ぐので、敵の中心が画面外でも奥行きで判定する。 */
-  inFrontOfWallShot(input: OcclusionInput): boolean {
-    if (!input.wallCaptorPosition) return false;
-    const middle = input.playerPosition.clone().add(input.wallCaptorPosition).multiplyScalar(0.5);
-    return input.selfPosition.clone().sub(middle).dot(input.cameraForward) < 0.45;
   }
 
   apply(alpha: number): void {

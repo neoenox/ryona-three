@@ -1,5 +1,5 @@
 // EnemyFigure.Step.cs / AttackPose.cs の移植のテスト（基本姿勢・歩行・補間・倒れ）。
-// 期待値は C# の式・定数から出した。拘束・壁・タッグの分岐はまだ対象外。
+// 期待値は C# の式・定数から出した。拘束・タッグの分岐はまだ対象外。
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { AttackId, EnemyPhase } from '../../src/game/enemyBrain';

@@ -105,20 +105,6 @@ describe('結線 runner', () => {
     expect(Number.isFinite(s.runner.joints.shoulderR.rotation.x)).toBe(true);
   });
 
-  test('壁の位相が入っていても例外なく更新できる', () => {
-    const s = setup();
-    const q = {
-      find: () => null, nearest: () => null, third: null, splitStarted: false,
-      splitKick: false, splitWeight: 0, splitWeightR: 0,
-      isWallEntranceCalled: false, isWallEntranceWalking: false, wallTossSide: 1,
-      hasThird: false,
-      tryGetWallGangSlot: () => null,
-      wallSplitKneeWeight: () => 0, wallSplitKneeThrust: () => 0, wallSplitFaceStep: () => 0,
-    };
-    s.brain.world.wall = q;
-    s.runner.update(s.brain, { ...s.env, wall: q }, 1 / 60);
-    expect(Number.isFinite(s.runner.joints.hips.position.x)).toBe(true);
-  });
 });
 
 describe('馬乗り・引き起こしの姿勢の結線（EnemyFigure.Mount / HaulUpPose の呼び出し）', () => {
@@ -184,39 +170,5 @@ describe('馬乗り・引き起こしの姿勢の結線（EnemyFigure.Mount / Ha
     };
     expect(run(1)).toBeLessThan(0.30);
     expect(run(1)).toBeLessThan(run(0) - 0.05);
-  });
-});
-
-describe('壁の手首固定（OverheadHoldPose）の呼び出し', () => {
-  test('壁拘束の押さえ役の腕は、握りの重みで動く。重みが 0 なら通常の姿勢のまま（呼び出しが無かったころは、重みを変えても腕が動かなかった）', () => {
-    const rig = () => ({
-      head: v3(0, 1.55, 0), neck: v3(0, 1.4, 0), hips: v3(0, 0.9, 0), chest: v3(0, 1.2, 0), spine: v3(0, 1.0, 0),
-      lUpperArm: v3(-0.2, 1.3, 0), rUpperArm: v3(0.2, 1.3, 0), lLowerArm: v3(-0.25, 1.6, 0.05), rLowerArm: v3(0.25, 1.6, 0.05),
-      lHand: v3(-0.25, 1.9, 0.1), rHand: v3(0.25, 1.9, 0.1), lFoot: v3(-0.1, 0.05, 0),
-    });
-    const wrists = (grip: number | null, stageNo = 8) => {
-      const s = setup();
-      s.brain.place(v3(0, 0, 1.3), Math.PI);
-      if (grip !== null) {
-        const session = {
-          wallGripWeight: grip, wallRestraintWeight: grip, stage: stageNo, wallTossLower: 0, isWallToss: false,
-          splitWeight: 0, splitWeightR: 0, gangWeight: 0, assist: null, third: null, strikeOf: () => null,
-        };
-        (s.brain as unknown as { world: { grapple: unknown } }).world.grapple = {
-          isGrappled: true, isWallPin: true, captor: s.brain, kind: 2, session, wallAssistGrip: 0,
-          grabContactWeight: 0, pinHandOffGrip: () => 0, handOffTurn: 0, kneePulse: 0, progress: 0,
-        };
-      }
-      const env = { ...s.env, herPos: v3(0, 0, 0), herForward: v3(0, 0, -1), targetRig: rig() };
-      for (let i = 0; i < 4; i++) { s.advance(1 / 60); s.runner.update(s.brain, env, 1 / 60); }
-      s.runner.holder.updateWorldMatrix(true, true);
-      return [s.runner.joints.wristL, s.runner.joints.wristR].map(j => j.getWorldPosition(new THREE.Vector3()));
-    };
-    const none = wrists(null), zero = wrists(0), full = wrists(1);
-    expect(zero[1].distanceTo(none[1])).toBeLessThan(0.02);
-    expect(full[1].distanceTo(zero[1])).toBeGreaterThan(0.1);
-    expect(Number.isFinite(full[0].y)).toBe(true);
-    // 握りが満ちて貼り付き前（Restrain）でも落ちない（位置だけの rig で彼女の骨を曲げようとして落ちた実機の不具合の回帰）
-    expect(() => wrists(1, 7)).not.toThrow();
   });
 });

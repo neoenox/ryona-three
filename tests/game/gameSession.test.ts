@@ -5,8 +5,6 @@ import { GameSession } from '../../src/game/gameSession';
 import { LaunchOptions } from '../../src/game/launchOptions';
 import { EnemyPhase } from '../../src/game/enemyBrain';
 import { StartX } from '../../src/game/encounterDirector';
-import { WallStage } from '../../src/game/grappleSession';
-import { WallFaceZ } from '../../src/game/gameSession';
 import { RyonaConfig } from '../../src/game/config/ryonaConfig';
 import { CombatConstants, GrappleKind } from '../../src/core';
 
@@ -120,26 +118,6 @@ describe('GameSession 結合', () => {
     expect(seen).toContain('J / K / L を連打して脱出');
   });
 
-  it('壁の近くで押さえつけられると壁拘束になり、段階が進んで彼女が壁の手前（faceZ − 0.46）へ押し出される（WallDirector の結線）', () => {
-    const s = make();
-    s.stats.setGodMode(true);
-    const stages = new Set<WallStage>();
-    for (let i = 0; i < 60 * 40 && !(s.grapple.isWallPin && s.grapple.session.stage >= WallStage.Slam); i++) {
-      s.update(DT, { struggle: s.grapple.isGrappled && !s.grapple.isWallPin && i % 2 === 0 });
-      if (s.grapple.isWallPin) stages.add(s.grapple.session.stage);
-    }
-    expect(s.grapple.isWallPin).toBe(true);
-    expect(stages.has(WallStage.Grab)).toBe(true);
-    expect(stages.has(WallStage.Rise)).toBe(true);
-    expect(s.grapple.session.stage).toBeGreaterThanOrEqual(WallStage.Slam);
-    // 壁側へ押し出されていること（Unity の WallPinRuntimeTests と同じ意図）。
-    // Slam 直後は wallContactDepth(0.10) だけ手前、Restrain 完了でカプセル半径 0.46m 手前へ寄る。
-    expect(s.body.position.z).toBeGreaterThan(WallFaceZ - 0.60);
-    expect(s.body.position.z).toBeLessThanOrEqual(WallFaceZ - 0.46 + 0.10 + 0.02);
-    // HUD は壁の段階を案内する
-    s.update(DT, {});
-    expect(s.hudView.grappleText).toContain('壁');
-  });
 
   it('三人称カメラと演出が組み込まれ、毎フレーム構図を決めている（CameraDirector / ThirdPersonCamera の結線）', () => {
     const s = make();
@@ -177,24 +155,6 @@ describe('GameSession 結合', () => {
     expect(s.cameraRig.effectDistanceScale).toBeCloseTo(0.25, 3);
   });
 
-  it('壁拘束が最後まで進む: 膝 5 発 → 二人目の登場（二人がかり）→ 三人がかり → 投げ捨て（膝の完了を WallDirector へ伝える結線）', () => {
-    const s = make();
-    s.stats.setGodMode(true);
-    let knees = 0, split = false, gang = false, toss = false;
-    for (let i = 0; i < 60 * 60 && !toss; i++) {
-      s.update(DT, { struggle: s.grapple.isGrappled && !s.grapple.isWallPin && i % 2 === 0 });
-      const ws = s.grapple.session;
-      knees = Math.max(knees, s.grapple.kneeCount);
-      if (ws.splitStarted) split = true;
-      if (ws.gangActive) gang = true;
-      if (ws.isWall && ws.stage >= WallStage.TossWindup) toss = true;
-    }
-    expect(knees).toBeGreaterThanOrEqual(5);
-    // これが無いと膝待ちのタイムアウト（30 秒）まで二人目が呼ばれず、二人がかりが始まる前に拘束が切れていた
-    expect(split).toBe(true);
-    expect(gang).toBe(true);
-    expect(toss).toBe(true);
-  });
 
   it('PlayerStats の位置・向きが体と同期している（腹パンの発注が「正面寄りの敵」を探すのに使う）', () => {
     const s = make();
@@ -208,7 +168,6 @@ describe('GameSession 結合', () => {
   it('拘束中は stats.grapple が本物の掴みを指し、moveX:1 を入れ続けても位置が動かない（PlayerStats → PlayerMotor の拘束判定の結線）', () => {
     const s = make();
     s.stats.setGodMode(true);
-    s.sites.splice(0); // 壁押さえつけではなく背後からの掴みにする
     for (let i = 0; i < 60 * 40 && !(s.grapple.isGrappled && s.grapple.kind === GrappleKind.Back); i++) {
       s.update(DT, { struggle: s.grapple.isGrappled && s.grapple.kind !== GrappleKind.Back && i % 2 === 0 });
     }
@@ -228,7 +187,6 @@ describe('GameSession 結合', () => {
   it('拘束中に腹パンが入ると heldBellyDamage が増える（PlayerStats → GrappleContext の結線）', () => {
     const s = make();
     s.stats.setGodMode(true);
-    s.sites.splice(0);
     let belly = 0;
     for (let i = 0; i < 60 * 90 && belly === 0; i++) {
       s.update(DT, { struggle: s.grapple.isGrappled && s.grapple.kind !== GrappleKind.Back && i % 2 === 0 });
@@ -247,7 +205,6 @@ describe('GameSession 結合', () => {
   it('背後から掴まれると、正面の敵が腹パンを入れ始める（同期されていなかったころは、発注が相手を見つけられず一度も始まらなかった）', () => {
     const s = make();
     s.stats.setGodMode(true);
-    s.sites.splice(0); // 壁の近くでは壁押さえつけになるので、壁を無くして背後の掴みにする
     let combo = false, back = false;
     for (let i = 0; i < 60 * 90 && !combo; i++) {
       s.update(DT, { struggle: s.grapple.isGrappled && s.grapple.kind !== 0 && i % 2 === 0 });
@@ -261,7 +218,6 @@ describe('GameSession 結合', () => {
   it('腹パンの連撃が実際に当たる（投げの着地で一発目、命中のあとに次を発注する。呼び出しが無かったころは、一発も当たらなかった）', () => {
     const s = make();
     s.stats.setGodMode(true);
-    s.sites.splice(0);
     let maxHits = 0;
     let downed = false, cameraActive = false, maxBlend = 0;
     for (let i = 0; i < 60 * 60 && !downed; i++) {
@@ -399,12 +355,6 @@ describe('GameSession GOD モード（G）の配線', () => {
   });
 });
 
-describe('GameSession -nowallpin の配線', () => {
-  it('-nowallpin を付けたときだけ、敵の world.noWallPin が立つ（壁探しを飛ばす）', () => {
-    expect(make(['-nowallpin']).enemies.every((e) => e.world.noWallPin === true)).toBe(true);
-    expect(make().enemies.every((e) => !e.world.noWallPin)).toBe(true);
-  });
-});
 
 describe('GameSession 手首ロック・挟み撃ち・引き寄せの配線', () => {
   it('-wristlocktest: 2 秒で道具役に輪が付き、移動が 0.7 倍になり、HUD に出る。8 回の入力で割れる', () => {

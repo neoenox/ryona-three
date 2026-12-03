@@ -18,7 +18,6 @@ export enum SfxId {
   HurtSmall = 11,
   HurtLarge = 12,
   HurtBelly = 13,
-  WallSlam = 14,
 }
 
 /** サンプリングレート（C# の SampleRate）。 */
@@ -34,7 +33,6 @@ export function gain(id: SfxId): number {
   switch (id) {
     case SfxId.Swing: return 0.38;
     case SfxId.Impact: return 0.95;
-    case SfxId.WallSlam: return 1.35;
     case SfxId.Guard: return 0.80;
     case SfxId.Stagger: return 1.00;
     case SfxId.Break: return 1.00;

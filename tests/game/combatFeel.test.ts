@@ -156,30 +156,3 @@ describe('被弾（OnHitReceived）', () => {
     expect(h.calls.stop.length).toBe(1);
   });
 });
-
-describe('壁の演出', () => {
-  test('叩きつけ: 揺れ 0.22 / 0.30 秒。3 人がかり: 重みで揺れ・止まり・フラッシュが強まる（0.7 以上でフラッシュ）。締め: 大きく揺れ、止まり、光る', () => {
-    const h = setup();
-    h.feel.onWallSlam();
-    expect(h.calls.shake[0]).toEqual([0.22, 0.30]);
-    h.feel.onWallGangHit(0.5);
-    expect(h.calls.shake[1][0]).toBeCloseTo(0.08 + 0.16 * 0.5, 6);
-    expect(h.calls.shake[1][1]).toBe(0.20);
-    expect(h.calls.stop[0]).toBeCloseTo(0.04 + 0.05 * 0.5, 6);
-    expect(h.calls.flash.length).toBe(0);
-    h.feel.onWallGangHit(1.0);
-    expect(h.calls.flash[0]).toBeCloseTo(0.5, 6);
-    h.feel.onWallSplitFinisher();
-    expect(h.calls.shake[3]).toEqual([0.30, 0.45]);
-    expect(h.calls.stop[2]).toBe(0.16);
-    expect(h.calls.flash[1]).toBe(0.7);
-  });
-
-  test('wallFeel は WallDirector の feel にそのまま渡せる', () => {
-    const h = setup();
-    h.feel.wallFeel.onWallSlam();
-    h.feel.wallFeel.onWallGangHit(0.8);
-    h.feel.wallFeel.onWallSplitFinisher();
-    expect(h.calls.shake.length).toBe(3);
-  });
-});

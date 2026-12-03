@@ -17,12 +17,9 @@ import { PlayerGrapple } from './playerGrapple';
 import { PlayerMotor } from './playerMotor';
 import { PlayerStats } from './playerStats';
 import { MountCamera, type MountCameraDeps } from './feel/mountCamera';
-import { WallPinCamera } from './feel/wallPinCamera';
 import { MountBeat as GMBeat, progress as mountProgress, fear as mountFear, blocksGetUp } from './feel/groundMount';
 import { blocksGetUp as haulBlocksGetUp, EscapeInputs as HaulEscapeInputs } from './feel/groundHaul';
 import { SfxId } from './feel/proceduralSfx';
-import { WallDirector, type WallPinSite } from './wallDirector';
-import { WallStage } from './grappleSession';
 import { ThirdPersonCamera, type CameraTarget, type CameraWorld, type CameraFrame } from './thirdPersonCamera';
 import { CameraDirector } from './feel/cameraDirector';
 import { GroundMountController, type MountAttacker } from './feel/groundMountController';
@@ -86,14 +83,8 @@ export interface GameSessionOptions {
   sphereCast?: (origin: THREE.Vector3, radius: number, direction: THREE.Vector3, distance: number) => number | null;
   /** 敵の背丈（EnemyFigure.Height）。 */
   heightOf?: (brain: EnemyBrain) => number;
-  /** 壁の押し出し先。無ければ各アリーナの奥に 1 つずつ（見た目なし）。 */
-  sites?: WallPinSite[];
-  /** 壁の叩きつけ・投げ捨ての音。描画側の WebAudio から渡す（無ければ無音）。 */
-  wallSfx?: (id: 'impact' | 'stagger' | 'hurtBelly' | 'swing' | 'bodyDrop', volume: number) => void;
   /** 掴み・敵の予備動作・遭遇の効果音。描画側の WebAudio から渡す（無ければ無音）。 */
   sfx?: SessionSfx;
-  /** 壁の叩きつけ・二人がかりの演出（CombatFeel.wallFeel を渡す）。 */
-  wallFeel?: { onWallSlam?(): void; onWallSplitFinisher?(): void; onWallGangHit?(strength: number): void };
   /** ベストタイムの保存先。省略時は localStorage（無い・拒否されたら保存しない）。 */
   storage?: { getItem(key: string): string | null; setItem(key: string, value: string): void };
   log?: (message: string) => void;
@@ -112,18 +103,6 @@ function defaultStorage(): GameSessionOptions['storage'] {
   }
 }
 
-/** 壁の奥行き（彼女のレーン z = 0 から壁の表面まで、m）。敵は壁の手前（−z 側）に立つ。 */
-export const WallFaceZ = 1.2;
-
-/** 見た目の無い壁（テスト・ヘッドレス用）。 */
-export class PlainWallSite implements WallPinSite {
-  rise = 0;
-  constructor(readonly x: number, readonly faceZ: number = WallFaceZ, readonly name = 'wall') {}
-  beginRise(): void { this.rise = 0; }
-  setRise(progress: number): void { this.rise = progress; }
-  retractAfterRelease(): void { this.rise = 0; }
-}
-
 class SessionInputAdapter implements CombatInput {
   light = false; heavy = false; brk = false; forceLeftPunch = false;
   lightPressed() { return this.light; }
@@ -139,9 +118,6 @@ export class GameSession {
   readonly group = new EnemyGroup<EnemyBrain>(RyonaConfig.instance.Group.MaxAttackers);
   readonly enemies: EnemyBrain[] = [];
   readonly encounter: EncounterDirector;
-  /** 壁拘束の進行（掴み → せり上がり → 叩きつけ → 二人がかり → 投げ捨て）。 */
-  readonly wall: WallDirector<EnemyBrain>;
-  readonly sites: WallPinSite[];
   readonly lock: BeltScreenLock;
   readonly hud = new MatchHud();
   readonly camera: BeltLockCamera & { currentX: number };
@@ -185,24 +161,16 @@ export class GameSession {
   private readonly heldPunchCamera = new HeldPunchCamera();
   /** 彼女の被弾姿勢（折れ・首の反動・グロッキー）を起動するアニメータ。描画側（gameMain）が付ける。無ければ姿勢は起動しない。 */
   heldAnim: (HeldPunchAnim & { setFinisherHoist(on: boolean): void; setFinisherBuckle(seconds: number, depth: number): void; finishGroundRoll?(): void }) | null = null;
-  /** 敵の背丈（描画側が決める。無ければ 1.75）。壁カメラが拘束役の背丈で寄せ方を変える。 */
-  private heightOfFn: ((brain: EnemyBrain) => number) | undefined;
   private lanePinCamera: LanePinCamera | null = null;
   private lanePinActive = false;
   rigBones: { hips(): THREE.Vector3 | null; head(): THREE.Vector3 | null; chest?(): THREE.Vector3 | null } | null = null;
   /** 敵の拳の位置（ゲームの座標）。描画側の骨格から渡す。無い間は、拳が狙いに届いた扱いにする（骨格の無い検証用）。 */
   enemyFist: ((brain: EnemyBrain, left: boolean) => THREE.Vector3 | null) | null = null;
-  /** 彼女の頭の位置（Unity 空間）。描画側の骨から渡す（壁のカメラが、頭が枠から出ないようにずらすのに使う）。 */
-  wallHead: (() => THREE.Vector3 | null) | null = null;
   /** 画面の縦横比（既定 16:9）。 */
   aspect: () => number = () => 16 / 9;
   /** 馬乗りのカメラの選び方（顔が読める画を探す）。彼女の頭・腰と敵の体を渡して有効にする（描画側が骨を持っているため）。 */
   mountCamera: MountCamera | null = null;
   private mountCameraActive = false;
-  /** 壁押さえつけのカメラ（顔が読める固定のショット）。 */
-  readonly wallCamera: WallPinCamera;
-  private wallCameraActive = false;
-  private kneesReported = false;
   /** 馬乗りの拳から彼女の頭までの距離（描画側が毎フレーム設定する）。null なら当たり判定しない。 */
   mountFistDistance: number | null = null;
   /**
@@ -284,22 +252,7 @@ export class GameSession {
       log,
     }, launch);
 
-    this.heightOfFn = opts.heightOf;
-    // 壁はアリーナごとに 1 つ（間隔・個数は EncounterDirector の設定に従う）。
-    this.sites = opts.sites ?? Array.from({ length: this.encounter.arenaCount },
-      (_, k) => new PlainWallSite(StartX + this.encounter.arenaPitch * k));
-    this.wall = new WallDirector<EnemyBrain>(this.grapple, {
-      enemies: () => this.enemies, sites: this.sites, motor: this.motor, random: this.random, log,
-      sfx: opts.wallSfx, feel: opts.wallFeel,
-      // 壁の腹パン・顔パンの被弾姿勢（PlayerGrapple.Wall の PlayHeldBellyPunch / PlayHeldFacePunch）。
-      animator: {
-        playHeldBellyPunch: (seconds, fatigue, impact) => this.heldAnim?.playBellyPunch(seconds, fatigue, impact, 0.14, false, false),
-        playHeldFacePunch: (seconds, push, strength) => this.heldAnim?.playFacePunch(seconds, push, strength, 0, false, false),
-      },
-    });
-
     const world: EnemyWorld<EnemyBrain> = {
-      wall: this.wall,
       // 馬乗りが占有している敵・引き起こし中の全員は、通常の AI（追跡・横回り・攻撃）を止める（Unity の GroundMountAttack.Owns）。
       // 他の敵が横を歩き回ると、跨っている敵の位置が上書きされたり、抱え上げている二人の横をすり抜けたりする。
       wristLock: {
@@ -308,9 +261,6 @@ export class GameSession {
         tryAttach: (e: EnemyBrain) => self.wristLock.tryAttach(e),
       },
       groundMountOwns: e => this.mount.attacker === (e as unknown) || this.haul.active,
-      // -nowallpin（?nowallpin）: 壁を無視してレーンの正面拘束を出す。読む側（enemyBrain.ts の壁探し）はあったが、渡す口が無かった。
-      noWallPin: launch.has('nowallpin'),
-      beginWallPin: (captor, spot, yaw, normal, faceZ, site) => this.wall.beginWallPin(captor, spot, yaw, normal, faceZ, site),
       target: this.body,
       player: this.stats,
       grapple: this.grapple,
@@ -365,10 +315,6 @@ export class GameSession {
       sphereCast: opts.sphereCast,
     };
     this.cameraRig = new ThirdPersonCamera(this.body as CameraTarget, camWorld);
-    this.wallCamera = new WallPinCamera({
-      camera: this.cameraRig, head: () => this.wallHead?.() ?? null,
-      fov: () => this.cameraRig.world.fov?.get() ?? 40, aspect: () => this.aspect(),
-    });
     this.cameraRig.gateMaxX = this.camera.gateMaxX;
     this.cameraRig.gateMinX = this.camera.gateMinX;
     this.cameraDirector = new CameraDirector(this.cameraRig, this.stats, this.combat);
@@ -619,18 +565,6 @@ export class GameSession {
     // 掴まれている間は、掴みが体を動かす（引き寄せ・押し出し）ので、body の位置が正。モーターへ書き戻す。
     this.syncBody();
     this.grapple.update(dt, this.time, !!input.struggle);
-    this.wall.update(dt);
-    // 敵（EnemyBrain）が膝を打ち切ったことを WallDirector へ伝える（C# の OnWallKneesFinished に相当する結線）。
-    // これが無いと膝待ちのタイムアウト（30 秒）まで二人目が呼ばれず、二人がかりが始まる前に拘束時間が切れる。
-    const ws = this.grapple.session;
-    if (ws.isWall && ws.stage === WallStage.Held) {
-      if (!this.kneesReported && this.grapple.kneeCount >= CombatConstants.PinKneeCount) {
-        this.kneesReported = true;
-        this.wall.onWallKneesFinished();
-      }
-    } else {
-      this.kneesReported = false;
-    }
     if (this.grapple.isGrappled) {
       const b = this.body.position;
       this.motor.position.x = b.x; this.motor.position.y = b.y; this.motor.position.z = b.z;
@@ -673,23 +607,6 @@ export class GameSession {
       scroll: input.scroll,
       look: input.look,
     };
-    // 壁押さえつけ中は、顔が読める固定のショットを要求する（Unity の PinHoldPose.LateUpdate のカメラ部分）。
-    const wsn = this.grapple.session;
-    if (wsn.isWall && this.grapple.captor) {
-      const captor = this.grapple.captor as unknown as EnemyBrain;
-      const assist = (wsn.assist ?? null) as unknown as EnemyBrain | null;
-      this.wallCamera.update({
-        isWallTransition: wsn.isWallTransition, isWallToss: wsn.isWallToss, wallPhase: wsn.stage,
-        wallPhaseProgress: wsn.stageProgress, wallSlideWeight: wsn.wallSlideWeight, wallTossLower: wsn.wallTossLower,
-        wallFaceZ: this.wall.wallFaceZ, kneePulse: this.grapple.kneePulse, wallEntranceLook: this.wall.wallEntranceLook,
-        wallSplitWeight: wsn.splitWeight, wallSplitWeightR: wsn.splitWeightR, wallGangWeight: wsn.gangWeight,
-        wallSplitCameraPushTarget: this.wall.wallSplitCameraPushTarget,
-      }, this.body.position, this.body.forward, captor.position, this.heightOfFn?.(captor as unknown as EnemyBrain) ?? 1.75, assist ? assist.position : null, assist, input.unscaledDeltaTime ?? dt);
-      this.wallCameraActive = true;
-    } else if (this.wallCameraActive) {
-      this.wallCamera.reset();
-      this.wallCameraActive = false;
-    }
     // 馬乗り中は、顔が読める画を選んで固定する（Unity の GroundMountAttack.LateUpdate）。cameraRig.update の前に要求する。
     if (this.mountCamera) {
       const m = this.mount.s;
@@ -721,11 +638,11 @@ export class GameSession {
     this.cameraRig.holdFocus(c.shotDistanceScale(input), c.shotPivot(input), c.focusX(input), seconds, c.shotPitch(input), c.focusYaw(input));
   }
 
-  /** レーンの押さえつけ（壁以外）のあいだ、彼女を画の端へずらした寄りと、膝の間の斜め前の固定ショットを保つ（PinHoldPose のカメラ）。 */
+  /** レーンの押さえつけのあいだ、彼女を画の端へずらした寄りと、膝の間の斜め前の固定ショットを保つ（PinHoldPose のカメラ）。 */
   private driveLanePinCamera(dt: number): void {
     const g = this.grapple;
     const captor = g.captor as unknown as EnemyBrain | null;
-    const active = g.isGrappled && g.kind === GrappleKind.Pin && !g.isWallPin && !!captor && captor.isPinning && !this.heldPunch.isCameraActive;
+    const active = g.isGrappled && g.kind === GrappleKind.Pin && !!captor && captor.isPinning && !this.heldPunch.isCameraActive;
     if (!active) {
       if (this.lanePinActive) { this.lanePinCamera?.reset(); this.lanePinActive = false; }
       return;
@@ -814,17 +731,10 @@ export class GameSession {
       },
       enemy: enemy ? { hp: enemy.state.hp, maxHp: enemy.state.maxHp, phase: enemy.phase as EnemyPhase } : null,
       grapple: {
-        isGrappled: g.isGrappled, isHandingOff: g.isHandingOff, kind: g.kind, isWallPin: g.isWallPin, progress: g.progress,
+        isGrappled: g.isGrappled, isHandingOff: g.isHandingOff, kind: g.kind, progress: g.progress,
         requiredInputs: g.requiredInputs, inputCount: g.inputCount, isStruggleSuppressed: g.isStruggleSuppressed,
-        isWallTransition: g.session.isWallTransition, wallPhase: g.session.stage, frontEscapeRemaining: g.frontEscapeRemaining,
-        isPreparingPinHandOff: g.isPreparingPinHandOff, isWallGangActive: g.session.gangActive, wallGangHits: g.session.gangHits,
-        wallGangTotal: g.session.gangTotal, isWallSplitActive: g.session.isSplitActive,
-        // 壁 2 人がかりの 6 発カウント（wallDirector が s.splitHits++ で更新する）。
-        wallSplitHits: g.session.splitHits,
-        // 猶予の残り秒（wallPauseActive の間だけ limitRemaining を返す）。
-        wallPauseRemaining: this.wall.wallPauseRemaining,
-        // WallSequenceActive。時間切れの解放を止めている間だけ true。
-        isWallSequenceActive: g.session.wallSequenceActive,
+        frontEscapeRemaining: g.frontEscapeRemaining,
+        isPreparingPinHandOff: g.isPreparingPinHandOff,
         hasTimeLimit: g.hasTimeLimit, remaining: g.remaining,
       },
       // 馬乗りと引き起こし。escapeProgress は「もがきの進み具合」で、

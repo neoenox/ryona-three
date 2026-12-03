@@ -39,7 +39,7 @@ export class PlayerMotor {
   private verticalVelocity = 0;
   private grounded = true;
 
-  // レーン（奥行き）。通常は laneZ に固定。壁へ押し付けられている間などは上書きする。
+  // レーン（奥行き）。通常は laneZ に固定。演出が必要なときだけ上書きする。
   private _laneZ = 0;
   private _hasLaneZOverride = false;
   private _laneZOverride = 0;
@@ -102,7 +102,7 @@ export class PlayerMotor {
     this._hasLaneZOverride = false;
   }
 
-  /** 壁から戻ったとき、向きをレーンの向きに合わせる。 */
+  /** 向きをレーンの向きに合わせる。 */
   snapToLaneFacing(): void {
     this.facingSign = this.facingSign >= 0 ? 1 : -1;
   }
@@ -115,7 +115,7 @@ export class PlayerMotor {
 
   /**
    * 攻撃の踏み込み。発生の瞬間までに distance ぶん前へ出る。当たり判定は root の位置で決まるので、出た分だけ間合いが伸びる。
-   * 壁や相手はキャラクタコントローラが押し返す（ここでは床だけの運動学なので、押し返しは呼び出し側）。
+   * 相手はキャラクタコントローラが押し返す（ここでは床だけの運動学なので、押し返しは呼び出し側）。
    */
   lunge(distance: number, seconds: number, attackId: string | null = null): void {
     if (distance <= 0 || seconds <= 0.01) return;

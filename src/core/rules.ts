@@ -75,7 +75,7 @@ export const ResistanceMath = {
 
 /** 敵の役割。背丈で決定的に割り当てる。 */
 export enum EnemyRole {
-  /** 一番背が高い: 押さえつけ・ベアハッグ・壁拘束・連行 */
+  /** 一番背が高い: 押さえつけ・ベアハッグ・連行 */
   Grappler = 0,
   /** 中間: 手首ロック・膝裏蹴り */
   Tools = 1,

@@ -325,28 +325,6 @@ describe('後始末（pinballActive を必ず戻す。C# の Cancel → SetPinba
     expect(s.g.isGrappled).toBe(false);
   });
 
-  test('cancel のあとは壁拘束の猶予タイマーが進む（早期 return を抜ける）', () => {
-    const s = setup();
-    s.advance(5);
-    s.d.update(1 / 60, s.g, 1, 4);
-    expect(s.g.session.pinballActive).toBe(true);
-
-    // 壁の猶予（1.5 秒）と同じ形にする: 正面拘束（時間切れあり）＋ 段階進行中。
-    s.g.session.kind = GrappleKind.Pin;
-    s.g.session.limitRemaining = C.WallPauseSeconds;
-    s.g.session.wallPauseActive = true;
-    s.g.session.wallSequenceActive = true;
-
-    // ピンポン中は早期 return で猶予が止まる（このバグの症状）。
-    s.step(0.5);
-    expect(s.g.session.limitRemaining).toBeCloseTo(C.WallPauseSeconds, 6);
-
-    // cancel でフラグが戻り、猶予が進む（壁拘束が止まらない）。
-    s.d.cancel();
-    expect(s.g.session.pinballActive).toBe(false);
-    s.step(0.5);
-    expect(s.g.session.limitRemaining).toBeCloseTo(C.WallPauseSeconds - 0.5, 2);
-  });
 });
 
 describe('Unity との残差分（挟み撃ち / StepIn / 締めの保険）', () => {

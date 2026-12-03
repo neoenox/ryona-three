@@ -10,15 +10,13 @@ import { CharacterAnimator, AnimState } from './rig/characterAnimator';
 import { buildEnemyFigure } from './rig/enemyFigure';
 import { EnemyFigureRunner } from './game/enemyFigureRunner';
 import { JointWarningMonitor } from './rig/jointProbe';
-import { WallStage } from './game/grappleSession';
 import { AttackId, EnemyPhase } from './game/enemyBrain';
 import { HaulBeat } from './game/feel/groundHaul';
 import { HeldPunchPhase } from './game/heldBellyPunchDirector';
-import { GameSession, WallFaceZ } from './game/gameSession';
+import { GameSession } from './game/gameSession';
 import { PunchZone } from './game/playerStats';
 import { braceBearHugArms } from './rig/bearHugBrace';
 import { StartX, bestTimeKeyFor } from './game/encounterDirector';
-import type { WallPinSite } from './game/wallDirector';
 import { LaunchOptions } from './game/launchOptions';
 import { PlayerFace, FaceAnimState, type FaceGrapple, type FaceMount, type PlayerFaceEnv } from './game/playerFace';
 import { VrmFaceSink } from './game/vrmFaceSink';
@@ -49,7 +47,7 @@ import { VrmCharacterSlot } from './game/vrmCharacterSlot';
 const opts = LaunchOptions.current;
 /** ゲームのログは ?gamelog のときだけ出す（既定のプレイ・撮影のコンソールを汚さない）。 */
 const gameLog = (message: string): void => { if (opts.has('gamelog')) console.log(message); };
-const FOV = 40; // Unity の Prototype.unity のメインカメラの field of view（壁拘束の間も毎フレーム 40.0 を記録）
+const FOV = 40; // Unity の Prototype.unity のメインカメラの field of view。
 const CAM_DISTANCE = 6.4;
 
 // ---------------------------------------------------------------- シーン
@@ -58,7 +56,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 document.body.appendChild(renderer.domElement);
-// カメラは Unity と同じく −Z 側から +Z を見る（壁は +Z 側＝奥）。three.js は右手系なので、そのままだと +X が画面の左になる。画像を左右反転して +X を右へ戻す。
+// カメラは Unity と同じく −Z 側から +Z を見る。three.js は右手系なので、そのままだと +X が画面の左になる。画像を左右反転して +X を右へ戻す。
 renderer.domElement.style.transform = 'scaleX(-1)';
 
 const scene = new THREE.Scene();
@@ -87,28 +85,6 @@ for (let x = -60; x <= 60; x += 2) {
   scene.add(tick);
 }
 
-// ---------------------------------------------------------------- 壁（アリーナごとに奥へ 1 枚。押さえつけのときにせり上がる）
-class VisualWallSite implements WallPinSite {
-  readonly mesh: THREE.Mesh;
-  private target = 0;
-  private current = 0;
-  constructor(readonly x: number, readonly faceZ: number = WallFaceZ, readonly name = 'wall') {
-    this.mesh = new THREE.Mesh(new THREE.BoxGeometry(9, 3.6, 0.3), new THREE.MeshStandardMaterial({ color: 0x6b6f78, roughness: 0.95 }));
-    this.mesh.receiveShadow = true;
-    this.mesh.position.set(x, -3.6, faceZ + 0.15);
-    scene.add(this.mesh);
-  }
-  beginRise(): void { this.target = 1; }
-  setRise(progress: number): void { this.target = this.current = Math.min(1, Math.max(0, progress)); this.apply(); }
-  retractAfterRelease(): void { this.target = 0; }
-  /** 引っ込むときはゆっくり戻す。 */
-  update(dt: number): void {
-    if (this.current > this.target) { this.current = Math.max(this.target, this.current - dt / 0.6); this.apply(); }
-  }
-  private apply(): void { this.mesh.position.y = -3.6 + 3.6 * this.current; }
-}
-const wallSites = Array.from({ length: 5 }, (_, k) => new VisualWallSite(StartX + 10 * k));
-
 // ---------------------------------------------------------------- 接地影（彼女の足元）
 const contactShadow = new ContactShadow();
 const shadowMesh = createContactShadowMesh();
@@ -132,22 +108,16 @@ const projectUnity = (p: THREE.Vector3) => {
   return { x: 1 - (v.x + 1) / 2, y: (v.y + 1) / 2, z: v.z };
 };
 const fovHandle = { get: () => camera.fov, set: (v: number) => { camera.fov = v; camera.updateProjectionMatrix(); } };
-// 敵の背丈（Unity のシーンの敵は 3 体で背丈が違う: Grappler 1.85 / Tools 1.79 / Striker 1.72。壁拘束の拘束役は最も高い敵）。
-// 壁カメラの寄せ方（shortT）が拘束役の背丈で変わる。腕の狙い（aimArm）の不具合を直したあとで、顔の読める割合が崩れないことを確認して入れた（REPORT.md の「拘束・膝」）。
+// 敵の背丈（Unity のシーンの敵は 3 体で背丈が違う: Grappler 1.85 / Tools 1.79 / Striker 1.72）。
 const EnemyHeights = [1.85, 1.79, 1.72];
 
-const WallSfxId = {
-  impact: SfxId.Impact, stagger: SfxId.Stagger, hurtBelly: SfxId.HurtBelly,
-  swing: SfxId.Swing, bodyDrop: SfxId.BodyDrop,
-} as const;
 /** 音は最初のキー入力のあとに作る（ブラウザの自動再生ポリシー）。GameSession の構築時に sfx の出口が呼ばれるので宣言は前へ置く。 */
 let sfx: WebAudioSfx | null = null;
 let voicesLoaded = false;
 
 const session = new GameSession({
-  launch: opts, camera: beltCamera, sites: wallSites, heightOf: b => EnemyHeights[(b.name.charCodeAt(0) - 65) % EnemyHeights.length],
+  launch: opts, camera: beltCamera, heightOf: b => EnemyHeights[(b.name.charCodeAt(0) - 65) % EnemyHeights.length],
   project: projectUnity, fov: fovHandle,
-  wallSfx: (id, v) => sfx?.play(WallSfxId[id], v),
   sfx: {
     play: (id, volume) => sfx?.play(id, volume),
     // ゲーム座標（x 反転）を Unity 空間へ戻してから 3D 再生する。
@@ -252,7 +222,6 @@ session.attachMountCamera({
   hips: () => (playerRig?.Hips ? playerRig.Hips.node.getWorldPosition(new THREE.Vector3()) : session.body.position.clone().add(new THREE.Vector3(0, 0.9, 0))),
   figures: () => blockers,
 });
-session.wallHead = () => (playerRig?.Head ? playerRig.Head.node.getWorldPosition(new THREE.Vector3()) : null);
 session.aspect = () => camera.aspect;
 session.enemyChest = brain => {
   const f = figures.find(x => x.brain === brain);
@@ -284,42 +253,14 @@ session.enemyFist = (brain, left) => {
 const moveToward = (a: number, b: number, d: number) => (Math.abs(b - a) <= d ? b : a + Math.sign(b - a) * d);
 
 // ---------------------------------------------------------------- 彼女の姿勢が読む拘束の状態（GrappleView）
-// PlayerGrapple 自身は、壁の見た目の重み（手首を掴まれて頭上へ・二人がかりで両腕を広げる・三人がかり・投げ捨て）を持たない。
-// それらは GrappleSession（段階と重み）と WallDirector（顔の向き・投げ捨ての向き・二人目の登場）にあるので、姿勢が読む形に束ねる。
-let armHold = 0;      // 手首を掴まれて頭上へ上がる重み。壁を離れたら 0.25 秒で抜ける（Unity の WallExitSeconds）
-let adhereWeight = 0; // 壁の手首固定（Held）に合わせて 0..1（WallAdhereSeconds 0.40）
-const wallOverrides: Record<string, () => unknown> = {
-  hasWallFace: () => session.wall.hasWallFace,
-  wallPinNormal: () => session.wall.wallPinNormal,
-  wallFaceZ: () => session.wall.wallFaceZ,
-  // Unity の PlayerGrapple.IsWallTransition（壁で Held 以外の間）。これが無いと、壁の座り込み・投げ捨て（poseWallTransition）の姿勢が使われず、汎用の押さえつけの姿勢になる。
-  isWallTransition: () => session.grapple.session.isWallTransition,
-  // 彼女の姿勢が読む、拘束役の「受け止め」（引き渡しで受け取るとき）と、壁の二人目が入ってくる位置（顔をそちらへ向ける）。
-  captorCatch: () => { const c = session.grapple.captor as unknown as { isCatching: boolean; catchImpact: number } | null; return c ? { isCatching: c.isCatching, catchImpact: c.catchImpact } : null; },
-  // 姿勢側の host.position は UTransform（Unity 空間、x 反転）なので、敵の位置（ゲームの座標）も toU で揃える。
-  // 揃えないと x の差が彼女の位置の 2 倍に膨らみ、振り向きが ±42° のクランプに張り付いて拘束役の側を向く（二人がかりの turned 40）。
-  wallEntrantPosition: () => { const e = session.wall.wallEntrant as unknown as { position: THREE.Vector3 } | null; return e ? toU(e.position) : null; },
-  wallPhase: () => session.grapple.session.stage,
-  wallPhaseProgress: () => session.grapple.session.stageProgress,
-  wallSlideWeight: () => session.grapple.session.wallSlideWeight,
-  wallSplitPunchLeft: () => session.grapple.session.splitPunchLeft,
-  wallSplitFace: () => session.grapple.session.splitFace,
-  wallSplitWeight: () => session.grapple.session.splitWeight,
-  wallSplitWeightR: () => session.grapple.session.splitWeightR,
-  wallGangWeight: () => session.grapple.session.gangWeight,
-  wallTossLower: () => session.grapple.session.wallTossLower,
-  wallTossSide: () => session.wall.wallTossSide,
-  // Unity の PlayerGrapple.WallRestraintWeight は GrappleSession.WallRestraintWeight（Restrain の進行 → Held で 1）そのまま。
-  // 握りの重み（Regrip から 1）を渡すと、座り込みの間（Regrip）から腕が頭上へ上がってしまう。
-  wallRestraintWeight: () => session.grapple.session.wallRestraintWeight,
-  wallAdhereWeight: () => adhereWeight,
-  wallEntranceLook: () => session.wall.wallEntranceLook,
-  wallEntranceSurprise: () => session.wall.wallEntranceSurprise,
-};
+// 姿勢側が読む受け止めの状態は PlayerGrapple ではなく拘束役（EnemyBrain）にあるので、ここで束ねる。
 const grappleView = new Proxy(session.grapple, {
   get(target, key, receiver) {
-    const f = typeof key === 'string' ? wallOverrides[key] : undefined;
-    return f ? f() : Reflect.get(target, key, receiver);
+    if (key === 'captorCatch') {
+      const c = session.grapple.captor as unknown as { isCatching: boolean; catchImpact: number } | null;
+      return c ? { isCatching: c.isCatching, catchImpact: c.catchImpact } : null;
+    }
+    return Reflect.get(target, key, receiver);
   },
 });
 
@@ -369,10 +310,8 @@ function faceGrappleView(): FaceGrapple | null {
     isHandingOff: g.isHandingOff,
     kind: g.kind,
     isBearHugContact: g.isBearHugContact,
-    isWallPin: g.isWallPin,
     frontEscapePoseWeight: g.frontEscapePoseWeight,
     frontEscapeEffort: g.frontEscapeEffort,
-    wallEntranceSurprise: session.wall.wallEntranceSurprise,
     kneeResetLift: g.kneeResetLift,
   };
 }
@@ -438,15 +377,13 @@ vrmSlot.load(v => {
     sfx?.play(SfxId.BodyDrop, 0.7 + 0.3 * strength);
     shake.shake(0.05 * strength, 0.14);
   });
-  // 被弾の姿勢（折れ・首の反動・グロッキー）を、腹パンの演出と壁の二人がかり・三人がかりから起動する。
+  // 被弾の姿勢（折れ・首の反動・グロッキー）を、拘束中の腹パン／顔パンの演出から起動する。
   const anim = animator;
   session.heldAnim = {
     playThrowLead: () => anim.playHeldThrowLead(), endThrowLead: () => anim.endHeldThrowLead(), clearGroggy: () => anim.clearHeldGroggy(),
     playBellyPunch: (seconds, fatigue, impact, hold, finalHit, keepGroggy) => anim.playHeldBellyPunch(seconds, fatigue, impact, hold, finalHit, keepGroggy),
     // 意図的に Unity と違う（2026-11-25 の判断）: push はゲームの座標のまま渡し、toU で Unity 空間へ揃えない。
-    // 揃えると首の振れが Unity どおり（左右反転）になるが、壁 3 人がかりの顔パンの山で後頭部がカメラを向く
-    // （#1401 / #1407、向き 74° → 76°）。readable は 398 → 397/526 で横ばいなので、顔が映る今の向きを残す。
-    // 揃える差分: Verify/qa/facepush-toU.patch。背後拘束・レーンの顔パンも同じ経路を通る（影響は未計測）。
+    // 揃えると首の振れが Unity どおり（左右反転）になる。背後拘束・レーンの顔パンも同じ経路を通る。
     playFacePunch: (seconds, push, strength, fatigue, finalHit, keepGroggy) => anim.playHeldFacePunch(seconds, push, strength, fatigue, finalHit, keepGroggy),
     setFinisherHoist: on => anim.setFinisherHoist(on), setFinisherBuckle: (seconds, depth) => anim.setFinisherBuckle(seconds, depth),
     finishGroundRoll: () => anim.finishGroundRoll(),
@@ -603,8 +540,7 @@ function renderMotionDebug(): void {
     `彼女 ${a ? AnimState[a.current] : '-'} ${a?.stateTime.toFixed(2) ?? '0.00'}/${a?.stateDuration.toFixed(2) ?? '0.00'}s` +
       (session.stats.isDown ? ` 倒れ=${session.stats.downIsForward ? '前' : '後'}` : '') +
       (g.isGrappled ? ` 拘束=${GrappleKind[s.kind]}` : ''),
-    `壁 ${WallStage[s.stage]} p=${s.stageProgress.toFixed(2)}${s.wallSequenceActive ? ' seq' : ''}${s.wallPauseActive ? ' pause' : ''}` +
-      ` 二人目=${s.splitStarted ? 'あり' : 'なし'} 連撃=${HeldPunchPhase[hp.currentPhase]} ${hp.comboHitsLanded}/${hp.comboHitsTotal}`,
+    `連撃=${HeldPunchPhase[hp.currentPhase]} ${hp.comboHitsLanded}/${hp.comboHitsTotal}`,
     `馬乗り ${GMBeat[m.stage]} p=${mountProgress(m).toFixed(2)} 拳=${m.punches}　引き起こし ${HaulBeat[h.stage]} p=${(h.duration > 0 ? Math.min(1, h.elapsed / h.duration) : 0).toFixed(2)}`,
     `敵 ${figures.map((f, i) => `#${i} ${f.brain.isAlive ? EnemyPhase[f.brain.phase] : 'Dead'}/${AttackId[f.brain.currentAttack]}`).join(' ')}`,
   ].join('\n');
@@ -626,7 +562,7 @@ let manualDt: number | null = null;
 
 /** 直前フレームの顔の可視率（Unity の -facelog 相当）。撮影・QA が読む。 */
 const faceLog: Array<{
-  stage: number; held: number; visible: number; inFrame: number;
+  held: number; visible: number; inFrame: number;
   facingAngle: number; readable: boolean; blocker: string | null;
 }> = [];
 function frame() {
@@ -669,12 +605,6 @@ function frame() {
     wheel = 0;
     renderHud(hud);
     renderMotionDebug();
-    {
-      const ws = session.grapple.session;
-      armHold = ws.isWall ? ws.wallGripWeight : moveToward(armHold, 0, dt / 0.25);
-      adhereWeight = moveToward(adhereWeight, ws.isWall && ws.stage === 8 ? 1 : 0, dt / 0.40);
-    }
-    for (const w of wallSites) w.update(dt);
 
     // 見た目へ写す
     // 彼女の体（敵の掴み・拳が合わせる先）。シーンのワールド位置のまま渡す（敵の骨格も同じ空間に置いてある）。
@@ -685,7 +615,7 @@ function frame() {
       lUpperArm: wp(playerRig.LUpperArm), rUpperArm: wp(playerRig.RUpperArm), lFoot: wp(playerRig.LFoot),
     } : undefined;
     for (const f of figures) {
-      f.runner.update(f.brain, { herPos: session.body.position, herForward: session.body.forward, time: session.now, random: 0.5, targetRig, wall: session.wall, groundMount: session.mount, groundHaul: session.haul, herThreat: session.stats.isDown ? 0.1 : 1 }, dt);
+      f.runner.update(f.brain, { herPos: session.body.position, herForward: session.body.forward, time: session.now, random: 0.5, targetRig, groundMount: session.mount, groundHaul: session.haul, herThreat: session.stats.isDown ? 0.1 : 1 }, dt);
     }
     // 敵の体が動いたので、部品の逆行列のキャッシュを捨てる（bodyProxies）。
     proxyVersion++;
@@ -777,34 +707,28 @@ function frame() {
     const g = session.grapple;
     const camFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(cq);
     const size = renderer.getSize(new THREE.Vector2());
-    const wallPin = g.isGrappled && g.isWallPin;
     const captor = (g.captor as unknown) ?? null;
-    const ws = g.session;
     const faceNow = headPose().position;
     figures.forEach((f, i) => {
       const b = f.brain as unknown;
       const isCaptor = g.isGrappled && captor === b;
-      const isHeld = g.isGrappled && (isCaptor || ws.assist === b || ws.third === b);
+      const isHeld = g.isGrappled && isCaptor;
       fades[i].update(raw, {
         playerPosition: session.body.position, selfPosition: f.brain.pos, cameraPosition: cp, cameraForward: camFwd,
         project: w => { const d = w.clone().sub(cp).dot(camFwd); const n = w.clone().project(camera); return new THREE.Vector3((n.x + 1) / 2, (n.y + 1) / 2, d); },
         screenWidth: size.x, screenHeight: size.y,
         inMountShot: session.mount.attacker === b && session.mount.s.stage >= 2,
-        wallShot: wallPin, splitShot: wallPin && ws.isSplitActive && (isCaptor || ws.assist === b || ws.third === b),
-        isWallCaptor: wallPin && isCaptor, wallCaptorPosition: wallPin && captor ? (captor as { pos: THREE.Vector3 }).pos : null,
         heldParticipant: isHeld, facePoint: faceNow, proxies: blockers[i].proxies,
       });
     });
   }
   // 顔の可視率を毎フレーム記録する（Unity の -facelog 相当）。
   // 撮影・実プレイ QA が「顔が見えていたか」を数値で判定できるようにする。
-  // RequiredRatio との比較は呼び出し側（テスト・撮影スクリプト）が行う。
   faceLog.length = 0;
   proxyVersion++; // 退避（fades）などで敵の体が変わったあとに測る
   const fr = faceReading();
   const sess = session.grapple.session;
   faceLog.push({
-    stage: sess.stage,
     held: sess.heldSeconds,
     visible: fr.visible,
     inFrame: fr.inFrame,

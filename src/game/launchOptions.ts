@@ -30,16 +30,14 @@ export interface KnownLaunchFlag {
  * 知っている起動フラグの登録簿。キーは `key()` と同じ形（小文字・先頭の '-' なし）。
  * 末尾が `*` のキーは接頭辞（`hold*` は -holdmove などの仲間）。
  *
- * ここに無いフラグは構築時に警告する。追加したら、読む側（main.ts / gameMain.ts / gameSession.ts など）と
+ * ここに無いフラグは構築時に警告する。追加したら、読む側（gameMain.ts / gameSession.ts / sandbox.ts など）と
  * 既定値をこの項目にも書く。Unity 由来でこのビルドが読まないフラグ（-pintest など）は、効果が無いことを
  * 知らせるためにあえて登録しない。
  */
 export const KnownLaunchFlags: Readonly<Record<string, KnownLaunchFlag>> = {
-  animpose: { summary: 'VRM をアニメのポーズのまま表示する（スキン確認）' },
   attackinterval: { summary: '攻撃を押しっぱなしにしたときの間隔（秒）', value: 'float', defaultValue: '入力側の既定（0.05 以下は無視）' },
   cam: { summary: 'カメラの見え方の番号', value: 'int', defaultValue: '0（0〜3 に丸める）' },
   camlog: { summary: 'カメラのログを出す（計測用。タイトルは出さない）' },
-  demo: { summary: '壁 1 場面のモーション確認モード（main.ts）' },
   downlaunch: { summary: 'ダウンの飛距離の倍率（撮り比べ用）', value: 'float', defaultValue: '1（0 以下は無視）' },
   encountertest: { summary: '遭遇のテスト（記録対象から外す）' },
   game: { summary: 'ゲーム本体（既定。撮影ツールが明示的に付ける）' },
@@ -50,13 +48,10 @@ export const KnownLaunchFlags: Readonly<Record<string, KnownLaunchFlag>> = {
   hudshot: { summary: 'HUD の撮影用（タイトルは出さない）' },
   jointlog: { summary: '関節の可動域ログを出す' },
   kind: { summary: 'サンドボックスの初期攻撃の種類（sandbox.ts が直接読む）', value: 'int' },
-  lab: { summary: '実験用の表示（main.ts）' },
   leftpunch: { summary: '左パンチを押しっぱなしにする' },
-  loop: { summary: '録画用に繰り返す（main.ts）' },
   maxwaves: { summary: '出す波の数（0 は無限）', value: 'int' },
   motiondebug: { summary: 'モーションのデバッグ表示とログ' },
   nosway: { summary: 'カメラの揺れを止める' },
-  nowallpin: { summary: '壁拘束を使わない' },
   occlog: { summary: '遮蔽のログを出す（計測用。タイトルは出さない）' },
   paused: { summary: '一時停止した状態で始める' },
   pinballtest: { summary: 'ピンボール拘束のテスト' },
@@ -64,16 +59,12 @@ export const KnownLaunchFlags: Readonly<Record<string, KnownLaunchFlag>> = {
   screenspan: { summary: 'アリーナ間隔（画面幅の代わり）', value: 'float' },
   sfxaudition: { summary: '効果音の試聴（タイトルは出さない）' },
   sfxlog: { summary: '効果音のログを出す' },
-  spike: { summary: 'demo と同じ（壁 1 場面のモーション確認）' },
   speed: { summary: 'ゲームの速さ', value: 'float', defaultValue: '1（0.05〜4 に丸める）' },
   state: { summary: 'サンドボックスの初期状態（sandbox.ts が直接読む）', value: 'string' },
   statlog: { summary: '体力・状態のログを出す' },
   title: { summary: '起動時にタイトルを出す' },
   titleshot: { summary: 'タイトル画面の撮影（このビルドでは未対応。警告して無視する）', value: 'string' },
   vrmlog: { summary: 'VRM の読み込みログを出す（タイトルは出さない）' },
-  walladapter: { summary: 'WallDirector を差し替え実装にする' },
-  wallhandgap: { summary: '壁拘束で手を置く隙間', value: 'float', defaultValue: '0.075（0.03〜0.15 に丸める）' },
-  walllog: { summary: '壁拘束のログを出す' },
   wristlocktest: { summary: '手首拘束のテスト' },
   wristpullcounter: { summary: '手首を引く回数のテスト' },
   wristpulltest: { summary: '手首を引くテスト' },
