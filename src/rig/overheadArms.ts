@@ -85,7 +85,8 @@ export function solveOverheadArms(host: OverheadHost): void {
   // 彼女の手首を敵の手首へ寄せて辻褄を合わせていた。敵の IK は彼女の手首を狙うので、互いに追従して収束する。
   // 追従は壁方向（z）だけ。高さと左右は壁ポーズのまま保ち、奥行きだけ敵の拳へ合わせる。
   // 全面追従だと敵の届く高さまで腕が下がりきり、追従なしだと腕の長さが足りず拳が浮く（実測）。
-  const wristGrip = Math.min(w, G.wallGripWeight ?? 0);
+  // 二体がかりでは拘束役が片手を離して打撃に回るので、そのぶん追従を弱める（腕が打撃の動きに引かれないように）。
+  const wristGrip = Math.min(w, G.wallGripWeight ?? 0) * (1 - Math.max(G.wallSplitWeight ?? 0, G.wallSplitWeightR ?? 0));
   if (wristGrip > 0.001 && G.captorGripL && G.captorGripR) {
     goalL.z = Mathf.lerp(goalL.z, G.captorGripL.z, wristGrip);
     goalR.z = Mathf.lerp(goalR.z, G.captorGripR.z, wristGrip);
