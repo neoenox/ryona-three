@@ -1430,9 +1430,9 @@ export class CharacterAnimator implements GrabbedHost {
       const tipFwd = Math.sin(Mathf.clamp01(rise / 0.62) * Math.PI) * 24;
       pose.TorsoPitch = Mathf.lerp(12, 2, lay) + tipFwd;
       pose.TorsoRoll = 4 * lay;
-      pose.HeadPitch = Mathf.lerp(10, -2, lay);
+      pose.HeadPitch = Mathf.lerp(10, 4, lay);
       // 顔は横へ逃がす（伏せたまま正面を向くと前髪が顔を覆う）
-      pose.HeadYaw = Mathf.lerp(0, 76, lay);
+      pose.HeadYaw = Mathf.lerp(0, 88, lay);
       pose.HeadRoll = Mathf.lerp(0, -13, lay);
 
       // 膝から落ちる。落ちきる前に脚を伸ばして、うつ伏せで真っ直ぐにする。
