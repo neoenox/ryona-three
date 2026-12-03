@@ -94,7 +94,7 @@ export interface PoseTarget {
   ElbowR: number; ElbowL: number;
   WristR: number; WristL: number; TwistR: number; TwistL: number;
   LegRPitch: number; LegLPitch: number;
-  /** 脚の開き（度。正で外へ開く）。立ち・踏み込みで脚が交差して見えるのを防ぐ。 */
+  /** 脚の開き（度。正で外へ開く）。立ち・踏み込みで脚が交差して見えるのを防ぐ。右脚は z 正・左脚は z 負が外。 */
   LegRSpread: number; LegLSpread: number;
   KneeR: number; KneeL: number;
   Fall: number;
@@ -523,8 +523,8 @@ export function applyPhasePose(joints: EnemyJoints, pose: PoseTarget, state: Ene
   setEuler(joints.elbowL, -state.elbowLAngle, 0, 0);
   setEuler(joints.wristR, state.wristRBend, state.wristRTwist, 0);
   setEuler(joints.wristL, state.wristLBend, state.wristLTwist, 0);
-  setEuler(joints.hipR, state.legRPitch, 0, -state.legRSpread);
-  setEuler(joints.hipL, state.legLPitch, 0, state.legLSpread);
+  setEuler(joints.hipR, state.legRPitch, 0, state.legRSpread);
+  setEuler(joints.hipL, state.legLPitch, 0, -state.legLSpread);
   setEuler(joints.kneeR, state.kneeRAngle, 0, 0);
   setEuler(joints.kneeL, state.kneeLAngle, 0, 0);
   setEuler(joints.ankleR, 0, 0, 0);
