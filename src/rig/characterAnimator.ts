@@ -1435,7 +1435,7 @@ export class CharacterAnimator implements GrabbedHost {
       pose.TorsoRoll = 4 * lay;
       pose.HeadPitch = Mathf.lerp(10, 4, lay);
       // 顔は横へ逃がす（伏せたまま正面を向くと前髪が顔を覆う）
-      pose.HeadYaw = Mathf.lerp(0, 88, lay);
+      pose.HeadYaw = Mathf.lerp(0, 80, lay);
       pose.HeadRoll = Mathf.lerp(0, -13, lay);
 
       // 膝から落ちる。落ちきる前に脚を伸ばして、うつ伏せで真っ直ぐにする。
@@ -2234,9 +2234,9 @@ export class CharacterAnimator implements GrabbedHost {
     // 時間で平滑化する。直接 LayAngle に追随すると起き上がりの切り替わりで足先が跳ね上がる。
     this._proneToeBlend = Mathf.moveTowards(this._proneToeBlend, toeTarget, this.deltaTime * 2.5);
     if (this._proneToeBlend > 0.001) {
-      R.pitchFootWorld(true, 55 * this._proneToeBlend);
+      R.pitchFootWorld(true, 75 * this._proneToeBlend);
       // 右脚は膝を折って脛が床に沿う分、足が上を向きやすい。強めに伸ばして床へ寝かせる。
-      R.pitchFootWorld(false, 52 * this._proneToeBlend);
+      R.pitchFootWorld(false, 85 * this._proneToeBlend);
     }
     R.storeAppliedPose();
   }
