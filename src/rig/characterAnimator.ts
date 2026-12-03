@@ -109,6 +109,11 @@ export interface GrappleView {
   readonly wallFaceZ?: number;
   /** 投げ捨ての引き上げで壁から下ろされる度合い（0..1）。 */
   readonly wallTossLower?: number;
+  /** 両手首を掴まれている度合い（0..1）。 */
+  readonly wallGripWeight?: number;
+  /** 拘束役の拳の位置（Unity 空間）。彼女の左手首は彼の右拳、右手首は彼の左拳へ預ける。 */
+  readonly captorGripL?: THREE.Vector3 | null;
+  readonly captorGripR?: THREE.Vector3 | null;
 }
 
 /** 移動（Unity の PlayerMotor）。 */

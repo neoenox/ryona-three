@@ -131,10 +131,7 @@ export function solveOverheadHold(joints: EnemyJoints, rig: TargetRig, hold: {
   const adhere = hold.wallAdhereWeight;
   const gripL = rig.LHand.position.clone();
   const gripR = rig.RHand.position.clone();
-  if (adhere > 0) {
-    if (rig.LLowerArm) gripL.lerp(rig.LLowerArm.position, 0.22 * adhere);
-    if (rig.RLowerArm) gripR.lerp(rig.RLowerArm.position, 0.22 * adhere);
-  }
+  // 壁へ押し付けたときにグリップを前腕へずらすと、拳が手首から離れて浮いて見える。手首を掴み続ける。
   const split = Math.max(hold.wallSplitWeight, hold.wallSplitWeightR);
   const gang = hold.wallGangWeight;
   // 一人で両手首を持つ間は左右を交差させない（交差すると前腕が彼女の顔の前を横切る）。二体がかりでは元の持ち方へ戻す。

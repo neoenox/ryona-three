@@ -312,6 +312,16 @@ const wallOverrides: Record<string, () => unknown> = {
   // Unity の PlayerGrapple.WallRestraintWeight は GrappleSession.WallRestraintWeight（Restrain の進行 → Held で 1）そのまま。
   // 握りの重み（Regrip から 1）を渡すと、座り込みの間（Regrip）から腕が頭上へ上がってしまう。
   wallRestraintWeight: () => session.grapple.session.wallRestraintWeight,
+  wallGripWeight: () => session.grapple.session.wallGripWeight,
+  // 拘束役の拳（Unity 空間）。彼女の左手首は向かい合う彼の右拳へ、右手首は彼の左拳へ。
+  captorGripL: () => {
+    const fig = figures.find(f => f.brain === (session.grapple.captor as unknown));
+    return fig ? toU(fig.runner.joints.fistR.getWorldPosition(new THREE.Vector3())) : null;
+  },
+  captorGripR: () => {
+    const fig = figures.find(f => f.brain === (session.grapple.captor as unknown));
+    return fig ? toU(fig.runner.joints.fistL.getWorldPosition(new THREE.Vector3())) : null;
+  },
   wallAdhereWeight: () => adhereWeight,
   wallEntranceLook: () => session.wall.wallEntranceLook,
   wallEntranceSurprise: () => session.wall.wallEntranceSurprise,

@@ -79,6 +79,18 @@ export function solveOverheadArms(host: OverheadHost): void {
     goalR = lerpV(goalR, stuckR, adhere);
   }
 
+  // 掴まれている間は、手首を壁の固定点ではなく敵の拳へ預ける。
+  // 壁面（体の揺れで浮かない world 固定）に手首を置く設計だと、壁の手前に立つ敵の腕の長さでは届かず、
+  // 拳が彼女の腕から浮いて見える（実測 0.42〜0.49m）。Unity の OverheadHoldPose は settleWrist で
+  // 彼女の手首を敵の手首へ寄せて辻褄を合わせていた。敵の IK は彼女の手首を狙うので、互いに追従して収束する。
+  // 追従は壁方向（z）だけ。高さと左右は壁ポーズのまま保ち、奥行きだけ敵の拳へ合わせる。
+  // 全面追従だと敵の届く高さまで腕が下がりきり、追従なしだと腕の長さが足りず拳が浮く（実測）。
+  const wristGrip = Math.min(w, G.wallGripWeight ?? 0);
+  if (wristGrip > 0.001 && G.captorGripL && G.captorGripR) {
+    goalL.z = Mathf.lerp(goalL.z, G.captorGripL.z, wristGrip);
+    goalR.z = Mathf.lerp(goalR.z, G.captorGripR.z, wristGrip);
+  }
+
   const tossLower = G.wallTossLower ?? 0;
   if (G.wallPhase === WallStage.TossWindup && R.Chest) {
     const reach = R.Chest.position.addScaledVector(fwd, 0.28).addScaledVector(up, -0.12)

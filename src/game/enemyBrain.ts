@@ -1708,7 +1708,8 @@ export class EnemyBrain implements WallEnemy, GroupMember {
 
     // Unity と同じく、彼女のカプセル半径より少し離して髪と上体を壁へ入れない。
     const playerRadius = 0.46;
-    const captorGap = 0.38;
+    // 0.38 では壁面の手首（腕の長さ約 0.55m）に敵の腕が届かず、拳が浮いて見えた。押さえつけは密着するものなので詰める。
+    const captorGap = 0.24;
     const playerZ = site.faceZ - playerRadius;
     const captorZ = playerZ - captorGap;
     const playerSpot = new THREE.Vector3(target.position.x, target.position.y, playerZ);
