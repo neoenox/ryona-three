@@ -191,10 +191,12 @@ export function solveLegIK(joints: EnemyJoints, pose: PoseTarget, state: EnemyPo
     const kneeLocal = new THREE.Vector3(kneeDir.x * c - kneeDir.z * s, kneeDir.y, kneeDir.x * s + kneeDir.z * c);
     knee.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), kneeLocal.normalize());
     ankle.position.set(0, -b, 0);
-    // 足首の关节。歩行では pose.FootPitch* に床合わせの角度が入る（applyPhasePose では 0 固定だった）。
-    // 正 = 爪先を下げる底屈。脛のローカル x 軸まわり。
+    // 足首の关节。脛の傾きを打ち消して足裏を床へ水平に保ち、歩行の底屈/背屈（pose.FootPitch*）を載せる。
+    // 補正は脛（kneeLocal、敵ローカル）の前傾きから直接求める。脚全体の傾きで近似すると膝が曲がるほど誤差が出て、
+    // 接地中でも爪先が 30〜50° 下を向く（実測）。
+    const shinTilt = Math.asin(Math.max(-1, Math.min(1, kneeLocal.z))) * 180 / Math.PI;
     const footPitch = right ? pose.FootPitchR : pose.FootPitchL;
-    ankle.rotation.set(footPitch * Math.PI / 180, 0, 0);
+    ankle.rotation.set((shinTilt + footPitch) * Math.PI / 180, 0, 0);
     void kneeDir;
   };
   solve(joints.hipR, joints.kneeR, joints.ankleR, pose.legTargetR, state.hipsX, true);
