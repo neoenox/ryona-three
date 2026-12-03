@@ -18,15 +18,16 @@ const input = (over: Partial<Parameters<typeof buildPhasePose>[1] & { instant?: 
 });
 
 describe('歩行の補助関数（C# の定数）', () => {
-  test('接地割合は 0.62 → 0.44、歩幅は 0.11〜0.31m', () => {
+  test('接地割合は 0.62 → 0.44、歩幅は 0.13〜0.40m', () => {
     expect(WalkDuty).toBeCloseTo(0.62, 6);
     expect(walkDutyFor(0)).toBeCloseTo(0.62, 6);
     expect(walkDutyFor(10)).toBeCloseTo(0.44, 6);
     expect(jogAmount(1.1)).toBeCloseTo(0, 6);
     expect(jogAmount(2.3)).toBeCloseTo(1, 6);
-    expect(walkReach(0)).toBeCloseTo(0.11, 6);
-    expect(walkReach(10)).toBeCloseTo(0.31, 6);
-    expect(walkReach(1.5)).toBeCloseTo(0.10 + 1.5 * 0.085, 6);
+    // 歩幅は C# から意図的に拡大（速度に対し歩数が多く滑って見えたため）
+    expect(walkReach(0)).toBeCloseTo(0.13, 6);
+    expect(walkReach(10)).toBeCloseTo(0.40, 6);
+    expect(walkReach(1.5)).toBeCloseTo(0.12 + 1.5 * 0.14, 6);
   });
 
   test('FootPath: 接地中は一定速度で後ろへ、遊脚は弧を描いて戻る', () => {
@@ -69,10 +70,10 @@ describe('フェーズ別の基本姿勢', () => {
     expect(pose.LegsExact).toBe(true);
     // 拳を構える分（肘を曲げて腰の前に手を保つ。水平に突き出すとゾンビに見える）
     expect(pose.ArmRPitch).toBeCloseTo(-8, 0);
-    // 腕振りの分（肘 24 + 14）と構えの分（+46）が重なる
-    expect(pose.ElbowR).toBeCloseTo(84, 0);
+    // 腕振りの分（肘 14 + 8）と構えの分（+46/+36）が重なる
+    expect(pose.ElbowR).toBeCloseTo(14 + 8 + 46, 0);
     expect(pose.ArmLPitch).toBeCloseTo(-5, 0);
-    expect(pose.ElbowL).toBeCloseTo(74, 0);
+    expect(pose.ElbowL).toBeCloseTo(14 + 8 + 36, 0);
     expect(pose.TorsoYaw).toBeGreaterThan(-9);
     expect(pose.TorsoYaw).toBeLessThan(-3); // -6 + 呼吸 ±2.6
     expect(motion.idlePhase).toBeCloseTo(0.5 * 6.283, 6);
