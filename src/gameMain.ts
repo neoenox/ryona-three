@@ -42,7 +42,7 @@ import { HitFlash } from './game/feel/hitFlash';
 import { createBrowserSfx, type WebAudioSfx } from './game/feel/webAudioSfx';
 import { SfxId } from './game/feel/proceduralSfx';
 import { ContactShadow, createContactShadowMesh } from './game/feel/contactShadow';
-import { VrmCharacterSlot } from './game/vrmCharacterSlot';
+import { VrmCharacterSlot, setHairProneDrape } from './game/vrmCharacterSlot';
 
 const opts = LaunchOptions.current;
 /** ゲームのログは ?gamelog のときだけ出す（既定のプレイ・撮影のコンソールを汚さない）。 */
@@ -332,6 +332,7 @@ function faceMountView(): FaceMount | null {
 let vrm: VRM | null = null;
 let animator: CharacterAnimator | null = null;
 let playerRig: ProceduralRig | null = null;
+let hairProneBlend = 0;
 let face: PlayerFace | null = null;
 let faceSink: VrmFaceSink | null = null;
 const loading = document.getElementById('loading');
@@ -653,6 +654,10 @@ function frame() {
       // 呼吸（IdlePose の胸の揺れ。姿勢が胸の回転を決めたあとに掛ける）。
       applyBreathing(playerRig?.Chest, session.now);
       face?.update(dt);
+      // 伏せの間は髪の重力を強めて床へ散らばらせる（剛性のままだと顔に被さって横顔が見えない）。
+      const hairTarget = session.stats.isDown && session.stats.downIsForward ? 1 : 0;
+      hairProneBlend = hairProneBlend + Math.sign(hairTarget - hairProneBlend) * Math.min(Math.abs(hairTarget - hairProneBlend), dt * 2);
+      if (hairProneBlend > 0.001 || hairTarget > 0) setHairProneDrape(vrm, hairProneBlend);
       vrm.update(dt);
       faceSink?.flush();
       // 可動域外の曲がりを監視（プレイヤー＝VRM 正規化ボーン、敵＝プリミティブ骨格）。

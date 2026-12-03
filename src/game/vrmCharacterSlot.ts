@@ -90,13 +90,37 @@ export class VrmCharacterSlot {
  * そのままだと髪が頭に剛体のように追従し、前屈みでも倒れても形を保った板に見える。
  * 髪（名前に Hair を持つボーン）だけ重力を効かせ、形を保つ剛性は残しつつ垂れるようにする。
  */
+const hairJointsPerVrm = new WeakMap<VRM, { settings: { gravityPower: number; dragForce: number; stiffness: number } }[]>();
+
 function tuneHairSprings(vrm: VRM): void {
   const manager = vrm.springBoneManager;
   if (!manager) return;
+  const hair = [];
   for (const joint of manager.joints) {
     if (!/hair/i.test(joint.bone.name)) continue;
     joint.settings.gravityPower = 0.8;
     joint.settings.dragForce = Math.min(joint.settings.dragForce, 0.3);
     joint.settings.stiffness = Math.min(joint.settings.stiffness, 0.35);
+    // 髪のジョイントにはコライダーが1つも割り当てられていない（出力漏れ）。
+    // そのため髪が頭・顔を貫通して被さる。モデル内の全コライダーグループを割り当てる。
+    const groups = Array.from(manager.colliderGroups ?? []);
+    if (groups.length > 0 && (joint.colliderGroups?.length ?? 0) === 0) {
+      joint.colliderGroups = groups as never;
+    }
+    hair.push(joint);
+  }
+  hairJointsPerVrm.set(vrm, hair);
+}
+
+/**
+ * 伏せている間は髪の重力を強めて床へ散らばらせる。普段の剛性のままだと
+ * 頭にまとわりついて顔を覆い、横向きの顔が見えなくなる（実機キャプチャで確認）。
+ */
+export function setHairProneDrape(vrm: VRM, amount: number): void {
+  const hair = hairJointsPerVrm.get(vrm);
+  if (!hair) return;
+  for (const joint of hair) {
+    joint.settings.gravityPower = 0.8 + amount * 2.4;
+    joint.settings.stiffness = Math.min(joint.settings.stiffness, 0.35) * (1 - amount * 0.55);
   }
 }

@@ -1435,8 +1435,8 @@ export class CharacterAnimator implements GrabbedHost {
       pose.TorsoRoll = 4 * lay;
       pose.HeadPitch = Mathf.lerp(10, 4, lay);
       // 顔は横へ逃がす（伏せたまま正面を向くと前髪が顔を覆う）
-      pose.HeadYaw = Mathf.lerp(0, 80, lay);
-      pose.HeadRoll = Mathf.lerp(0, -13, lay);
+      pose.HeadYaw = Mathf.lerp(0, 96, lay);
+      pose.HeadRoll = Mathf.lerp(0, -30, lay);
 
       // 膝から落ちる。落ちきる前に脚を伸ばして、うつ伏せで真っ直ぐにする。
       const knees = Math.sin(Mathf.clamp01(rise / 0.72) * Math.PI);
@@ -1451,7 +1451,7 @@ export class CharacterAnimator implements GrabbedHost {
       // 足を大きく前へ引くと膝が折れて脛が床に沿って折りたたまれる。
       // 時間で平滑化する。lay 直結だと起き上がりの切り替わりで足が後ろへ急に滑る。
       this._proneFoldBlend = Mathf.moveTowards(this._proneFoldBlend, lay, this.deltaTime * 1.6);
-      pose.FootR.z += 0.40 * this._proneFoldBlend;
+      pose.FootR.z += 0.62 * this._proneFoldBlend;
       pose.FootR.x += 0.07 * this._proneFoldBlend;
       // 足首の目標を床へ下ろす。rest の足首は立ち姿勢の高さ（床+0.1 程度）なので、
       // そのまま寝かせると足先全体が床から浮いて見える。
@@ -2188,7 +2188,7 @@ export class CharacterAnimator implements GrabbedHost {
       // 膝が床へ埋没する（実測 y -0.178）。横へ折れれば膝は床に乗ったまま脛が畳まれる。
       const bt = Mathf.clamp01(pose.LayAngle / 92);
       const worldRight = normalized(cross(Vec.up(), M.forward));
-      const poleR = lerpV(poleNow, add(add(M.position, mul(worldRight, 1.5)), mul(Vec.up(), -0.3)), bt);
+      const poleR = lerpV(poleNow, add(add(add(M.position, mul(worldRight, 0.5)), mul(M.forward, 2.0)), mul(Vec.up(), -0.15)), bt);
       R.solveLeg(false, M.transformPoint(pose.FootR), poleR);
     }
 
