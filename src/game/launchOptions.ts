@@ -35,7 +35,6 @@ export interface KnownLaunchFlag {
  * 知らせるためにあえて登録しない。
  */
 export const KnownLaunchFlags: Readonly<Record<string, KnownLaunchFlag>> = {
-  animpose: { summary: 'VRM をアニメのポーズのまま表示する（スキン確認）' },
   attackinterval: { summary: '攻撃を押しっぱなしにしたときの間隔（秒）', value: 'float', defaultValue: '入力側の既定（0.05 以下は無視）' },
   cam: { summary: 'カメラの見え方の番号', value: 'int', defaultValue: '0（0〜3 に丸める）' },
   camlog: { summary: 'カメラのログを出す（計測用。タイトルは出さない）' },

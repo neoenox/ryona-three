@@ -156,7 +156,7 @@ describe('LaunchOptions: フラグの登録簿', () => {
 
   test('登録簿は読み取り側のフラグを網羅し、項目の形が揃っている', () => {
     const used = [
-      'sandbox', 'game', 'animpose', 'speed',
+      'sandbox', 'game', 'speed',
       'nosway', 'paused', 'cam', 'gamelog', 'titleshot', 'motiondebug', 'jointlog', 'sfxlog',
       'wristlocktest', 'pinballtest', 'handoffkind', 'wristpulltest', 'wristpullcounter',
       'holdmove', 'holdright', 'holdlight', 'leftpunch', 'holdattack', 'holdmash', 'attackinterval',
