@@ -56,7 +56,7 @@ export const CombatConstants = {
   /** ベアハッグの基準距離（離れ気味のとき）。締め付けでここから 0.16m 詰めて密着する。 */
   BearHugStandoff: 0.54,
   /** 羽交い締めで立たせる距離（m）。胸を相手の背中に付けて組む。 */
-  BackGrabStandoff: 0.34,
+  BackGrabStandoff: 0.38,
 
   // --- 掴み・抵抗 ---
   /** 背後からの掴み（羽交い締め）を振りほどくのに必要な入力回数。 */
