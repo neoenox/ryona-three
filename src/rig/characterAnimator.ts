@@ -248,6 +248,7 @@ export class CharacterAnimator implements GrabbedHost {
   private _groundRolled = false;
   private _downEndLay = -92;
   private _proneToeBlend = 0;
+  private _proneFoldBlend = 0;
   private _airBlend = 0;
   private _downLandedAt = -1;
   private _downLandRaised = false;
@@ -1445,8 +1446,10 @@ export class CharacterAnimator implements GrabbedHost {
       pose.FootR.z += 0.03 * lay;
       // 右脚は膝を折り曲げる（参考のうつ伏せ: 片脚は真っ直ぐ、片脚は膝を折って崩れる）。
       // 足を大きく前へ引くと膝が折れて脛が床に沿って折りたたまれる。
-      pose.FootR.z += 0.22 * lay;
-      pose.FootR.x += 0.05 * lay;
+      // 時間で平滑化する。lay 直結だと起き上がりの切り替わりで足が後ろへ急に滑る。
+      this._proneFoldBlend = Mathf.moveTowards(this._proneFoldBlend, lay, this.deltaTime * 1.6);
+      pose.FootR.z += 0.22 * this._proneFoldBlend;
+      pose.FootR.x += 0.05 * this._proneFoldBlend;
       // 足首の目標を床へ下ろす。rest の足首は立ち姿勢の高さ（床+0.1 程度）なので、
       // そのまま寝かせると足先全体が床から浮いて見える。
       pose.FootL.y -= 0.06 * lay;
