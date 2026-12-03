@@ -10,7 +10,7 @@ const DT = 1 / 60;
 
 describe('GameSession: 馬乗りのカメラ', () => {
   it('倒れて敵に跨られると、顔が読める画を選んで固定し、馬乗りが終わると固定を解く', () => {
-    const s = new GameSession({ launch: new LaunchOptions([]), random: () => 0.5, fov: { get: () => 32, set: () => {} } });
+    const s = new GameSession({ enemyCount: 3, launch: new LaunchOptions([]), random: () => 0.5, fov: { get: () => 32, set: () => {} } });
     s.onRigReady = () => true;
     // このテストは馬乗りのカメラを見る。引き起こしの抽選（乱数 0.5 では引き起こしが選ばれる）は切る。
     // 以前は馬乗りと引き起こしが同じ敵に同時にかかっていて、この前提に頼っていた（排他にした）。

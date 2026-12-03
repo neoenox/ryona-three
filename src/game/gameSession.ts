@@ -331,7 +331,7 @@ export class GameSession {
       log,
       onDied: e => this.encounter.onDied(e),
     };
-    const count = opts.enemyCount ?? 3;
+    const count = opts.enemyCount ?? 1;
     for (let i = 0; i < count; i++) {
       const b = new EnemyBrain(world, RyonaConfig.instance.Enemy, this.group);
       b.name = String.fromCharCode(65 + i);

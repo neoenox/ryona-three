@@ -14,7 +14,7 @@ function harness() {
     play: (id: SfxId, volume: number) => { calls.push({ kind: 'play', id, volume }); },
     playAt: (id: SfxId, volume: number, position: THREE.Vector3) => { calls.push({ kind: 'playAt', id, volume, position }); },
   };
-  return { calls, sfx, session: new GameSession({ launch: new LaunchOptions([]), random: () => 0.5, sfx }) };
+  return { calls, sfx, session: new GameSession({ enemyCount: 3, launch: new LaunchOptions([]), random: () => 0.5, sfx }) };
 }
 
 describe('GameSession の効果音の出口', () => {

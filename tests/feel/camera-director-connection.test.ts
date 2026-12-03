@@ -14,7 +14,7 @@ import { LaunchOptions } from '../../src/game/launchOptions';
 describe('CameraDirector.update の GameSession 結線', () => {
   // it.skip → it への切り替えは lead が Phase 2 で行う。
   it('死亡後 0.5 秒で deathFramingActive=true と pushDistance(1.25) / pushPivot(-0.85) が入る', () => {
-    const s = new GameSession({ launch: new LaunchOptions([]), random: () => 0.5 });
+    const s = new GameSession({ enemyCount: 3, launch: new LaunchOptions([]), random: () => 0.5 });
     const pushDistance = vi.spyOn(s.cameraDirector.rig!, 'pushDistance');
     const pushPivot = vi.spyOn(s.cameraDirector.rig!, 'pushPivot');
 
@@ -33,7 +33,7 @@ describe('CameraDirector.update の GameSession 結線', () => {
   });
 
   it('生存中は deathFramingActive が false のまま', () => {
-    const s = new GameSession({ launch: new LaunchOptions(['-godmode']), random: () => 0.5 });
+    const s = new GameSession({ enemyCount: 3, launch: new LaunchOptions(['-godmode']), random: () => 0.5 });
     for (let i = 0; i < 30; i++) {
       s.update(1 / 60, { unscaledDeltaTime: 1 / 60 });
     }
