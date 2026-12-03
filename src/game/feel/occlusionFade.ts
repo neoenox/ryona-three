@@ -92,9 +92,11 @@ export class OcclusionFade {
     const inFrontOfWallShot = input.wallShot && !input.isWallCaptor && !input.splitShot && this.inFrontOfWallShot(input);
 
     let target = inFrontOfWallShot ? 0 : 1;
-    // 顔を塞ぐことは拘束の参加者でも許さない（拘束の拘束役・殴り役は顔の線の判定だけ効かせる）。
-    // 顔が隠れる 1 コマは演出の失敗なので、フェードの途中（0.1 秒台）も待たずにすぐ透かす。
-    if (this.blocksFaceLine(input)) this.faceHold = this.faceHoldSeconds;
+    // 拘束の参加者（拘束役・殴り役）は透かさない。掴んでいる本人が消えると、彼女だけが空中に
+    // ポーズを取っているように見えて状況が読めず、透けた体との貫通も丸見えになる。
+    // 顔が腕で隠れることはあるが、それは拘束の画として自然なので許容する。
+    // 参加者でない敵は、顔の線に入った瞬間にすぐ透かす（顔が隠れる 1 コマは演出の失敗）。
+    if (this.blocksFaceLine(input) && !input.heldParticipant) this.faceHold = this.faceHoldSeconds;
     else this.faceHold = Math.max(0, this.faceHold - dt);
     const faceBlocked = this.faceHold > 0;
     if (faceBlocked) target = this.minAlpha;

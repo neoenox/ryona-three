@@ -73,13 +73,23 @@ describe('フェーズ別の基本姿勢', () => {
     expect(pose.ElbowR).toBeCloseTo(68, 0);
     expect(pose.ArmLPitch).toBeCloseTo(-13, 0);
     expect(pose.ElbowL).toBeCloseTo(62, 0);
-    expect(pose.TorsoYaw).toBeGreaterThan(-8);
-    expect(pose.TorsoYaw).toBeLessThan(-4); // -6 + 呼吸 ±1.6
+    expect(pose.TorsoYaw).toBeGreaterThan(-9);
+    expect(pose.TorsoYaw).toBeLessThan(-3); // -6 + 呼吸 ±2.6
     expect(motion.idlePhase).toBeCloseTo(0.5 * 6.283, 6);
     // 呼吸で少し変わる（時間を進める）
     const pose2 = neutralPose(1.75);
     buildPhasePose(pose2, input({ phase: EnemyPhase.Chase, time: 0.4 }), motion);
     expect(pose2.ArmRPitch).not.toBeCloseTo(pose.ArmRPitch, 6);
+  });
+
+  test('静止でも間合いの外にいる敵は腕を下ろす（menace 0）', () => {
+    const motion = newFigureMotion();
+    const pose = neutralPose(1.75);
+    buildPhasePose(pose, input({ phase: EnemyPhase.Chase, time: 0, menace: 0 }), motion);
+    // 構え（-20 / +30 / -13 / +24）が乗らない。呼吸のゆれだけ
+    expect(pose.ArmRPitch).toBeGreaterThan(-6);
+    expect(pose.ElbowR).toBeLessThan(48);
+    expect(pose.TorsoPitch).toBeLessThan(3);
   });
 
   test('歩き（speed 1.2）: 腕を振り、腰が上下し、足首の目標が前後に振れる', () => {

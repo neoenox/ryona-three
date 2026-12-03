@@ -124,6 +124,9 @@ export class EnemyFigureRunner {
     const pose = neutralPose(this.height);
 
     // --- 1) フェーズ別の基本姿勢（Step.cs の BuildPhasePose） ---
+    // 警戒姿勢の強さ: 間合い（2m）で 1、4m 以上で 0。遠くの敵は腕を下ろして待つ。
+    const distToHer = env.herPos ? brain.pos.distanceTo(env.herPos) : 0;
+    const menace = Mathf.clamp01((4 - distToHer) / 2);
     const phaseInput: PoseInput = {
       phase: brain.phase, speed: this.motion.speed, height: this.height, dt: dt || 1 / 60,
       windup: brain.windupProgress, attack: brain.currentAttack,
@@ -131,6 +134,7 @@ export class EnemyFigureRunner {
       staggerElapsed: brain.staggerElapsed, staggerProgress: brain.staggerProgress,
       staggerWeight: brain.staggerWeight,
       random: env.random ?? 0.5, time: env.time ?? 0,
+      menace,
     };
     buildPhasePose(pose, phaseInput, this.motion);
 

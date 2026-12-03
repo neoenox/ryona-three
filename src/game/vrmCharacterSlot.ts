@@ -54,6 +54,7 @@ export class VrmCharacterSlot {
       (this.mount ?? this.scene).add(gltf.scene);
       v.scene.rotation.y = opts.yawOffset * Math.PI / 180;
       v.scene.scale.setScalar(opts.scale);
+      tuneHairSprings(v);
       this.vrm = v;
       onLoaded?.(v);
       return v;
@@ -81,5 +82,21 @@ export class VrmCharacterSlot {
     if (!vrm) return;
     vrm.scene.parent?.remove(vrm.scene);
     VRMUtils.deepDispose(vrm.scene);
+  }
+}
+
+/**
+ * このモデルの髪は gravityPower = 0 で出力されていて、重力が全く効かない。
+ * そのままだと髪が頭に剛体のように追従し、前屈みでも倒れても形を保った板に見える。
+ * 髪（名前に Hair を持つボーン）だけ重力を効かせ、形を保つ剛性は残しつつ垂れるようにする。
+ */
+function tuneHairSprings(vrm: VRM): void {
+  const manager = vrm.springBoneManager;
+  if (!manager) return;
+  for (const joint of manager.joints) {
+    if (!/hair/i.test(joint.bone.name)) continue;
+    joint.settings.gravityPower = 0.8;
+    joint.settings.dragForce = Math.min(joint.settings.dragForce, 0.3);
+    joint.settings.stiffness = Math.min(joint.settings.stiffness, 0.35);
   }
 }

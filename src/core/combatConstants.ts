@@ -186,7 +186,7 @@ export const CombatConstants = {
   /** 二人がかりのときの脱出に必要な連打数（通常の 1.5 倍）。 */
   WallSplitEscapeInputs: MashBasePin * 1.5,
   /** Y 字に広げたときの手首の横位置（m、中心から）。 */
-  WallSplitHandHalf: 0.48,
+  WallSplitHandHalf: 0.40,
   /** 二体目が彼女の横に立つ距離（m）。 */
   WallSplitAssistGap: 0.62,
   /** 二人がかりで二人が彼女の正面側に立つときの、横のずれ（m）。 */

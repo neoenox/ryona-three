@@ -136,6 +136,8 @@ export interface PoseInput {
   /** 探索用の乱数（呼吸の位相）。 */
   random: number;
   time: number;
+  /** 彼女への近さ（1 = 間合い内、0 = 遠い）。遠い敵は警戒姿勢を解き、腕を下ろす。省略時は 1（従来どおり常に警戒）。 */
+  menace?: number;
 }
 
 /** 歩行の状態（位相・進んだ距離・向き・呼吸の位相）。呼び出し側が保持する。 */
@@ -238,22 +240,28 @@ export function buildPhasePose(pose: PoseTarget, input: PoseInput, motion: Figur
         // 立ち止まりは脚を真っ直ぐにする。Knee=10 のままだと、すねが前へ出て膝が前折れに見える。
         pose.KneeR = 0;
         pose.KneeL = 0;
-        pose.ArmRPitch += -20 * guard;
-        pose.ElbowR += 30 * guard;
-        pose.ArmLPitch += -13 * guard;
-        pose.ElbowL += 24 * guard;
-        pose.TorsoPitch += 3 * guard;
-        pose.TorsoYaw += -6 * guard;
+        // 警戒の腕上げは間合いの近さに比例させる。遠くで待つ敵まで腕を前へ突き出していると、
+        // 常時ゾンビのような姿勢に見える（間合いに入った敵だけが構える）。
+        const menace = input.menace ?? 1;
+        const g2 = guard * menace;
+        pose.ArmRPitch += -20 * g2;
+        pose.ElbowR += 30 * g2;
+        pose.ArmLPitch += -13 * g2;
+        pose.ElbowL += 24 * g2;
+        pose.TorsoPitch += 3 * g2;
+        pose.TorsoYaw += -6 * g2;
         if (motion.idlePhase < 0) motion.idlePhase = input.random * 6.283;
         const idle = input.time * 1.6 + motion.idlePhase;
         const breath = Math.sin(idle) * guard;
-        pose.TorsoPitch += breath * 0.9;
-        pose.TorsoYaw += Math.sin(idle * 0.37) * 1.6 * guard;
-        pose.HipsY += breath * 0.004;
-        pose.ArmRPitch += breath * 1.2;
-        pose.ArmLPitch += breath * 1.2;
-        pose.ElbowR += breath * 1.8;
-        pose.ElbowL += breath * 1.8;
+        pose.TorsoPitch += breath * 1.6;
+        pose.TorsoYaw += Math.sin(idle * 0.37) * 2.6 * guard;
+        pose.HipsY += breath * 0.006;
+        pose.ArmRPitch += breath * 2.2;
+        pose.ArmLPitch += breath * 2.2;
+        pose.ElbowR += breath * 3.0;
+        pose.ElbowL += breath * 3.0;
+        // 呼吸に合わせた頭のわずかな上下。静止画の連なりに見えないように。
+        pose.HeadPitch += breath * 1.5;
       }
       break;
     }
