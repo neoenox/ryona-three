@@ -14,7 +14,7 @@ import { CombatConstants, GrappleKind } from '../../src/core';
 vi.setConfig({ testTimeout: 60000 });
 
 const DT = 1 / 60;
-const make = (args: string[] = []) => new GameSession({ launch: new LaunchOptions(args), random: () => 0.5 });
+const make = (args: string[] = []) => new GameSession({ enemyCount: 3, launch: new LaunchOptions(args), random: () => 0.5 });
 const run = (s: GameSession, seconds: number, input: Parameters<GameSession['update']>[1] = {}) => {
   for (let i = 0; i < Math.round(seconds / DT); i++) s.update(DT, input);
 };
@@ -29,6 +29,15 @@ describe('GameSession 結合', () => {
     for (const e of s.enemies) expect(e.position.x).toBeGreaterThan(StartX + 5);
     expect(s.hudView.encounterText).toBe('撃破 0　残り 3');
     expect(s.hudView.lockVisible).toBe(true);
+  });
+
+  it('標準は 1 対 1: enemyCount を指定しなければ敵は 1 体（役割は掴み役）', () => {
+    const s = new GameSession({ launch: new LaunchOptions([]), random: () => 0.5 });
+    expect(s.enemies.length).toBe(1);
+    expect(s.encounter.alive).toBe(1);
+    expect(s.hudView.encounterText).toBe('撃破 0　残り 1');
+    // 1 体だけでも拘束が成立するように、唯一の敵は掴み役になる
+    expect(s.enemies[0].canPin).toBe(true);
   });
 
   it('調整値（Group / WristLock / Pinball）は RyonaConfig から組み立てる', () => {
@@ -321,7 +330,7 @@ describe('GameSession 引き起こしの後の拘束の間合い', () => {
   it('うつ伏せからの引き起こしのあと、正面拘束の間合いは GrabStandoff（0.60m）になる（Unity の SnapToCaptor）', () => {
     // 以前は haul.update の中の begin → snapToCaptor で寄せた位置を、直後の syncBody が motor の古い位置で上書きし、
     // 間合いが引き起こし中の 0.34m のまま残った。拘束役の体が顔の前に入り、haulprone の readable が 13% だった。
-    const s = new GameSession({ launch: new LaunchOptions([]), random: () => 0.5 });
+    const s = new GameSession({ enemyCount: 3, launch: new LaunchOptions([]), random: () => 0.5 });
     s.onRigReady = () => true;
     s.haul.shouldHaul = () => true;
     for (let i = 0; i < 120; i++) s.update(1 / 60, {});
@@ -347,7 +356,7 @@ describe('GameSession -pinballtest の通し', () => {
     // 以前は updateTest が dt=0 を渡して StepIn が進まず、挟み撃ちの手前で止まった（23 秒の時間切れでダウン）。
     // さらに挟み撃ちの開始で finishPending を立てていたので、1 発目を締めと取り違えて 7.07 秒で倒していた。
     const logs: string[] = [];
-    const s = new GameSession({ launch: new LaunchOptions(['-pinballtest']), random: () => 0.5, log: m => logs.push(m) });
+    const s = new GameSession({ enemyCount: 3, launch: new LaunchOptions(['-pinballtest']), random: () => 0.5, log: m => logs.push(m) });
     let downAt = -1;
     for (let i = 0; i < 60 * 20 && downAt < 0; i++) {
       s.update(1 / 60, {});
@@ -361,7 +370,7 @@ describe('GameSession -pinballtest の通し', () => {
   });
 
   it('挟み撃ちの間、前後の 2 体以外は固定し直される（Unity の Sandwich :413-419。3 体目が割り込まない）', () => {
-    const s = new GameSession({ launch: new LaunchOptions(['-pinballtest']), random: () => 0.5 });
+    const s = new GameSession({ enemyCount: 3, launch: new LaunchOptions(['-pinballtest']), random: () => 0.5 });
     let checked = false;
     for (let i = 0; i < 60 * 12 && !checked; i++) {
       s.update(1 / 60, {});

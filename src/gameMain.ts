@@ -17,7 +17,7 @@ import { HeldPunchPhase } from './game/heldBellyPunchDirector';
 import { GameSession, WallFaceZ } from './game/gameSession';
 import { PunchZone } from './game/playerStats';
 import { braceBearHugArms } from './rig/bearHugBrace';
-import { StartX } from './game/encounterDirector';
+import { StartX, bestTimeKeyFor } from './game/encounterDirector';
 import type { WallPinSite } from './game/wallDirector';
 import { LaunchOptions } from './game/launchOptions';
 import { PlayerFace, FaceAnimState, type FaceGrapple, type FaceMount, type PlayerFaceEnv } from './game/playerFace';
@@ -612,7 +612,7 @@ function renderMotionDebug(): void {
 
 const titleEl = document.createElement('div');
 Object.assign(titleEl.style, { position: 'fixed', inset: '0', display: title ? 'grid' : 'none', placeItems: 'center', background: '#0e0f16', color: '#fff3dc', textAlign: 'center', zIndex: '10' });
-titleEl.innerHTML = `<div><div style="font-size:96px">MIO</div><div style="font-size:24px;opacity:.85">何かキーを押して開始</div><div style="font-size:15px;opacity:.7;margin-top:10px">A / D または ← / →：移動　J 弱　K 強　L 崩し</div><div style="font-size:18px;color:#ffeb99;margin-top:8px">${bestTimeLabel(Number(localStorage.getItem('Mio.BestClearSeconds.Normal10.v3') ?? 0)) ?? ''}</div></div>`;
+titleEl.innerHTML = `<div><div style="font-size:96px">MIO</div><div style="font-size:24px;opacity:.85">何かキーを押して開始</div><div style="font-size:15px;opacity:.7;margin-top:10px">A / D または ← / →：移動　J 弱　K 強　L 崩し</div><div style="font-size:18px;color:#ffeb99;margin-top:8px">${bestTimeLabel(Number(localStorage.getItem(bestTimeKeyFor(figures.length)) ?? 0)) ?? ''}</div></div>`;
 document.body.appendChild(titleEl);
 const pauseEl = document.createElement('div');
 Object.assign(pauseEl.style, { position: 'fixed', inset: '0', display: 'none', placeItems: 'center', background: 'rgba(8,9,13,.88)', color: '#fff3dc', fontSize: '56px', zIndex: '9' });

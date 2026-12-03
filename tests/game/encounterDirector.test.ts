@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { EncounterDirector, StartX, EntrySpacing, BestTimeKey, type EncounterHost } from '../../src/game/encounterDirector';
+import { EncounterDirector, StartX, EntrySpacing, bestTimeKeyFor, type EncounterHost } from '../../src/game/encounterDirector';
 import { BeltScreenLock } from '../../src/game/beltScreenLock';
 import { LaunchOptions } from '../../src/game/launchOptions';
 import { EnemyRole } from '../../src/core';
@@ -174,7 +174,7 @@ describe('EncounterDirector', () => {
     expect(s.dir.stageCleared).toBe(true);
     expect(s.dir.clearTimeSeconds).toBeCloseTo(10.1, 5);
     expect(s.dir.bestClearSeconds).toBeCloseTo(10.1, 5);
-    expect(s.store.get(BestTimeKey)).toBeDefined();
+    expect(s.store.get(bestTimeKeyFor(3))).toBeDefined();
     expect(s.sounds).toContain('clear');
     expect(s.lock.isLocked).toBe(false);
     const runAfter = s.dir.runSeconds;
@@ -184,7 +184,7 @@ describe('EncounterDirector', () => {
 
   it('ベストより遅いクリアは記録を更新しない。保存済みのベストを読み込む', () => {
     const s = setup();
-    s.store.set(BestTimeKey, '5');
+    s.store.set(bestTimeKeyFor(3), '5');
     s.dir.maxWaves = 1;
     s.dir.start(s.brains);
     expect(s.dir.bestClearSeconds).toBe(5);
@@ -192,7 +192,7 @@ describe('EncounterDirector', () => {
     s.killAll();
     s.tick(0.1);
     expect(s.dir.bestClearSeconds).toBe(5);
-    expect(s.store.get(BestTimeKey)).toBe('5');
+    expect(s.store.get(bestTimeKeyFor(3))).toBe('5');
   });
 
   it('検証用の起動引数（-maxwaves / -screenspan）では記録を更新しない。値は差し替わる', () => {
@@ -203,7 +203,7 @@ describe('EncounterDirector', () => {
     s.killAll();
     s.tick(0.1);
     expect(s.dir.stageCleared).toBe(true);
-    expect(s.store.has(BestTimeKey)).toBe(false);
+    expect(s.store.has(bestTimeKeyFor(3))).toBe(false);
   });
 
   it('-maxwaves=0 は無限（クリアしない）で、最後のアリーナに留まる', () => {
