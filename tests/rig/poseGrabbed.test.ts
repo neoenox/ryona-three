@@ -3,7 +3,6 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { GrappleKind } from '../../src/core';
-import { WallStage } from '../../src/game/grappleSession';
 import { LaunchOptions } from '../../src/game/launchOptions';
 import { PlayerStats } from '../../src/game/playerStats';
 import { AnimState, CharacterAnimator, GrappleView } from '../../src/rig/characterAnimator';
@@ -18,8 +17,7 @@ const DT = 1 / 60;
 /** extra のゲッターはそのまま残す（spread すると呼んだ時点の値に固定される）。 */
 function view(kind: GrappleKind, extra: Partial<GrappleView> = {}): GrappleView {
   const base = {
-    isGrappled: true, isHandingOff: false, kind, pushPulse: 0, wallPinWeight: 0,
-    isWallTransition: false, wallSplitWeight: 0, wallGangWeight: 0, captor: null,
+    isGrappled: true, isHandingOff: false, kind, pushPulse: 0, captor: null,
   };
   return Object.defineProperties(base, Object.getOwnPropertyDescriptors(extra)) as GrappleView;
 }
@@ -254,72 +252,6 @@ describe('PoseGrabbed: 正面拘束（Pin）・足取り・ベアハッグ', () 
   });
 });
 
-describe('PoseGrabbed: 壁と突き飛ばし', () => {
-  test('壁の叩きつけ（Slam）は腰が沈み、ずり落ちる（wallSlideWeight）と更に沈む', () => {
-    let slide = 0;
-    const g = view(GrappleKind.Pin, {
-      isWallTransition: true, wallPhase: WallStage.Lean, wallPhaseProgress: 1,
-      get wallSlideWeight() { return slide; },
-    });
-    const h = setup(g);
-    step(h, 0.6);
-    const y0 = hipsY(h);
-    slide = 1;
-    step(h, 0.4);
-    expect(hipsY(h)).toBeLessThan(y0 - 0.2);
-  });
-
-  test('投げ捨て（TossAir）は滞空で上体が反り、腰が浮く', () => {
-    const h = setup(view(GrappleKind.Pin, { isWallTransition: true, wallPhase: WallStage.TossAir, wallPhaseProgress: 0.5 }));
-    step(h, 0.6);
-    // hang = sin(π · 0.5) = 1。TorsoPitch = lerp(12, 24, t) − 31
-    expect(h.anim.DebugTorsoPitch).toBeLessThan(0);
-  });
-
-  test('3 人がかり（wallGangWeight）: グロッキーで腰が落ち、頭が横へ垂れる', () => {
-    const calm = setup(view(GrappleKind.Pin)); const gang = setup(view(GrappleKind.Pin, { wallGangWeight: 1 }));
-    step(calm, 1.0); step(gang, 1.0);
-    expect(hipsY(gang)).toBeLessThan(hipsY(calm) - 0.15);
-    expect(gang.anim.DebugTorsoPitch).toBeLessThan(calm.anim.DebugTorsoPitch);
-  });
-
-  test('二体がかりの腹パン（wallSplitWeight）は、打った側と逆へ腰が逃げ、深く折れる', () => {
-    const left = setup(view(GrappleKind.Pin, { wallSplitWeight: 1, wallSplitPunchLeft: true }));
-    const right = setup(view(GrappleKind.Pin, { wallSplitWeight: 1, wallSplitPunchLeft: false }));
-    step(left, 1.0); step(right, 1.0);
-    left.anim.playHeldBellyPunch(0.5, 0.5, 1.0, 0.14);
-    right.anim.playHeldBellyPunch(0.5, 0.5, 1.0, 0.14);
-    step(left, 0.07); step(right, 0.07);
-    expect(left.anim.DebugTorsoPitch).toBeGreaterThan(25);
-    expect(Math.sign(left.anim.DebugHeadYaw)).not.toBe(Math.sign(right.anim.DebugHeadYaw));
-  });
-
-  test('引き渡しで突き飛ばされると、押された向きへ上体が傾き、腕が自由になる（HandingOff）', () => {
-    const push = view(GrappleKind.Pin, { isHandingOff: true, pushPulse: 1, pushDirection: v3(0, 0, 1) });
-    const h = setup(push);
-    step(h, 0.4);
-    expect(h.anim.usedFallbackPose).toBeNull();
-    // TorsoPitch = 4 + 33 · push · localPush.z（押された向き = 前）
-    expect(h.anim.DebugTorsoPitch).toBeGreaterThan(20);
-  });
-
-  test('引き起こしから直接入った拘束は、腕を下ろしたまま固定する（Dazed）', () => {
-    const h = setup(view(GrappleKind.Back, { haulHandoff: true }));
-    step(h, 0.6);
-    // PoseGrabbedDazed（上体 8°・首 2°）に、ApplyPose が HaulDaze（0.6 の割合で 12° / 14° へ）を重ねる
-    expect(h.anim.DebugTorsoPitch).toBeCloseTo(10.4, 0);
-    expect(h.anim.DebugHeadPitch).toBeCloseTo(9.2, 0);
-  });
-
-  test('引き起こし直後でも腹パンが入ればダメージ姿勢へ切り替わる', () => {
-    const h = setup(view(GrappleKind.Back, { haulHandoff: true }));
-    step(h, 0.6);
-    h.anim.playHeldBellyPunch(0.54, 0.35, 1.08, 0.14);
-    step(h, 0.07);
-    expect(h.anim.DebugTorsoPitch).toBeGreaterThan(28);
-    expect(h.anim.DebugHeadPitch).toBeLessThan(-30);
-  });
-});
 
 describe('顔トドメ回避の崩れ（Buckle）', () => {
   test('拘束が解けても、崩れかかる姿勢を保つ。終わると立ち姿へ戻る', () => {

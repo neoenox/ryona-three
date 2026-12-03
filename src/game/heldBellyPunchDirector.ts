@@ -625,7 +625,6 @@ export class HeldBellyPunchDirector {
 
   /** 引き渡さず拘束を継続する。 */
   private continueHold(grapple: PlayerGrapple<any> | null): void {
-    if (grapple?.isGrappled) grapple.hooks.clearWallExit?.();
     this.env.log?.(`[HeldPunch] combo end ${this.hits}/${this.comboHitsTotal} → hold continues`);
     this.holdOthers(this.settings.releaseGraceSeconds);
     this.startComboCooldown(grapple);

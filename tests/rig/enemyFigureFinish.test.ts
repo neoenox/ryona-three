@@ -2,7 +2,6 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { AttackId, EnemyPhase, PunchZone } from '../../src/game/enemyBrain';
-import { WallStage } from '../../src/game/grappleSession';
 import { GrappleKind, CombatConstants as C } from '../../src/core';
 import { neutralPose, newEnemyPoseState } from '../../src/rig/enemyFigurePose';
 import { buildEnemyFigure } from '../../src/rig/enemyFigure';
@@ -133,43 +132,6 @@ describe('手首と左右ミラー（BuildWristPose）', () => {
   });
 });
 
-describe('壁の段階の上書き', () => {
-  test('投げ：上体を起こして腕を前に。叩きつけ：手を離す', () => {
-    const g = makeGrapple();
-    g.session.isWall = true;
-    const throwPose = neutralPose(1.75);
-    buildFinishPose(throwPose, base({
-      wallStage: WallStage.Throw, wallPhaseProgress: 1,
-    }), g);
-    expect(throwPose.TorsoPitch).toBeCloseTo(18, 6);
-    expect(throwPose.ArmRPitch).toBeCloseTo(-72, 6);
-    expect(throwPose.ElbowR).toBeCloseTo(22, 6);
-
-    const slam = neutralPose(1.75);
-    buildFinishPose(slam, base({
-      wallStage: WallStage.Slam, wallPhaseProgress: 1,
-    }), g);
-    // Slam の release = progress * 0.55 = 0.55
-    expect(slam.TorsoPitch).toBeCloseTo(11.4, 6);
-    expect(slam.ArmRPitch).toBeCloseTo(-40.1, 5);
-  });
-
-  test('投げ捨て：溜めでひねり、空中で逆方向へ', () => {
-    const g = makeGrapple();
-    g.session.isWall = true;
-    const wind = neutralPose(1.75);
-    buildFinishPose(wind, base({
-      wallStage: WallStage.TossWindup, wallPhaseProgress: 0.5, wallTossSide: 1,
-    }), g);
-    expect(wind.TorsoYaw).toBeCloseTo(-12, 6); // progress = smooth(0.5) = 0.5
-    const air = neutralPose(1.75);
-    buildFinishPose(air, base({
-      wallStage: WallStage.TossAir, wallPhaseProgress: 0, wallTossSide: 1,
-    }), g);
-    expect(air.TorsoYaw).toBeCloseTo(42, 6);
-    expect(air.ArmRPitch).toBeCloseTo(-75, 6);
-  });
-});
 
 describe('仕上げ（踏み込み・床・発光・IK）', () => {
   test('踏み込み: windup 0.75 から始まり、Attack で最大 0.40m', () => {

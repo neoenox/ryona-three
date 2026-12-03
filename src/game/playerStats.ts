@@ -62,8 +62,6 @@ export interface ForceDownOptions<B = unknown> {
   /** 前へ崩れるか。省略すると、攻撃者が背後にいるときだけ前へ崩れる。 */
   forward?: boolean | null;
   launchDirection?: Vec3 | null;
-  /** 前へ崩れるときも飛ばす。壁の投げ捨て専用。 */
-  launchWhenForward?: boolean;
 }
 
 /** ゴッドモードの回復速度（HP/秒）。 */
@@ -291,10 +289,10 @@ export class PlayerStats<B = unknown> {
     this.state.resetFlinch();
     this._downImmuneUntil = this._time + length + C.DownImmunitySeconds;
 
-    // 前へ崩れるときは飛ばさない（飛ぶと「腹を殴られたのに吹き飛んだ」ように見える）。壁の投げ捨てだけは飛ばす。
+    // 前へ崩れるときは飛ばさない（飛ぶと「腹を殴られたのに吹き飛んだ」ように見える）。
     let distance = o.launchDistance ?? C.DownLaunchDistance;
     let height = o.launchHeight ?? C.DownLaunchHeight;
-    if (this._downIsForward && !o.launchWhenForward) distance = 0;
+    if (this._downIsForward) distance = 0;
 
     distance *= this.launchScale;
     height *= this.launchScale;

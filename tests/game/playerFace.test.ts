@@ -18,8 +18,8 @@ class FakeSink implements FaceSink {
 }
 
 const grappleOf = (o: Partial<FaceGrapple> = {}): FaceGrapple => ({
-  isGrappled: true, isHandingOff: false, kind: GrappleKind.Back, isBearHugContact: false, isWallPin: false,
-  frontEscapePoseWeight: 0, frontEscapeEffort: 0, wallEntranceSurprise: 0, kneeResetLift: 0, ...o,
+  isGrappled: true, isHandingOff: false, kind: GrappleKind.Back, isBearHugContact: false,
+  frontEscapePoseWeight: 0, frontEscapeEffort: 0, kneeResetLift: 0, ...o,
 });
 const animOf = (o: Partial<FaceAnim> = {}): FaceAnim => ({
   state: FaceAnimState.Other, stateTime: 0, stateDuration: 1, heldFacePunchImpulse: 0, heldFacePunchBrace: 0, heldComboDangle: 0,
@@ -342,38 +342,8 @@ describe('PlayerFace 拘束中', () => {
     expect(s.exp.blink).toBe(1);
   });
 
-  it('壁の二人目登場の「えっ？」: 眉を上げ、目を丸くして surprised を出す', () => {
-    const t = setup();
-    t.state.grapple = grappleOf({ isWallPin: true, wallEntranceSurprise: 1 });
-    t.state.anim = animOf();
-    t.step(0.05, 3);
-    const s = t.sink as FakeSink;
-    expect(s.exp.surprised).toBeCloseTo(0.85, 6);
-    expect(s.brow).toBeGreaterThanOrEqual(100);
-    expect(s.exp.blink).toBe(0);
-  });
 
-  it('ダメージの直後 1.2 秒は、どの表情でも目を閉じたまま。surprised は 0', () => {
-    const t = setup();
-    t.state.grapple = grappleOf({ isWallPin: true, wallEntranceSurprise: 1 });
-    t.state.anim = animOf();
-    t.face.onHitReceived(hit(StaggerTier.Small), BELLY); // 拘束中の腹は短い反応
-    t.step(0.05, 12); // 0.6 秒
-    expect((t.sink as FakeSink).exp.blink).toBe(1);
-    expect((t.sink as FakeSink).exp.surprised).toBe(0);
-    t.step(0.1, 10); // 1.6 秒
-    expect((t.sink as FakeSink).exp.surprised).toBeGreaterThan(0.5);
-  });
 
-  it('拘束が解けると surprised と困り眉を元に戻す', () => {
-    const t = setup();
-    t.state.grapple = grappleOf({ isWallPin: true, wallEntranceSurprise: 1 });
-    t.state.anim = animOf();
-    t.step(0.05, 3);
-    t.state.grapple = null;
-    t.step(0.05, 3);
-    expect((t.sink as FakeSink).exp.surprised).toBe(0);
-  });
 
   it('困り眉のメッシュが無ければ Sad の表情で代用する（sad > 0）', () => {
     const t = setup({ sink: new FakeSink(false) });

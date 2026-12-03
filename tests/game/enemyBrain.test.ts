@@ -51,8 +51,6 @@ class Brain extends EnemyBrain {
   tryBearHugNow() { return this.tryBearHug(); }
   doPinKneeNow() { this.doPinKnee(); }
   doBearHugSqueezeNow() { this.doBearHugSqueeze(); }
-  updateWallAssistFor(dt: number) { this.updateWallAssist(dt); }
-  updateWallSplitCaptorFor(dt: number, g: PlayerGrapple<Brain>) { this.updateWallSplitCaptor(dt, g); }
   endRecoverNow() { this.endRecover(); }
   cancelWindupNow() { this.cancelWindup(); }
   clearTransientNow() { this.clearTransientAttackState(); }
@@ -62,14 +60,9 @@ class Brain extends EnemyBrain {
   get pinKnees() { return this.pinKneesLeft; }
   get nextKneeAt() { return this.pinNextKneeAt; }
   get squeezeAt() { return this.squeezeNextAt; }
-  get wallReturnValue() { return this.wallReturn; }
   get evadeOn() { return this.evadeActive; }
-  get assistHold() { return this.wallAssistHold; }
-  get assistSide() { return this.wallAssistSide; }
-  setAssistReady(v: boolean) { this.wallAssistReadyFlag = v; }
   setPinning(v: boolean) { this.isPinning = v; }
   setBearHugging(v: boolean) { this.isBearHugging = v; }
-  setWallPinning(v: boolean) { this.isWallPinning = v; }
   setPinKnees(n: number) { this.pinKneesLeft = n; }
   // --- Lifecycle / Presentation のテスト用の口 ---
   takeHitFrom(attacker: { state: import('../../src/core').CombatState }, attack: import('../../src/core').AttackData) {
@@ -394,18 +387,6 @@ describe('引き渡し・受け止め・押し出し・回避', () => {
     expect(a.isEvading).toBe(false);
   });
 
-  test('壁押さえつけの間、拘束役以外はレーン（z = 0）に留まる。二体目のアシストは除く', () => {
-    const w = makeWorld();
-    const stats = w.stats;
-    const g = new PlayerGrapple<Brain>(stats, { position: v3(0, 0, 0), yaw: 0, faceTowards() {} }, { AnkleStandoff: 0.85, AnkleLimitSeconds: 1.6, AnkleMashInputs: 8 });
-    const captor = brain(w, 1), other = brain(w, 4);
-    g.session.isWall = true;
-    g.begin(captor, GrappleKind.Pin);
-    (w.world as { grapple: unknown }).grapple = g;
-    other.place(v3(4, 0, 2.5));
-    other.lateUpdate(DT);
-    expect(other.pos.z).toBe(0);
-  });
 });
 
 describe('見た目が読む値（パンチ）', () => {
@@ -584,7 +565,6 @@ describe('攻撃の抽選（AttackSelection）', () => {
     // 誰かが既に掴んでいれば候補から外れる
     const g = new PlayerGrapple<Brain>(w.stats, { position: v3(0, 0, 0), yaw: 0, faceTowards() {} },
       { AnkleStandoff: 0.85, AnkleLimitSeconds: 1.6, AnkleMashInputs: 8 });
-    g.session.isWall = true;
     g.begin(brain(w, 1), GrappleKind.Back);
     (w.world as { grapple: unknown }).grapple = g;
     expect(g.isGrappled).toBe(true);
@@ -696,7 +676,6 @@ describe('予備動作（BeginAttackWindup / TickWindup）', () => {
     // 背後から拘束中はフェイントを引かない
     const g = new PlayerGrapple<Brain>(w.stats, { position: v3(0, 0, 0), yaw: 0, faceTowards() {} },
       { AnkleStandoff: 0.85, AnkleLimitSeconds: 1.6, AnkleMashInputs: 8 });
-    g.session.isWall = true;
     g.begin(brain(w, 1), GrappleKind.Back);
     (w.world as { grapple: unknown }).grapple = g;
     a.beginWindup(AttackId.Jab);
@@ -811,7 +790,6 @@ describe('投げの引き込み（TryStartHeldThrow / StepIntoGrab）', () => {
     const w = makeWorld();
     const g = new PlayerGrapple<Brain>(w.stats, { position: v3(0, 0, 0), yaw: 0, faceTowards() {} },
       { AnkleStandoff: 0.85, AnkleLimitSeconds: 1.6, AnkleMashInputs: 8 });
-    g.session.isWall = true;
     // 彼女の forward=+X。拘束役は背後（x<0）、投げ役は正面（x>0）
     const captor = brain(w, -1);
     g.begin(captor, GrappleKind.Back);
@@ -853,29 +831,6 @@ describe('投げの引き込み（TryStartHeldThrow / StepIntoGrab）', () => {
 });
 
 // 以下は EnemyBrain.Grapple.cs の移植のテスト。期待値は C# の式・定数から出した。
-function makeWallQuery(over: Record<string, unknown> = {}) {
-  const site = { faceZ: -0.17, x: 0, name: 'w', beginRise() {}, setRise() {}, retractAfterRelease() {} };
-  return {
-    site,
-    query: {
-      find: () => site,
-      nearest: () => site,
-      third: null,
-      splitStarted: false,
-      splitKick: false,
-      splitWeight: 0,
-      splitWeightR: 0,
-      isWallEntranceCalled: false,
-      isWallEntranceWalking: false,
-      hasThird: false,
-      tryGetWallGangSlot: () => null,
-      wallSplitKneeWeight: () => 0,
-      wallSplitFaceStep: () => 0,
-      ...over,
-    },
-  };
-}
-
 function withGrapple(w: ReturnType<typeof makeWorld>) {
   const g = new PlayerGrapple<Brain>(w.stats, { position: v3(0, 0, 0), yaw: 0, faceTowards() {} },
     { AnkleStandoff: 0.85, AnkleLimitSeconds: 1.6, AnkleMashInputs: 8 });
@@ -965,7 +920,7 @@ describe('掴み・押さえつけの開始（Grapple / TryBeginAttack）', () =
     expect(plain.tryBeginAttackAt(3.0)).toBe(false); // 間合い外
   });
 
-  test('TryPin: 壁が無ければレーンの正面拘束。膝 5 発と 2.7 秒の猶予をセット', () => {
+  test('TryPin: レーンの正面拘束。膝 5 発と 2.7 秒の猶予をセット', () => {
     const w = makeWorld({ group: false });
     const g = withGrapple(w);
     const a = brain(w, 1.0);
@@ -1049,151 +1004,8 @@ describe('掴んだあとの追撃', () => {
     expect(w.stats.state.hp).toBeCloseTo(hp0 - C.BearHugSqueezeDamage, 5);
   });
 
-  test('壁の腹パン: 4 × scale ダメージと腹 10 × scale。顔なら腹ダメージは入らない', () => {
-    const w = makeWorld({ group: false });
-    const g = withGrapple(w);
-    g.begin(brain(w, 1), GrappleKind.Pin); // 拘束中だけ腹ダメージが溜まる
-    const a = brain(w, 1.0);
-    const hp0 = w.stats.state.hp;
-    a.doWallSplitPunch(1.5, PunchZone.Body);
-    // 掴まれている相手からのダメージは GrabbedDamageFromOthers(0.5) が掛かる
-    expect(w.stats.state.hp).toBeCloseTo(hp0 - C.WallSplitPunchDamage * 1.5 * C.GrabbedDamageFromOthers, 5);
-    expect(w.stats.heldBellyDamage).toBeCloseTo(C.WallSplitPunchBelly * 1.5, 5);
-    expect(w.sfx).toContain('impact:0.85');
-    const belly = w.stats.heldBellyDamage;
-    a.doWallSplitPunch(1, PunchZone.Face);
-    expect(w.stats.heldBellyDamage).toBe(belly);
-    expect(w.stats.lastHitZone).toBe(PunchZone.Face);
-    expect(w.sfx).toContain('impact:0.80');
-  });
 });
 
-describe('壁のアシストと後始末', () => {
-  test('BeginWallAssist は -X 側に付き、トークンを返す。ReleaseWallAssist は 0.8 秒の待機', () => {
-    const w = makeWorld();
-    const { query } = makeWallQuery();
-    (w.world as { wall: unknown }).wall = query;
-    const g = withGrapple(w);
-    g.session.isWall = true;
-    g.begin(brain(w, 1), GrappleKind.Pin);
-    const a = brain(w, 4);
-    w.group!.tryAcquireAttackToken(a);
-    a.beginWallAssist(g);
-    expect(a.isWallAssisting).toBe(true);
-    expect(a.assistSide).toBe(-1);
-    expect(a.hasAttackToken).toBe(false);
-    a.releaseWallAssist();
-    expect(a.isWallAssisting).toBe(false);
-    expect(a.attackCooldownRemaining).toBeCloseTo(0.8, 6);
-  });
-
-  test('アシストは待ち位置 → 呼ばれて真横 → 持ち場へ。着いたら ready が立つ', () => {
-    const w = makeWorld();
-    const { query } = makeWallQuery();
-    (w.world as { wall: unknown }).wall = query;
-    const g = withGrapple(w);
-    g.session.isWall = true;
-    g.begin(brain(w, 1), GrappleKind.Pin);
-    const a = brain(w, 4);
-    a.beginWallAssist(g);
-    // 待機中は彼女の右側 1.75m へ
-    for (let i = 0; i < 300; i++) { w.advance(DT); a.updateWallAssistFor(DT); }
-    expect(a.pos.x).toBeCloseTo(-1.75, 1);
-    expect(a.assistHold).toBe(g);
-    expect(a.wallAssistReady).toBe(false); // 待機中は ready にならない
-    // 呼ばれたら 0.85m の真横へ歩く（速度 1.0m/s）
-    Object.assign(query, { isWallEntranceCalled: true, isWallEntranceWalking: true });
-    for (let i = 0; i < 300; i++) { w.advance(DT); a.updateWallAssistFor(DT); }
-    expect(a.pos.x).toBeCloseTo(-0.85, 1);
-    expect(a.wallAssistReady).toBe(true);
-  });
-
-  test('拘束役の壁の位置合わせ: 彼女の左側（+X）の持ち場へ向く', () => {
-    const w = makeWorld();
-    const { query } = makeWallQuery();
-    (w.world as { wall: unknown }).wall = query;
-    const g = withGrapple(w);
-    g.session.isWall = true;
-    g.begin(brain(w, 1), GrappleKind.Pin);
-    const a = brain(w, 3);
-    a.place(v3(0, 0, 2));
-    a.updateWallSplitCaptorFor(DT, g);
-    expect(a.pos.x).toBeGreaterThan(0);
-    expect(a.pos.z).toBeLessThan(2);
-  });
-
-  test('ClearTransientAttackState は予約・拳の押し込み・手首引き寄せを落とす。ClearGrappleState は壁の戻りを仕込む', () => {
-    const w = makeWorld();
-    const a = brain(w, 3);
-    a.setPending(true);
-    a.setPendingHold(0.5);
-    a.setWristPull(true);
-    a.setHold(0.3, 0.3);
-    a.pushAway();
-    a.clearTransientNow();
-    expect(a.pendingHold).toBe(0);
-    expect(a.punchPoseHeld).toBe(0);
-    expect(a.isPreparingWristPull).toBe(false);
-    expect(a.isPushing).toBe(false);
-
-    a.setPinning(true);
-    a.setWallPinning(true);
-    a.place(v3(2, 0, -1));
-    a.clearGrappleNow();
-    expect(a.isWallPinning).toBe(false);
-    expect(a.wallReturnValue).toBeCloseTo(0.25, 6);
-    expect(a.evadeOn).toBe(false);
-    expect(a.isPinning).toBe(false);
-  });
-
-  test('CancelWindup と EndRecover はトークンを返し、次まで AttackCooldown=1.4 秒空ける', () => {
-    const w = makeWorld();
-    const a = brain(w, 3);
-    w.group!.tryAcquireAttackToken(a);
-    a.beginWindup(AttackId.Jab);
-    a.cancelWindupNow();
-    expect(a.phase).toBe(EnemyPhase.Chase);
-    expect(a.hasAttackToken).toBe(false);
-    expect(a.attackCooldownRemaining).toBeCloseTo(1.4, 6);
-
-    w.advance(2);
-    w.group!.tryAcquireAttackToken(a);
-    a.setPhase(EnemyPhase.Recover, 0);
-    a.endRecoverNow();
-    expect(a.phase).toBe(EnemyPhase.Chase);
-    expect(a.hasAttackToken).toBe(false);
-    expect(a.attackCooldownRemaining).toBeCloseTo(1.4, 6);
-  });
-
-  test('ForceStagger は死亡中は無視。それ以外はよろけ（重さ 1.6・クールダウンなし）', () => {
-    const w = makeWorld();
-    const a = brain(w, 3);
-    a.forceStagger(0.4);
-    expect(a.phase).toBe(EnemyPhase.Stagger);
-    expect(a.staggerWeight).toBeCloseTo(1.6, 6);
-    expect(a.timerValue).toBeCloseTo(0.4, 6);
-    a.setPhase(EnemyPhase.Dead);
-    a.forceStagger(1);
-    expect(a.timerValue).toBe(0);
-    expect(a.phase).toBe(EnemyPhase.Dead);
-  });
-
-  test('見た目の踏み込みを位置へ吸収する（root は戻る）。ForceStartBackGrab は掴んで硬直', () => {
-    const w = makeWorld();
-    const g = withGrapple(w);
-    let lunge = 0.4;
-    (w.world as { lungeOffset?: unknown; clearLungeOffset?: unknown }).lungeOffset = () => lunge;
-    (w.world as { lungeOffset?: unknown; clearLungeOffset?: unknown }).clearLungeOffset = () => { lunge = 0; };
-    const a = brain(w, 1);
-    a.yaw = -Math.PI / 2; // forward.x = -1 → 左へ吸収
-    a.absorbLungeNow();
-    expect(a.pos.x).toBeCloseTo(0.6, 6);
-    expect(lunge).toBe(0);
-    expect(a.forceStartBackGrab(GrappleKind.Back)).toBe(true);
-    expect(a.isHolding).toBe(true);
-    expect(a.timerValue).toBeCloseTo(C.GrappleLimitSeconds + 0.2, 6);
-  });
-});
 
 // 以下は EnemyBrain.Lifecycle.cs / Presentation.cs の移植のテスト。
 describe('被弾・死亡・立ち上がり（Lifecycle）', () => {

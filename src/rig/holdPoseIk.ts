@@ -1,4 +1,4 @@
-// 各 HoldPose 群の共通 IK と、最初の 3 つ（AnkleHoldPose / WallKneeStrikePose / EnemyFigure.HoldPose）の移植。
+// 各 HoldPose 群の共通 IK と、足取り・背後拘束の姿勢の移植。
 // 式・定数は C# を逐語で写す。Unity の Transform / カメラ依存は入力値で受け取る。
 import * as THREE from 'three';
 import { Mathf } from '../unity/math';
@@ -143,49 +143,6 @@ export function solveAnkleHold(joints: EnemyJoints, targetFoot: THREE.Vector3, t
   };
   solve(left, grip);
   solve(!left, shin);
-}
-
-/** WallKneeStrikePose: 内側の脚の付け根を、膝（または足首）が腹の点を向くように回す。 */
-export function solveWallKneeStrike(joints: EnemyJoints, herPos: THREE.Vector3, herForward: THREE.Vector3,
-  thrust: number, kick: boolean): void {
-  if (thrust <= 0.02) return;
-  const BellyHeight = 0.86;
-  const BellyFront = 0.19;
-  /** 蹴りは足裏を彼女の表面へ止める。腹の半径（約 0.20）＋足の厚みぶん手前を狙う。 */
-  const KickSurface = 0.30;
-  const front = herForward.clone().setY(0).normalize();
-  const hipL = joints.hipL.getWorldPosition(new THREE.Vector3());
-  const hipR = joints.hipR.getWorldPosition(new THREE.Vector3());
-  const left = hipL.distanceToSquared(herPos) < hipR.distanceToSquared(herPos);
-  const hip = left ? joints.hipL : joints.hipR;
-  const knee = left ? joints.kneeL : joints.kneeR;
-  const ankle = left ? joints.ankleL : joints.ankleR;
-  hip.updateWorldMatrix(true, true);
-  const hipPos = hip.getWorldPosition(new THREE.Vector3());
-
-  if (kick) {
-    // 三人目は彼女の斜め横に立つ。腹の中心（front * 0.14）を狙うと腿の長さぶん足が行き過ぎて腹を突き抜ける。
-    // 狙いを「彼女から見た蹴り手の側の表面」へ変え、2 骨 IK で足首をその点に止める。
-    const outward = hipPos.clone().sub(herPos);
-    outward.y = 0;
-    if (outward.lengthSq() < 1e-4) outward.copy(front);
-    outward.normalize();
-    const surface = herPos.clone().addScaledVector(vup, BellyHeight).addScaledVector(outward, KickSurface);
-    const current = ankle.getWorldPosition(new THREE.Vector3());
-    const goal = current.lerp(surface, smooth(clamp01(thrust)));
-    const pole = hipPos.clone().addScaledVector(outward, 0.20).addScaledVector(front, 0.35);
-    solveTwoBone(hip, knee, ankle, goal, pole, vup);
-    return;
-  }
-
-  const current = knee.getWorldPosition(new THREE.Vector3()).sub(hipPos);
-  const wanted = herPos.clone().addScaledVector(vup, BellyHeight)
-    .addScaledVector(front, BellyFront).sub(hipPos);
-  if (current.lengthSq() < 1e-6 || wanted.lengthSq() < 1e-6) return;
-  const aim = new THREE.Quaternion().setFromUnitVectors(current.clone().normalize(), wanted.clone().normalize());
-  const weight = smooth(clamp01(thrust));
-  const slerped = new THREE.Quaternion().slerpQuaternions(new THREE.Quaternion(), aim, weight);
-  applyWorldRotation(hip, slerped);
 }
 
 /** EnemyFigure.HoldPose.cs の PoseBackHold。腰を落として上体を合わせ、足を元の位置に戻す。 */

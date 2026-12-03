@@ -1,11 +1,11 @@
-// EnemyFigure.Step.cs の BuildHeldPose 群（掴み・タッグ・押し・受け止め・ベアハッグ/Pin・壁の膝）のテスト。
+// EnemyFigure.Step.cs の BuildHeldPose 群（掴み・タッグ・押し・受け止め・ベアハッグ/Pin）のテスト。
 // 期待値は C# の式・定数から出した。
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { AttackId, EnemyPhase, PunchZone } from '../../src/game/enemyBrain';
 import { GrappleKind } from '../../src/core';
 import { neutralPose } from '../../src/rig/enemyFigurePose';
-import { buildHeldPose, type HoldPoseInput, type WallKneeInput, buildHaulPose } from '../../src/rig/enemyFigureHoldPose';
+import { buildHeldPose, type HoldPoseInput, buildHaulPose } from '../../src/rig/enemyFigureHoldPose';
 import { PlayerGrapple } from '../../src/game/playerGrapple';
 import { PlayerStats } from '../../src/game/playerStats';
 import { LaunchOptions } from '../../src/game/launchOptions';
@@ -19,7 +19,7 @@ const base = (over: Partial<HoldPoseInput> = {}): HoldPoseInput => ({
   isTagPunch: false, isTagFacePunch: false, keepsBellyPunchArm: false, holdsBellyPunchGuard: false,
   tagPunchRest: 0, tagFacePower: 1, tagFaceCoil: 0, tagFaceDrive: 0, usesLeftPunch: false,
   isPushing: false, pushElapsed: 0, isCatching: false, catchImpact: 0, isHandOffLocked: false,
-  isBearHugging: false, isPinning: false, isWallPinning: false, pinKneePrep: 0,
+  isBearHugging: false, isPinning: false, pinKneePrep: 0,
   tagArmL: 26, tagElbowL: 83, tagSpreadL: 10, cameraOnRight: true,
   ...over,
 });
@@ -35,14 +35,14 @@ function makeGrapple() {
 describe('掴みの姿勢（BuildGrabPose）', () => {
   test('予備動作 0〜0.62 で腕を開き、0.72〜1.0 で前へ出す（2 段）', () => {
     const open = neutralPose(1.75);
-    buildHeldPose(open, base({ attack: AttackId.Grab, phase: EnemyPhase.Windup, windup: 0.62 }), null, null);
+    buildHeldPose(open, base({ attack: AttackId.Grab, phase: EnemyPhase.Windup, windup: 0.62 }), null);
     expect(open.ArmRPitch).toBeCloseTo(-30, 4);
     expect(open.ElbowR).toBeCloseTo(58, 4);
     expect(open.TorsoPitch).toBeCloseTo(4, 4);
     expect(open.HipsY).toBeCloseTo(1.75 * 0.515 - 0.045, 4);
 
     const close = neutralPose(1.75);
-    buildHeldPose(close, base({ attack: AttackId.Grab, phase: EnemyPhase.Windup, windup: 1 }), null, null);
+    buildHeldPose(close, base({ attack: AttackId.Grab, phase: EnemyPhase.Windup, windup: 1 }), null);
     expect(close.ArmRPitch).toBeCloseTo(-76, 4);
     expect(close.ArmLPitch).toBeCloseTo(-72, 4);
     expect(close.ElbowR).toBeCloseTo(18, 4);
@@ -53,11 +53,11 @@ describe('掴みの姿勢（BuildGrabPose）', () => {
   test('掴んだ後: 背面拘束は覆いかぶさる形、足取りは深く沈む', () => {
     const g = makeGrapple();
     const rear = neutralPose(1.75);
-    buildHeldPose(rear, base({ attack: AttackId.Grab, phase: EnemyPhase.Attack, isHolding: true }), g, null);
+    buildHeldPose(rear, base({ attack: AttackId.Grab, phase: EnemyPhase.Attack, isHolding: true }), g);
     // 別の Kind で確かめるため begin ではなく Kind を直接差し替える
     g.session.kind = GrappleKind.Back;
     const back = neutralPose(1.75);
-    buildHeldPose(back, base({ attack: AttackId.Grab, phase: EnemyPhase.Attack, isHolding: true }), g, null);
+    buildHeldPose(back, base({ attack: AttackId.Grab, phase: EnemyPhase.Attack, isHolding: true }), g);
     expect(back.ArmRPitch).toBeCloseTo(-78, 4);
     expect(back.ElbowR).toBeCloseTo(28, 4);
     expect(back.TorsoPitch).toBeCloseTo(-2, 4);
@@ -67,7 +67,7 @@ describe('掴みの姿勢（BuildGrabPose）', () => {
 
     g.session.kind = GrappleKind.AnkleGrab;
     const ankle = neutralPose(1.75);
-    buildHeldPose(ankle, base({ attack: AttackId.Grab, phase: EnemyPhase.Attack, isHolding: true }), g, null);
+    buildHeldPose(ankle, base({ attack: AttackId.Grab, phase: EnemyPhase.Attack, isHolding: true }), g);
     expect(ankle.TorsoPitch).toBe(-26);
     expect(ankle.HipsY).toBeCloseTo(1.75 * 0.515 - 0.36, 4);
     expect(ankle.KneeR).toBe(96);
@@ -79,7 +79,7 @@ describe('掴みの姿勢（BuildGrabPose）', () => {
     buildHeldPose(p, base({
       attack: AttackId.Grab, phase: EnemyPhase.Windup, windup: 0.67,
       isPreparingGrab: true, grabAdvance: 0.4,
-    }), null, null);
+    }), null);
     expect(p.LegsExact).toBe(true);
     expect(p.legTargetR!.y).toBeGreaterThan(p.legTargetL!.y);
     expect(p.legTargetL!.z).toBeLessThan(0);
@@ -87,7 +87,7 @@ describe('掴みの姿勢（BuildGrabPose）', () => {
 
   test('投げの引き込み: 上体を起こして膝を折る', () => {
     const p = neutralPose(1.75);
-    buildHeldPose(p, base({ heldThrowPull: 1 }), null, null);
+    buildHeldPose(p, base({ heldThrowPull: 1 }), null);
     // 通常攻撃の値に足すだけ（掴みフェーズでないので上書きされない）
     expect(p.TorsoPitch).toBeCloseTo(18, 4);
     expect(p.HipsY).toBeCloseTo(1.75 * 0.515 - 0.08, 4);
@@ -101,7 +101,7 @@ describe('タッグパンチの姿勢（BuildPunchPose）', () => {
     buildHeldPose(p, base({
       zone: PunchZone.Body, phase: EnemyPhase.Windup, isBellyPunch: true,
       punchPoseWeight: 0.5, bellyPunchDrive: 1,
-    }), null, null);
+    }), null);
     // punchPoseWeight 0.5 なので線形に半分だけ効く
     expect(p.TorsoPitch).toBeLessThan(0);
     expect(p.HipsY).toBeLessThan(1.75 * 0.515 - 0.10);
@@ -113,7 +113,7 @@ describe('タッグパンチの姿勢（BuildPunchPose）', () => {
     p.HipsY = 1.75 * 0.515; // 立った高さ
     buildHeldPose(p, base({
       phase: EnemyPhase.Recover, holdsBellyPunchGuard: true,
-    }), null, null);
+    }), null);
     expect(p.HipsY).toBeCloseTo(1.75 * 0.515 - 0.20, 4);
     expect(p.KneeR).toBeCloseTo(35, 4);
     expect(p.TorsoPitch).toBeCloseTo(-13, 4);
@@ -124,7 +124,7 @@ describe('タッグパンチの姿勢（BuildPunchPose）', () => {
     buildHeldPose(coil, base({
       isTagPunch: true, isTagFacePunch: true, tagFaceCoil: 1, tagFaceDrive: 0,
       usesLeftPunch: false,
-    }), null, null);
+    }), null);
     expect(coil.TorsoYaw).toBeCloseTo(24, 4);
     expect(coil.TorsoPitch).toBeCloseTo(-5, 4);
     expect(coil.ArmRPitch).toBeCloseTo(-30, 4);
@@ -134,7 +134,7 @@ describe('タッグパンチの姿勢（BuildPunchPose）', () => {
     buildHeldPose(drive, base({
       isTagPunch: true, isTagFacePunch: true, tagFaceCoil: 0, tagFaceDrive: 1,
       usesLeftPunch: false,
-    }), null, null);
+    }), null);
     expect(drive.TorsoYaw).toBeCloseTo(-34, 4);
     expect(drive.TorsoPitch).toBeCloseTo(-16, 4);
     expect(drive.HipsZ).toBeCloseTo(0.18, 4);
@@ -147,7 +147,7 @@ describe('タッグパンチの姿勢（BuildPunchPose）', () => {
     buildHeldPose(p, base({
       isTagPunch: true, isTagFacePunch: true, tagFaceCoil: 0, tagFaceDrive: 1,
       usesLeftPunch: true,
-    }), null, null);
+    }), null);
     expect(p.TorsoYaw).toBeCloseTo(34, 4);
     expect(p.ArmLPitch).toBeCloseTo(-42, 4);
     expect(p.ElbowL).toBe(132);
@@ -158,22 +158,22 @@ describe('タッグパンチの姿勢（BuildPunchPose）', () => {
     const p = neutralPose(1.75);
     buildHeldPose(p, base({
       keepsBellyPunchArm: true, tagArmL: -6, tagElbowL: 100, tagSpreadL: 8,
-    }), null, null);
+    }), null);
     expect(p.ArmLPitch).toBeCloseTo(-6 - 12, 4); // counter = 0 → lerp(-12,18,0)
     expect(p.ElbowL).toBeCloseTo(100 + 16, 4); // counter = 0 → lerp(16,-15,0)
     expect(p.ArmLSpread).toBeCloseTo(8 - 4, 4);
   });
 });
 
-describe('押し・受け止め・ベアハッグ/Pin・壁の膝', () => {
+describe('押し・受け止め・ベアハッグ/Pin', () => {
   test('突き飛ばし: 手を届かせてから押し切り、0.36 秒で戻る', () => {
     const mid = neutralPose(1.75);
-    buildHeldPose(mid, base({ isPushing: true, pushElapsed: 0.13 }), null, null);
+    buildHeldPose(mid, base({ isPushing: true, pushElapsed: 0.13 }), null);
     expect(mid.ArmRPitch).toBeLessThan(-36);
     expect(mid.ElbowR).toBeLessThan(70);
     expect(mid.TorsoPitch).toBeLessThan(5);
     const end = neutralPose(1.75);
-    buildHeldPose(end, base({ isPushing: true, pushElapsed: 0.36 }), null, null);
+    buildHeldPose(end, base({ isPushing: true, pushElapsed: 0.36 }), null);
     expect(end.ArmRPitch).toBeCloseTo(-36, 4);
     expect(end.HipsZ).toBeCloseTo(0, 4);
   });
@@ -182,7 +182,7 @@ describe('押し・受け止め・ベアハッグ/Pin・壁の膝', () => {
     const g = makeGrapple();
     g.handOffTurn = 0.5; // sin(π * 0.5) = 1
     const p = neutralPose(1.75);
-    buildHeldPose(p, base({ isCatching: true, catchImpact: 1, phase: EnemyPhase.Recover }), g, null);
+    buildHeldPose(p, base({ isCatching: true, catchImpact: 1, phase: EnemyPhase.Recover }), g);
     expect(p.ArmRPitch).toBeCloseTo(-44 - 18, 4); // lerp(-58,-44,1) - 18*guide
     expect(p.ElbowR).toBeCloseTo(78 + 16, 4);
     expect(p.ArmLPitch).toBeCloseTo(-44 + 14, 4);
@@ -194,12 +194,12 @@ describe('押し・受け止め・ベアハッグ/Pin・壁の膝', () => {
     g.begin(brainStub(), GrappleKind.BearHug);
     g.liftPulse = 1;
     const lift = neutralPose(1.75);
-    buildHeldPose(lift, base({ isBearHugging: true }), g, null);
+    buildHeldPose(lift, base({ isBearHugging: true }), g);
     expect(lift.TorsoPitch).toBeCloseTo(8 - 4, 4); // progress=0 → lerp(8,-4,0)=8、-4*lift
     expect(lift.HipsY).toBeGreaterThan(1.75 * 0.515 - 0.03);
     const squeeze = neutralPose(1.75);
     g.liftPulse = 0; g.squeezePulse = 1;
-    buildHeldPose(squeeze, base({ isBearHugging: true }), g, null);
+    buildHeldPose(squeeze, base({ isBearHugging: true }), g);
     expect(squeeze.HeadPitch).toBeCloseTo(8, 4);
   });
 
@@ -208,29 +208,15 @@ describe('押し・受け止め・ベアハッグ/Pin・壁の膝', () => {
     g.begin(brainStub(), GrappleKind.Pin);
     g.kneePulse = 1;
     const right = neutralPose(1.75);
-    buildHeldPose(right, base({ isPinning: true, cameraOnRight: true }), g, null);
+    buildHeldPose(right, base({ isPinning: true, cameraOnRight: true }), g);
     expect(right.KneeR).toBeGreaterThan(100);
     expect(right.HipsX).toBeLessThan(0);
     const left = neutralPose(1.75);
-    buildHeldPose(left, base({ isPinning: true, cameraOnRight: false }), g, null);
+    buildHeldPose(left, base({ isPinning: true, cameraOnRight: false }), g);
     expect(left.KneeL).toBeGreaterThan(100);
     expect(left.HipsX).toBeGreaterThan(0);
   });
 
-  test('壁の膝: 溜めでしゃがみ、突き上げで camera 側の膝が腹へ入る（IK を FK に切り替える）', () => {
-    const w: WallKneeInput = { coil: 1, thrust: 1, kick: false, leftKnee: false };
-    const p = neutralPose(1.75);
-    buildHeldPose(p, base(), null, w);
-    expect(p.LegsExact).toBe(false);
-    expect(p.KneeR).toBeGreaterThan(80);
-    expect(p.LegRPitch).toBeLessThan(-90);
-    expect(p.HipsX).toBeLessThan(0);
-    // 蹴り（脚を伸ばす）は膝を上げない
-    const kick = neutralPose(1.75);
-    buildHeldPose(kick, base(), null, { ...w, kick: true });
-    expect(kick.KneeR).toBeCloseTo(8 + 10, 3); // raise 8 + 反対側への 10*coil
-    expect(kick.LegRPitch).toBeCloseTo(-92, 3);
-  });
 });
 
 function brainStub() {

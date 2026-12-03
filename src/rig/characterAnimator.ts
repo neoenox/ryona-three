@@ -3,10 +3,10 @@
 //
 // 移植済み: 状態機械（Idle / Walk / Stagger / Down / Attack / Guard / GetUp / Grabbed の遷移と LateUpdate）、
 //   立ち・ガード・歩き・攻撃・怯み・倒れ・起き上がり・掴みの各ポーズ、
-//   ApplyPoseToRig（脚の IK・かかと・倒れ・うつ伏せの腕・押し返し）、ArmDirection、壁の反り（ApplyWallBrace）、
+//   ApplyPoseToRig（脚の IK・かかと・倒れ・うつ伏せの腕・押し返し）、ArmDirection、
 //   顔の弾き（ApplyFaceFlick）、向き直り・オートエイム、被弾・怯み・復帰・振りほどきへの反応。
 //   倒れは 4 段（衝撃 → 守る形 → 着地 → 脱力）。守る形の拳は頭から約 0.31m、左右 0.45m（tests/rig/poseDown.test.ts）。
-// 同じディレクトリの別モジュールに分離済み: HeldPunch / Hauled / MountRoll / OverheadArms / poseGrabbed。
+// 同じディレクトリの別モジュールに分離済み: HeldPunch / Hauled / MountRoll / poseGrabbed。
 // 未対応: UpdateDreadLook（拘束中の視線）。`usedFallbackPose` が残る状態は HUD に表示される。
 //
 // 外へ読みに行く相手は、読むものだけのインターフェース（GrappleView / MotorView / CombatView）にした。
@@ -23,8 +23,6 @@ import { PoseValues, DownFallSeconds, ShoveSeconds, Stance, mirrorX, zeroPose } 
 import { ProceduralRig } from './proceduralRig';
 import { HeldPunchState, PunchDirectorView } from './heldPunch';
 import { GrabbedHost, poseFinisherBuckle, poseGrabbed } from './poseGrabbed';
-import type { WallStage } from '../game/grappleSession';
-import { solveOverheadArms } from './overheadArms';
 import { MountView, applyGroundMountReaction } from './mountRoll';
 import { HaulView, applyHaulDaze, poseHauled, proneHauledArmDirections } from './hauled';
 
@@ -47,11 +45,6 @@ export interface GrappleView {
   readonly kind: GrappleKind;
   /** 突き飛ばされた瞬間の脈（0..1）。 */
   readonly pushPulse: number;
-  /** 壁押さえつけの見た目の重み（壁から戻るあいだも抜けきるまで残る）。 */
-  readonly wallPinWeight: number;
-  readonly isWallTransition: boolean;
-  readonly wallSplitWeight: number;
-  readonly wallGangWeight: number;
   /** 拘束している敵（被弾が拘束役自身のものかを見分ける）。 */
   readonly captor: unknown | null;
   readonly escaped?: Signal;
@@ -76,11 +69,6 @@ export interface GrappleView {
   readonly frontEscapeEffort?: number;
   /** 掴まれてからの経過秒。 */
   readonly heldSeconds?: number;
-  readonly wallPhase?: WallStage;
-  readonly wallPhaseProgress?: number;
-  readonly wallTossSide?: number;
-  readonly wallSlideWeight?: number;
-  readonly wallRestraintWeight?: number;
   readonly liftPulse?: number;
   readonly squeezePulse?: number;
   readonly pullPulse?: number;
@@ -88,27 +76,8 @@ export interface GrappleView {
   readonly hasTimeLimit?: boolean;
   readonly remaining?: number;
   readonly kneePulse?: number;
-  readonly wallEntranceLook?: number;
-  readonly wallEntranceSurprise?: number;
-  readonly wallEntrantPosition?: THREE.Vector3 | null;
-  readonly isWallPin?: boolean;
   readonly kneeResetLift?: number;
   readonly kneeExhaustion?: number;
-  readonly wallSplitPunchLeft?: boolean;
-  readonly wallSplitFace?: boolean;
-
-  // --- OverheadArms（壁の腕 IK）が読む値 ---
-  /** 手首が壁へ貼り付く度合い（0..1）。 */
-  readonly wallAdhereWeight?: number;
-  /** 二体目が右腕を取る度合い（左は wallSplitWeight）。 */
-  readonly wallSplitWeightR?: number;
-  readonly hasWallFace?: boolean;
-  /** 壁の表面の法線（部屋側。Unity 空間）。 */
-  readonly wallPinNormal?: THREE.Vector3;
-  /** 壁の面の Z。 */
-  readonly wallFaceZ?: number;
-  /** 投げ捨ての引き上げで壁から下ろされる度合い（0..1）。 */
-  readonly wallTossLower?: number;
 }
 
 /** 移動（Unity の PlayerMotor）。 */
@@ -226,11 +195,6 @@ export class CharacterAnimator implements GrabbedHost {
   /** 引き起こし直後の Dazed を出し始めた時刻。0.9 秒で通常の拘束姿勢へ戻す。 */
   private _haulHandoffAt = -1;
 
-  /** 壁の腕の本体（OverheadArms）を差し込む。拘束の壁押さえつけで呼ばれる。 */
-  onSolveOverheadArms: (() => void) | null = null;
-  /** 壁押さえつけで腕を IK で置く条件（Unity: Grapple.IsWallPin && WallRestraintWeight > 0）。 */
-  isWallOverheadActive: () => boolean = () => false;
-
   /** 未移植の状態で暫定の立ち姿を使ったとき、その状態が入る（直近のフレーム）。 */
   usedFallbackPose: AnimState | null = null;
 
@@ -344,9 +308,6 @@ export class CharacterAnimator implements GrabbedHost {
     this.log = deps.log ?? null;
     this.haul = deps.haul ?? (() => null);
     this.mount = deps.mount ?? (() => null);
-    // 頭上拘束の腕 IK（壁押さえつけで、手首の重みが上がっている間）。差し替えたいときは外から上書きする。
-    this.onSolveOverheadArms = () => solveOverheadArms(this);
-    this.isWallOverheadActive = () => !!this.grapple?.isWallPin && (this.grapple.wallRestraintWeight ?? 0) > 0;
     this._lastPosition = this.model.position;
     this.bind();
     // 読み込み直後の 1 フレームだけ T ポーズが見えるのを防ぐ
@@ -562,13 +523,11 @@ export class CharacterAnimator implements GrabbedHost {
     const stats = this.stats;
     const g = this.grapple;
     if (!stats || stats.isDead || result.damage <= 0) return;
-    if (!g || !g.isGrappled || g.isHandingOff || g.isWallTransition) return;
+    if (!g || !g.isGrappled || g.isHandingOff) return;
 
     const attacker = stats.lastAttackerBrain as HeldHitAttacker | null;
     // 拘束役自身の締め付け・膝蹴りは、掴みの進行（PlayerGrapple）が姿勢を動かす。
     if (attacker && g.captor && attacker === g.captor) return;
-    // 壁の二人・三人がかりは wallDirector が PlayHeldBellyPunch / FacePunch を呼ぶ。
-    if (g.wallSplitWeight > 0.1 || g.wallGangWeight > 0.01) return;
     // 羽交い締めの連続タッグは腹パンの演出（HeldBellyPunchDirector）が専用の秒数と重さで再生する。
     if (stats.lastHitWasTagPunch) return;
 
@@ -990,10 +949,6 @@ export class CharacterAnimator implements GrabbedHost {
     if (this._state === AnimState.Grabbed && !this.held.IsHeldBellyPunch && !this.held.IsHeldFacePunch
       && (this.time < this._haulDazeUntil || this.haulHandoffActive)) applyHaulDaze(pose);
 
-    // 壁から戻るあいだは掴みが解けて Idle などへ移っている。壁の反りは重みで抜く。倒れ姿勢には掛けない。
-    if (this._state !== AnimState.Grabbed && this._state !== AnimState.Down && this._state !== AnimState.GetUp && this.grapple)
-      this.applyWallBrace(pose, this.grapple.wallPinWeight);
-
     this.applyPoseToRig(pose, blendDt);
   }
 
@@ -1008,26 +963,6 @@ export class CharacterAnimator implements GrabbedHost {
     p.ArmRFore = Stance.ArmRFore.clone();
     p.Grip = 0.30;
     return p;
-  }
-
-  /** 壁押さえつけの姿勢（背中を壁に付けて上体を反らせる）。状態ではなく weight だけで効かせる（壁から戻るあいだも抜けきるまで残す）。 */
-  applyWallBrace(pose: PoseValues, weight: number): void {
-    if (weight <= 0.001) return;
-    const w = Mathf.smoothStep(0, 1, weight);
-
-    // 引き起こした高さで両手首を固定する。
-    pose.HipsOffset.y = Mathf.lerp(pose.HipsOffset.y, -0.12, w);
-    // 壁へ貼り付くので、腰ごと壁側へ寄せる。反りを残すと肩甲骨と後頭部だけが壁から離れて「背中が浮いた」画になる。
-    pose.HipsOffset.z = Mathf.lerp(pose.HipsOffset.z, -0.07, w);
-    // 反りは小さく。反らせすぎると頭が壁へ入る。
-    pose.TorsoPitch = Mathf.lerp(pose.TorsoPitch, -3, w);
-    pose.HeadPitch = Mathf.lerp(pose.HeadPitch, 9, w);
-    pose.HeadRoll += 3 * w;
-    // 足は相手側（前）へ踏ん張る。押し込まれるほど前へ残る。
-    pose.FootL.add(v3(0, 0, 0.06 * w));
-    pose.FootR.add(v3(0, 0, 0.04 * w));
-    pose.FootPitchL += 10 * w;
-    pose.FootPitchR += 6 * w;
   }
 
   /** 立ち（自然体）。半身の構えは作らず、呼吸と体重移動だけを足す。 */
@@ -2178,9 +2113,6 @@ export class CharacterAnimator implements GrabbedHost {
 
     R.setArm(true, normalized(this.armDirection(true, pose.ArmLUpper)), normalized(this.armDirection(true, pose.ArmLFore)), pose.HandRollL);
     R.setArm(false, normalized(this.armDirection(false, pose.ArmRUpper)), normalized(this.armDirection(false, pose.ArmRFore)), pose.HandRollR);
-
-    // 頭上拘束は手首の位置そのものが見せ場なので、方向ベクトルではなく IK で頭の上へ置く（OverheadArms。差し込み）。
-    if (grapple && !grapple.isHandingOff && this.isWallOverheadActive() && this._state === AnimState.Grabbed) this.onSolveOverheadArms?.();
 
     this.DebugArmLUpper = normalized(this.armDirection(true, pose.ArmLUpper));
     this.DebugArmLFore = normalized(this.armDirection(true, pose.ArmLFore));

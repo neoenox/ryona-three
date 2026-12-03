@@ -6,10 +6,9 @@ import { AttackId, EnemyPhase, PunchZone, type EnemyBrain } from './enemyBrain';
 import type { EnemyJoints } from '../rig/enemyFigure';
 import { step as stepBackHold, newBackHoldState, type BackHoldInput } from '../rig/backHoldPose';
 import { GrappleKind } from '../core';
-import { solveBearHug, solveOverheadHold, solveWallAssist } from '../rig/wallHoldPoses';
-import { WallStage } from './grappleSession';
+import { solveBearHug } from '../rig/bearHugPose';
 import { solvePinHold, pinBellyPoint, alignPinKnee } from '../rig/pinHoldPose';
-import { braceHoldUpperBody, solveAnkleHold, solveWallKneeStrike } from '../rig/holdPoseIk';
+import { braceHoldUpperBody, solveAnkleHold } from '../rig/holdPoseIk';
 import { applyGroundMount, MountBeat as PoseMountBeat, type MountInput } from '../rig/mountPose';
 import { solveHaulUp } from '../rig/haulUpPose';
 import { MountBeat as CtrlMountBeat, armWindup, cock, drive, isLeftPunch, nextArmWindup, progress as mountProgress, rollPhase, shoulderRoll, type GroundMountState } from './feel/groundMount';
@@ -23,15 +22,14 @@ import {
   type PoseInput, type EnemyPoseState,
 } from '../rig/enemyFigurePose';
 import {
-  buildHeldPose, buildHaulPose, holdInputFromBrain, type HoldPoseInput, type WallKneeInput,
+  buildHeldPose, buildHaulPose, holdInputFromBrain, type HoldPoseInput,
 } from '../rig/enemyFigureHoldPose';
 import {
   buildFinishPose, applyLunge, applyWeaponCharge, floorLift,
   type FinishPoseInput,
 } from '../rig/enemyFigureFinish';
-import type { WallQuery } from './wallDirector';
 
-/** 結線に必要な追加の入力（EnemyWorld から取れない Camera / GroundMount / 壁など）。 */
+/** 結線に必要な追加の入力（EnemyWorld から取れない Camera / GroundMount など）。 */
 export interface FigureRunnerEnv {
   /** 彼女の体（足首・上腕など）。HoldPose が手首を合わせる対象。 */
   targetRig?: {
@@ -58,8 +56,6 @@ export interface FigureRunnerEnv {
   herRight?: THREE.Vector3;
   /** カメラが彼の右側にいるか（膝をどちらで入れるか）。 */
   cameraOnRight?: boolean;
-  /** 壁のクエリ（WallDirector を渡す）。 */
-  wall?: WallQuery<any> | null;
   /** 拳の発光材質（EnemyFigure の weaponSteel）。 */
   weaponMaterial?: THREE.MeshStandardMaterial | null;
   /** 乱数値（呼吸の位相）。 */
@@ -140,19 +136,18 @@ export class EnemyFigureRunner {
     };
     buildPhasePose(pose, phaseInput, this.motion);
 
-    // --- 2) 掴み・拘束・タッグ・壁（Step.cs の BuildHeldPose 群） ---
+    // --- 2) 掴み・拘束・タッグ（Step.cs の BuildHeldPose 群） ---
     const holdInput: HoldPoseInput = holdInputFromBrain(brain, this.height, dt || 1 / 60,
       env.cameraOnRight ?? true, env.tagPose, this.swingTime);
     const hold = brain.hold;
-    const wallKnee = this.wallKneeInput(brain, env);
-    buildHeldPose(pose, holdInput, hold, wallKnee);
+    buildHeldPose(pose, holdInput, hold);
     // 引きずり起こし: 起こしている敵は、かがんで掴み、立ちながら後ろへ反って引き上げる（BuildHaulPose。Grab 以降）。
     const haul = env.groundHaul;
     if (haul && haul.attacker === brain && haul.s.active && haul.s.stage >= HaulBeat.Grab) {
       buildHaulPose(pose, { crouch: haul.s.crouch, lean: haul.s.lean, embrace: embraceWeight(haul.s) }, this.height);
     }
 
-    // --- 3) 立ち上がり・手首・壁の段階（Step.cs の BuildGetUpPose / BuildWristPose） ---
+    // --- 3) 立ち上がり・手首（Step.cs の BuildGetUpPose / BuildWristPose） ---
     const finishInput = this.finishInput(brain, env, pose, holdInput, restY);
     buildFinishPose(pose, finishInput, hold);
     this.weaponVisible = !(holdInput.attack === AttackId.Grab &&
@@ -189,21 +184,6 @@ export class EnemyFigureRunner {
     return dx * Math.sin(brain.yaw) + dz * Math.cos(brain.yaw);
   }
 
-  private wallKneeInput(brain: EnemyBrain, env: FigureRunnerEnv): WallKneeInput | null {
-    const q = env.wall ?? brain.world.wall;
-    if (!q || !brain.player || !brain.hold || !brain.hold.isWallPin) return null;
-    const coil = q.wallSplitKneeWeight(brain) ?? 0;
-    const thrust = q.wallSplitKneeThrust(brain) ?? 0;
-    if (coil <= 0 && thrust <= 0) return null;
-    const herPos = env.herPos;
-    const dxL = brain.pos.x - herPos.x;
-    return {
-      coil, thrust,
-      kick: q.splitKick,
-      leftKnee: dxL < 0,
-    };
-  }
-
   private finishInput(brain: EnemyBrain, env: FigureRunnerEnv, pose: ReturnType<typeof neutralPose>,
     hold: HoldPoseInput, restY: number): FinishPoseInput {
     const rising = brain.isRising && (brain.phase === EnemyPhase.Chase || brain.phase === EnemyPhase.Strafe);
@@ -215,9 +195,6 @@ export class EnemyFigureRunner {
       tagFaceDrive: brain.tagFaceDrive, windup: brain.windupProgress, swingTime: this.swingTime,
       isHolding: brain.isHolding,
       setWeaponVisible: v => { this.weaponVisible = v; },
-      wallStage: brain.hold?.session.stage,
-      wallPhaseProgress: brain.hold?.session.stageProgress,
-      wallTossSide: env.wall?.wallTossSide,
     };
     void pose; void hold; void restY; void env; void brain;
   }
@@ -277,7 +254,7 @@ export class EnemyFigureRunner {
   /**
    * 各 HoldPose を呼ぶ（C# の LateUpdate 群。姿勢の後に、手首・拳を彼女の体へ合わせる）。
    * 現状は BackHoldPose（背後からの掴み・羽交い締め・腹パン／顔パン・突き飛ばし・受け渡し）。
-   * Pin / BearHug / Overhead / WallAssist / Ankle / HaulUp / WallKnee は rig/ に式があり、同じ形で呼び出しを足す。
+   * Pin / BearHug / Ankle / HaulUp は rig/ に式があり、同じ形で呼び出しを足す。
    */
   private applyHoldPoses(brain: EnemyBrain, env: FigureRunnerEnv, dt: number): void {
     const rig = env.targetRig;
@@ -304,7 +281,7 @@ export class EnemyFigureRunner {
       herPos: env.herPos, herForward: env.herForward, herRight: env.herRight ?? new THREE.Vector3(env.herForward.z, 0, -env.herForward.x),
       head, neck: rig.neck ?? null, hips: rig.hips ?? null,
       // VRM（three.js）の左手は Unity 空間では右側にある。BackHoldPose は Unity の式をそのまま移植しているので、
-      // 壁の腕（wallArms）と同じく左右を入れ替えて渡す。入れ替えないと背後拘束の腕が逆になり、脇の下を通らない。
+      // VRM の骨は three 空間で左右が鏡像なので、左右を入れ替えて渡す。入れ替えないと背後拘束の腕が逆になり、脇の下を通らない。
       upperArmL: rig.rUpperArm, upperArmR: rig.lUpperArm, lowerArmL: rig.rLowerArm ?? null, lowerArmR: rig.lLowerArm ?? null,
       punchTarget: brain.world.punchTarget?.(zone, brain.bodyTargetBias) ?? head.clone(),
       grappleKind: mine && hold ? hold.kind : null,
@@ -335,75 +312,30 @@ export class EnemyFigureRunner {
       solveAnkleHold(this.joints, rig.lFoot, rig.hips, brain.pos, new THREE.Vector3(1, 0, 0).transformDirection(mm));
       return;
     }
-    // 壁の手首固定（OverheadHoldPose）= 拘束役、壁の二人目・三人目（WallAssistPose）= アシスト。両腕で彼女の手首・前腕を掴み、腹を打つ。
-    // Unity は PinHoldPose（膝の合わせ。腰を動かす）→ OverheadHoldPose（腕）の順（EnemyFigure が PinHoldPose を先に AddComponent する）。
-    // 腕は腰が動いたあとの肩で狙わないと、膝のあいだ手が彼女の手首から離れる。拘束役は、膝の合わせのあとに呼ぶ。
-    const wallArms = (): boolean => {
-    if (hold && hold.isGrappled && hold.isWallPin) {
-      const ws = hold.session;
-      const at = (v: THREE.Vector3 | null | undefined) => (v ? ({ position: v } as unknown as THREE.Object3D) : null);
-      const tr = {
-        // 彼女の左右: VRM（three.js の右手系）の左手は、Unity（左手系）の同じ座標では右手の位置にある。壁の腕の左右の対応（Unity の式）に合わせて入れ替える。
-        LHand: at(rig.rHand), RHand: at(rig.lHand), LLowerArm: at(rig.rLowerArm), RLowerArm: at(rig.lLowerArm),
-        LUpperArm: at(rig.rUpperArm), RUpperArm: at(rig.lUpperArm), Head: at(rig.head), Spine: at(rig.spine), Chest: at(rig.chest),
-        right: input.herRight, up: new THREE.Vector3(0, 1, 0), forward: env.herForward,
-      };
-      const torso = { pitch: this.poseState.torsoPitch, yaw: this.poseState.torsoYaw, roll: this.poseState.torsoRoll, headPitch: this.poseState.headPitch };
-      const age = (w: unknown) => ws.strikeOf(w as never)?.age ?? -1;
-      const face = (w: unknown) => ws.strikeOf(w as never)?.face ?? false;
-      const windup = (w: unknown) => ws.strikeOf(w as never)?.windup ?? 0.16;
-      if (hold.captor === brain) {
-        // 彼女の手首を敵の手首へ寄せる処理（settleWrist）は彼女自身の骨を曲げる。位置だけの rig では動かせず、彼女の腕は彼女側の姿勢（壁の重み）が担当するので、上腕は渡さない。
-        solveOverheadHold(this.joints, { ...tr, LUpperArm: null, RUpperArm: null } as never, {
-          wallGripWeight: ws.wallGripWeight, wallRestraintWeight: ws.wallRestraintWeight, wallAdhereWeight: ws.stage === WallStage.Held ? 1 : 0,
-          wallTossLower: ws.wallTossLower, isWallToss: ws.isWallToss, wallPhase: ws.stage,
-          wallSplitWeight: ws.splitWeight, wallSplitWeightR: ws.splitWeightR, wallGangWeight: ws.gangWeight,
-          splitPunchAgeOf: age, splitFaceOf: face, splitWindupOf: windup,
-        }, brain, brain.pos, env.herPos, env.herForward, input.herRight, env.time ?? 0, torso);
-      } else if (ws.assist === (brain as unknown) || ws.third === (brain as unknown)) {
-        solveWallAssist(this.joints, tr as never, {
-          wallSplitWeight: ws.splitWeight, wallSplitWeightR: ws.splitWeightR, wallAssistGrip: hold.wallAssistGrip,
-          wallGangWeight: ws.gangWeight, third: ws.third,
-          splitPunchAgeOf: age, splitFaceOf: face, splitWindupOf: windup,
-        }, brain, brain.pos, env.herPos, env.herForward, input.herRight, torso);
-        return true; // 通常の背後拘束の腕（stepBackHold）で上書きしない
-      }
-    }
-    return false;
-    };
-    if (hold?.captor !== brain && wallArms()) return;
-    // 壁の二体がかりの膝入れ・蹴り（WallKneeStrikePose）: 内側の脚の付け根を回し、膝（蹴りは足首）が腹の点を向くようにする。
-    const wallQuery = env.wall ?? brain.world.wall;
-    if (hold && hold.isGrappled && hold.isWallPin && wallQuery) {
-      const thrust = wallQuery.wallSplitKneeThrust(brain) ?? 0;
-      if (thrust > 0.02) solveWallKneeStrike(this.joints, env.herPos, env.herForward, thrust, wallQuery.splitKick);
-    }
-    // 押さえつけ（PinHoldPose）: 膝を腹の表面へ合わせ、両手で彼女の前腕を掴む（壁以外）。
+    // 押さえつけ（PinHoldPose）: 膝を腹の表面へ合わせ、両手で彼女の前腕を掴む。
     if (mine && hold && hold.kind === GrappleKind.Pin && brain.isPinning) {
       const mm = this.holder.matrixWorld;
       const myRight = new THREE.Vector3(1, 0, 0).transformDirection(mm);
       const myUp = new THREE.Vector3(0, 1, 0).transformDirection(mm);
       const myForward = new THREE.Vector3(0, 0, 1).transformDirection(mm);
       if (hold.kneePulse > 0 && rig.spine && rig.chest) {
-        const { belly } = pinBellyPoint(rig.spine, rig.chest, env.herForward, env.herPos, this.height, hold.isWallPin);
+        const { belly } = pinBellyPoint(rig.spine, rig.chest, env.herForward, env.herPos, this.height);
         const left = !(env.cameraOnRight ?? true);
         const kick = Mathf.smoothStep(0, 1, hold.kneePulse);
-        alignPinKnee(this.joints, left, belly, kick, hold.isWallPin, myUp, myForward, this.holder.getWorldQuaternion(new THREE.Quaternion()));
+        alignPinKnee(this.joints, left, belly, kick, myUp, myForward, this.holder.getWorldQuaternion(new THREE.Quaternion()));
         // 膝を届かせる骨盤の踏み込みと同じフレームに、跳ね上がる顔から胸と顎を引く。
         braceHoldUpperBody(this.joints, 33 * kick, 0, 20 * kick, {
           pitch: this.poseState.torsoPitch, yaw: this.poseState.torsoYaw, roll: this.poseState.torsoRoll, headPitch: this.poseState.headPitch,
         });
       }
-      if (!hold.isWallPin && rig.lUpperArm && rig.lLowerArm && rig.rUpperArm && rig.rLowerArm) {
+      if (rig.lUpperArm && rig.lLowerArm && rig.rUpperArm && rig.rLowerArm) {
         // C# は Solve(false, 彼女の左腕) / Solve(true, 右腕)。VRM の骨は three 空間で左右が鏡像なので、同じ側へ届くように入れ替える。
         const lift = 0.12 * Mathf.clamp01(hold.progress);
         solvePinHold(this.joints, false, rig.rUpperArm, rig.rLowerArm, rig.rHand ?? null, hold.grabContactWeight, lift, myRight, myForward, myUp);
         solvePinHold(this.joints, true, rig.lUpperArm, rig.lLowerArm, rig.lHand ?? null, hold.grabContactWeight, lift, myRight, myForward, myUp);
       }
-      wallArms(); // 拘束役の腕は、膝の合わせで腰が動いたあとに当てる
       return;
     }
-    if (hold?.captor === brain) wallArms(); // 押さえつけの分岐に入らなかった拘束役
     if (input.grappleKind !== null && input.grappleKind !== GrappleKind.Back && !brain.isPushing && !brain.isCatching) return;
     const m = this.holder.matrixWorld;
     const right = new THREE.Vector3(1, 0, 0).transformDirection(m);

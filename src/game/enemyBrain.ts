@@ -4,10 +4,10 @@
 //
 // このファイルの範囲（段階的に移植中）:
 //   済: 状態とフェーズの骨組み、Update / LateUpdate、追跡・横回り、間隔の維持、向き、回り込み（TryFlank）、
-//       硬直（TickHeldRecover）・怯み（TickStagger）、壁の待避、突き飛ばし・受け止め・引き渡しの固定・回避、
+//       硬直（TickHeldRecover）・怯み（TickStagger）、突き飛ばし・受け止め・引き渡しの固定・回避、
 //       パンチの見た目の重み（PunchPoseWeight / TagFace*）、押さえつけ・ベアハッグの指示と状態、攻撃トークン。
 //   次: EnemyBrain.Attack / AttackSelection（攻撃の抽選・予備動作・判定）、Lifecycle（被弾・死亡・立ち上がり）、
-//       Grapple（掴み・膝蹴り・締め付け・壁のアシスト）、Presentation。それらが定義するメソッドは、ここでは
+//       Grapple（掴み・膝蹴り・締め付け）、Presentation。それらが定義するメソッドは、ここでは
 //       「次の段で移す」ことが分かるように protected の空の既定として置いてある。
 import * as THREE from 'three';
 import { AttackData, AttackKind, AttackLibrary, CombatState, DamageResolver, EnemyRole, GrappleKind, HitResult } from '../core';
@@ -18,7 +18,6 @@ import { EnemyGroup, GroupMember } from './enemyGroup';
 import { Mathf } from '../unity/math';
 import type { PlayerGrapple } from './playerGrapple';
 import { PlayerStats } from './playerStats';
-import { WallEnemy, WallQuery, WallPinSite } from './wallDirector';
 
 /** 敵の行動フェーズ。既存の 4 値（Chase=0 / Windup=1 / Recover=2 / Dead=3）は HUD などが参照しているので、数値を変えずに末尾へ追加する。 */
 export enum EnemyPhase {
@@ -81,14 +80,8 @@ export interface EnemyWorld<B extends EnemyBrain = EnemyBrain> {
   punchTarget?(zone: PunchZone, bodyBias: number): THREE.Vector3 | null;
   /** 手首ロック（PlayerWristLock）。道具役の掴みで確率に使う。 */
   wristLock?: { readonly chance: number; readonly force?: boolean; tryAttach(enemy: B): boolean };
-  /** 壁の検索と二人がかりの状態（Unity の WallPinSites / PlayerGrapple.Wall）。 */
-  wall?: WallQuery<any> | null;
-  /** -nowallpin: 壁を無視してレーンの正面拘束を出す（検証用）。 */
-  noWallPin?: boolean;
   /** 足首掴みの確率（RyonaConfig.Grapple.AnkleChance）。無ければ設定から取る。 */
   ankleChance?: number;
-  /** 壁へ押し出して拘束を始める（Unity の PlayerGrapple.BeginWallPin / WallDirector）。 */
-  beginWallPin?(captor: B, spot: THREE.Vector3, yaw: number, wallNormal: THREE.Vector3, faceZ: number, site: WallPinSite): void;
   /** 見た目の踏み込み量（EnemyFigure.LungeOffset）。攻撃終了時に位置へ吸収する。 */
   lungeOffset?(enemy: B): number;
   clearLungeOffset?(enemy: B): void;
@@ -114,7 +107,6 @@ const HeldThrowReach = 0.62;
 const HeldThrowContactTolerance = 0.12;
 const GrabReach = 0.72;
 const GrabContactRange = 0.88;
-const WallReturnSeconds = 0.25;
 const DefaultBodyBias = 0.40;
 const BellyPunchBodyBias = 0.28;
 const PushDuration = 0.36;
@@ -132,15 +124,7 @@ function MoveTowardsVec(from: THREE.Vector3, to: THREE.Vector3, maxStep: number)
   return from.clone().addScaledVector(d.divideScalar(len), maxStep);
 }
 
-// 二人目が呼ばれるまで待つ位置（C# の壁のアシスト定数）。
-const WallEntranceWaitLateral = 1.75;
-const WallEntranceWaitFront = 0.15;
-const WallEntranceGrabLateral = 0.85;
-const WallEntranceGrabFront = 0.05;
-const WallEntranceWalkSpeed = 1.0;
-const RightVec = new THREE.Vector3(1, 0, 0);
-
-export class EnemyBrain implements WallEnemy, GroupMember {
+export class EnemyBrain implements GroupMember {
   name = 'Enemy';
   readonly settings: EnemySettings;
   /** HP / 部位ダメージ / ひるみを持つ戦闘状態。攻撃側としても渡す。 */
@@ -220,32 +204,17 @@ export class EnemyBrain implements WallEnemy, GroupMember {
   protected wristPullPending = false;
   isBearHugging = false;
   isPinning = false;
-  isWallPinning = false;
   protected squeezeNextAt = 0;
   protected squeezeActive = false;
   protected lastPinAt = -999;
   protected pinKneesLeft = 0;
   protected pinNextKneeAt = 0;
 
-  // --- 壁・二体がかり（Y 字）のアシスト役 ---
-  protected wallAssistHold: PlayerGrapple<any> | null = null;
-  protected wallAssistSide = 1;
-  protected wallAssistReadyFlag = false;
-
   // --- 引き渡し・受け止め・押し出し ---
   protected pushUntil = 0;
   protected handOffLockUntil = 0;
   protected catchUntil = 0;
   protected catchStartedAt = 0;
-
-  // --- 壁押さえつけの押し出し・戻り ---
-  protected wallFromPos = new THREE.Vector3();
-  protected wallToPos = new THREE.Vector3();
-  protected wallFromYaw = 0;
-  protected wallToYaw = 0;
-  protected wallReturn = 0;
-  protected wallReturnX = 0;
-  protected wallReturnZ = 0;
 
   // --- トドメ回避（奥行き z+） ---
   protected evadeOffset = 0;
@@ -287,7 +256,6 @@ export class EnemyBrain implements WallEnemy, GroupMember {
   /** プレイヤーの拘束。 */
   get hold(): PlayerGrapple<any> | null { return this.world.grapple; }
   private get now(): number { return this.world.time(); }
-  private get wallQuery(): WallQuery<any> | null { return this.world.wall ?? null; }
   /** 次の掴みの種類を固定する（撮影・テスト用）。null なら抽選。 */
   static forcedGrabKind: GrappleKind | null = null;
   /** -pinlog: 押さえつけが選ばれない理由を出す。 */
@@ -445,7 +413,7 @@ export class EnemyBrain implements WallEnemy, GroupMember {
   /** 次の膝蹴り発火までの予備動作タメ（0..1）。直前 0.22 秒で立ち上がる。 */
   get pinKneePrep(): number {
     const h = this.hold;
-    if (!this.isPinning || this.pinKneesLeft <= 0 || !h || !h.isGrappled || h.isHandingOff || h.session.isWallTransition ||
+    if (!this.isPinning || this.pinKneesLeft <= 0 || !h || !h.isGrappled || h.isHandingOff ||
       h.captor !== this || h.frontEscapeRemaining > 0) return 0;
     return Mathf.clamp01(1 - (this.pinNextKneeAt - this.now) / 0.22);
   }
@@ -465,12 +433,6 @@ export class EnemyBrain implements WallEnemy, GroupMember {
     return this.isActiveAndEnabled && this.isAlive && !this.isRising && !this.isHolding && !this.isHandOffLocked && !this.isFlanking &&
       this.now >= this.attackReadyAt && (this.phase === EnemyPhase.Chase || this.phase === EnemyPhase.Strafe);
   }
-
-  // ------------------------------------------------------------------ 壁のアシスト
-  /** 二体目として壁押さえつけに加わっているか。 */
-  get isWallAssisting(): boolean { return this.wallAssistHold !== null; }
-  /** 横の持ち場に着いたか（PlayerGrapple が Y 字へ移る合図）。 */
-  get wallAssistReady(): boolean { return this.wallAssistReadyFlag; }
 
   // ------------------------------------------------------------------ 突き飛ばし・受け止め・引き渡し・回避
   pushAway(): void { this.pushUntil = this.now + PushDuration; }
@@ -821,31 +783,6 @@ export class EnemyBrain implements WallEnemy, GroupMember {
     if (!this.target || !this.player) return;
     if (this.world.groundMountOwns?.(this)) return;
 
-    const grapple = this.hold;
-
-    // 壁の二体がかりで、自分がアシスト役なら通常 AI を止めて持ち場へ。
-    if (this.wallAssistHold) {
-      if (this.phase === EnemyPhase.Windup || this.phase === EnemyPhase.Attack) this.cancelWindup();
-      this.updateWallAssist(dt);
-      return;
-    }
-
-    // 二体がかり中は、拘束役も正面から彼女の左側（+X）へ回り込む。正面に残ると、正面のカメラが彼の背中になる。
-    if (this.isPinning && grapple && grapple.session.isSplitActive) {
-      this.updateWallSplitCaptor(dt, grapple);
-      return;
-    }
-
-    const waitingForWallPin = !!grapple && grapple.isWallPin && grapple.captor !== this;
-    if (waitingForWallPin) {
-      if (this.phase === EnemyPhase.Windup || this.phase === EnemyPhase.Attack) this.cancelWindup();
-      if (this.phase === EnemyPhase.Chase || this.phase === EnemyPhase.Strafe) {
-        this.stopFlanking();
-        this.moveAsideForWallPin(dt);
-        return;
-      }
-    }
-
     if ((this.phase === EnemyPhase.Chase || this.phase === EnemyPhase.Strafe) && !this.isFlanking && this.tryApproachForPin(dt)) return;
     if ((this.phase === EnemyPhase.Chase || this.phase === EnemyPhase.Strafe) && this.tryFlank(dt)) return;
     if (this.phase !== EnemyPhase.Chase && this.phase !== EnemyPhase.Strafe) {
@@ -890,19 +827,19 @@ export class EnemyBrain implements WallEnemy, GroupMember {
       default: break;
     }
 
-    if (!waitingForWallPin) this.keepSpacing(dt);
+    this.keepSpacing(dt);
   }
 
   /** 攻撃後の硬直。掴んだままの相手への追い打ち（膝蹴り・ベアハッグの締め）と、拘束が解けていた場合の後始末を進める。 */
   protected tickHeldRecover(dt: number): void {
     this.punchVisualTimer = Math.max(0, this.punchVisualTimer - dt);
     const frontHold = this.isPinning || this.isBearHugging ? this.hold : null;
-    const canHitHeld = !!frontHold && frontHold.isGrappled && !frontHold.isHandingOff && !frontHold.session.isWallTransition &&
+    const canHitHeld = !!frontHold && frontHold.isGrappled && !frontHold.isHandingOff &&
       frontHold.captor === this && frontHold.frontEscapeRemaining <= 0;
 
-    // 押さえつけ中の膝蹴り（5 発）。壁で二体目が居るときは膝を入れず、二人がかり（Y 字）へ切り替える。
+    // 押さえつけ中の膝蹴り（5 発）。
     if (canHitHeld && this.isPinning && this.pinKneesLeft > 0 && this.now >= this.pinNextKneeAt) {
-      // 膝は 1 人で全部入れる。二人がかりは、そのあとの猶予を経て始まる（段階進行）。
+      // 膝は 1 人で全部入れる。
       this.pinKneesLeft--;
       this.pinNextKneeAt = this.now + Math.max(0.1, C.PinKneeInterval);
       this.doPinKnee();
@@ -947,71 +884,8 @@ export class EnemyBrain implements WallEnemy, GroupMember {
     if (this.timer <= 0) this.endStagger();
   }
 
-  protected moveAsideForWallPin(dt: number): void {
-    const grapple = this.hold!;
-    const center = grapple.body.position.x;
-    const offset = this.pos.x - center;
-    const side = offset < 0 ? -1 : 1;
-
-    // 壁カメラは -X 側にある。その側の敵は画角の外まで下がり、+X 側の敵は奥で待つ。どちらも二人の前を横切らない。
-    let clearance = side < 0 ? 4 : 1.85;
-    const group = this.group;
-    if (group) {
-      for (const other of group.members as readonly EnemyBrain[]) {
-        if (!other || other === this || other === grapple.captor || !other.isAlive) continue;
-        const otherOffset = (other.pos.x - center) * side;
-        if (otherOffset >= 0 && (otherOffset < Math.abs(offset) || (otherOffset === Math.abs(offset) && group.indexOf(other) < group.indexOf(this)))) clearance += 0.85;
-      }
-    }
-
-    if (Math.abs(offset) < clearance) {
-      const speed = this.moveSpeed * this.state.moveSpeedMultiplier;
-      this.pos.x = Mathf.moveTowards(this.pos.x, center + side * clearance, speed * dt);
-    }
-
-    const toPlayer = grapple.body.position.clone().sub(this.pos);
-    toPlayer.y = 0;
-    if (toPlayer.lengthSq() > 0.001) this.face(toPlayer.normalize(), dt);
-  }
-
-  /** 壁押さえつけ・戻り・回避・レーン合わせ（LateUpdate）。 */
+  /** トドメ回避・レーン合わせ（LateUpdate）。 */
   lateUpdate(dt: number): void {
-    // 壁押さえつけ: 相手は「彼女の手前（-Z）」に立つ。彼女はレーンの外へ押し出されているので、通常の「彼女の z に合わせる」処理は使わない。
-    if (this.isWallPinning) {
-      const wallHold = this.hold;
-      // 二体がかり（Y 字）中は、Update 側が彼女の横へ回り込む位置を決める。ここで正面の定位置へ戻すと、彼が正面に残ってカメラが背中になる。
-      if (wallHold && wallHold.session.isSplitActive) return;
-      const t = wallHold ? wallHold.session.wallCaptorTravel : 1;
-      this.pos.copy(this.wallFromPos).lerp(this.wallToPos, Mathf.clamp01(t));
-      this.yaw = lerpYawLocal(this.wallFromYaw, this.wallToYaw, t);
-      return;
-    }
-
-    // 拘束が解けたあと、壁際からレーンへ戻る。
-    if (this.wallReturn > 0) {
-      this.wallReturn = Math.max(0, this.wallReturn - dt);
-      const targetZ = this.target ? this.target.position.z : 0;
-      const t = Mathf.clamp01(this.wallReturn / WallReturnSeconds);
-      const eased = Mathf.smoothStep(0, 1, t);
-
-      // X も正面の間合いへ戻す。壁の前では彼女と同じ x に立っているので、そのままレーンへ戻すと体が重なる。
-      const facing = this.target && Math.abs(this.target.forward.x) > 0.01 ? sgn(this.target.forward.x) : 1;
-      const stopX = this.target ? this.target.position.x + facing * C.PinMinDistance : this.pos.x;
-      this.pos.x = Mathf.lerp(stopX, this.wallReturnX, eased);
-      this.pos.z = Mathf.lerp(targetZ, this.wallReturnZ, eased);
-      return;
-    }
-
-    // 誰かが壁押さえつけしている間、他の敵はレーン（z=0）に留める。彼女の z に合わせると、全員が壁の前に押し寄せて壁へめり込む。
-    // ただし二体がかりのアシストは、彼女の横（壁際）に付くので除外する。
-    const grapple = this.hold;
-    if (grapple && grapple.isGrappled && grapple.isWallPin && grapple.captor !== this && !this.isWallAssisting) {
-      this.pos.z = 0;
-      return;
-    }
-
-    // 二体がかりのアシストは、Update 側が彼女の正面側の持ち場を決める。ここで彼女の z に合わせると、持ち場（正面）へ寄れない。
-    if (this.isWallAssisting) return;
     // トドメ回避中は「彼女の z に合わせる」を上書きして奥行きへ退く。
     if (this.evadeActive || this.evadeOffset > 0.001 || Math.abs(this.evadeLateral) > 0.001) {
       if (this.evadeTargetOffset > 0 || Math.abs(this.evadeTargetLateral) > 0.001) {
@@ -1065,7 +939,7 @@ export class EnemyBrain implements WallEnemy, GroupMember {
       id = AttackId.Grab;
     } else if (this.pinOrder && this.canStartPin(distance)) {
       id = AttackId.Grab; pin = true;
-    } else if (this.canStartBearHug(distance) && !this.canStartWallPin(distance) &&
+    } else if (this.canStartBearHug(distance) &&
       (this.bearHugOrder || this.world.random() < C.BearHugChance)) {
       id = AttackId.Grab; bearHug = true;
     } else if (this.canStartPin(distance)) {
@@ -1097,10 +971,6 @@ export class EnemyBrain implements WallEnemy, GroupMember {
 
   /** 押さえつけを始めてよいか（正面・間合い・クールダウン）。 */
   canStartPin(distance: number): boolean { return (this.canPin || this.pinOrder) && this.canStartFrontGrapple(distance); }
-  /** 壁の近くで押さえつけられるか（ベアハッグ抽選から壁の機会を守る）。 */
-  canStartWallPin(distance: number): boolean {
-    return this.canStartPin(distance) && !!this.target && this.wallQuery?.find(this.target.position) != null;
-  }
   /** ベアハッグを始めてよいか（全員使える）。 */
   canStartBearHug(distance: number): boolean { return this.canStartFrontGrapple(distance); }
 
@@ -1683,13 +1553,8 @@ export class EnemyBrain implements WallEnemy, GroupMember {
     return { ok: true, distance };
   }
 
-  /** 押さえつけが当たったとき。壁の近くなら壁押さえつけへ。 */
+  /** 押さえつけが当たったとき。 */
   protected tryPin(): boolean {
-    const player = this.player, target = this.target;
-    let site: WallPinSite | null = null;
-    if (player && target && !this.wristPullPending && !this.world.noWallPin) site = this.wallQuery?.find(target.position) ?? null;
-    if (site) return this.tryWallPin(site);
-
     const r = this.tryBeginFrontGrapple(GrappleKind.Pin, this.wristPullPending);
     if (!r.ok) return false;
     this.clearGrappleState();
@@ -1697,41 +1562,6 @@ export class EnemyBrain implements WallEnemy, GroupMember {
     this.pinKneesLeft = Math.max(1, C.PinKneeCount);
     this.pinNextKneeAt = this.now + C.FrontGrappleEscapeSeconds;
     this.world.log?.(`[Pin] begin ${this.name} dist=${r.distance.toFixed(2)} knees=${this.pinKneesLeft}`);
-    return true;
-  }
-
-  /** 壁へ押し出して押さえつける（C# の TryWallPin）。 */
-  private tryWallPin(site: WallPinSite): boolean {
-    const grapple = this.player ? this.hold : null;
-    const target = this.target;
-    if (!grapple || grapple.isGrappled || !target) return false;
-
-    // Unity と同じく、彼女のカプセル半径より少し離して髪と上体を壁へ入れない。
-    const playerRadius = 0.46;
-    const captorGap = 0.38;
-    const playerZ = site.faceZ - playerRadius;
-    const captorZ = playerZ - captorGap;
-    const playerSpot = new THREE.Vector3(target.position.x, target.position.y, playerZ);
-    const captorSpot = new THREE.Vector3(target.position.x, this.pos.y, captorZ);
-
-    this.wallFromPos.copy(this.pos);
-    this.wallToPos.copy(captorSpot);
-    this.wallFromYaw = this.yaw;
-    this.wallToYaw = 0; // +Z を向く（壁の方へ）
-
-    this.clearGrappleState();
-    this.isPinning = true;
-    this.isWallPinning = true;
-    this.wallReturn = 0;
-
-    this.world.beginWallPin?.(this, playerSpot, Math.PI, new THREE.Vector3(0, 0, -1), site.faceZ, site);
-    this.lastPinAt = this.now;
-    this.pinOrder = false;
-    this.bearHugOrder = false;
-    this.pinKneesLeft = Math.max(1, C.PinKneeCount);
-    this.pinNextKneeAt = this.now + C.FrontGrappleEscapeSeconds;
-    this.world.log?.(`[WallPin] begin ${this.name} x=${target.position.x.toFixed(2)} ` +
-      `playerZ=${playerZ.toFixed(2)} captorZ=${captorZ.toFixed(2)} wall=${site.name ?? ''}`);
     return true;
   }
 
@@ -1747,7 +1577,7 @@ export class EnemyBrain implements WallEnemy, GroupMember {
     return true;
   }
 
-  // ------------------------------------------------------------------ 掴んだあとの追撃（膝・締め・壁の打撃）
+  // ------------------------------------------------------------------ 掴んだあとの追撃（膝・締め）
   /** ベアハッグの締め付け。HP を少し削る（ダウンは狙わない）。 */
   protected doBearHugSqueeze(): void {
     const grapple = this.hold;
@@ -1778,150 +1608,7 @@ export class EnemyBrain implements WallEnemy, GroupMember {
     this.playSfx('impact', 0.85);
     this.world.log?.(`[Pin] knee ${this.name} left=${this.pinKneesLeft} hp=${this.player.state.hp.toFixed(0)}`);
 
-    if (this.pinKneesLeft === 0 && grapple.captor === this) {
-      if (grapple.isWallPin) grapple.hooks.endWallSplit?.();
-      else this.world.tryPinChain?.(grapple);
-    }
-  }
-
-  /** 二人がかりの腹パン 1 発。 */
-  doWallSplitPunch(scale = 1, zone = PunchZone.Body): void {
-    if (!this.player || this.player.isDead) return;
-    const punch = new AttackData({
-      id: 'wall_split_punch', kind: AttackKind.Light, damage: Math.max(0, C.WallSplitPunchDamage * scale),
-      partDamage: 0, targetPart: BodyPart.Torso, flinch: 4 * scale,
-      startupSeconds: 0, activeSeconds: 0, recoverySeconds: 0,
-    });
-    this.player.lastHitZone = zone;
-    this.player.receiveHit(this.state, punch, { position: { x: this.pos.x, y: this.pos.y, z: this.pos.z }, brain: this },
-      zone === PunchZone.Body ? C.WallSplitPunchBelly * scale : 0);
-    this.playSfx('impact', Mathf.clamp01(0.7 + 0.1 * scale));
-    this.world.log?.(`[WallSplit] punch ${this.name} hp=${this.player.state.hp.toFixed(0)} belly=${this.player.heldBellyDamage.toFixed(0)}`);
-  }
-
-  // ------------------------------------------------------------------ 壁のアシスト（二体目・三人目）
-  /** 二体目として壁押さえつけに加わる。横の持ち場へ移動する。 */
-  beginWallAssist(grapple: PlayerGrapple<any>): void {
-    if (!grapple || !grapple.isWallPin) return;
-    this.wallAssistHold = grapple;
-    this.wallAssistReadyFlag = false;
-    this.wallAssistSide = -1; // 彼女の右側（-X）
-    this.isPinning = false;
-    this.isHolding = false;
-    this.stopFlanking();
-    this.releaseToken();
-    if (this.phase === EnemyPhase.Windup || this.phase === EnemyPhase.Attack) this.cancelWindup();
-    this.world.log?.(`[WallSplit] assist ${this.name} side=${this.wallAssistSide}`);
-  }
-
-  /** 二体がかりを降りる。 */
-  releaseWallAssist(): void {
-    if (!this.wallAssistHold) return;
-    this.wallAssistHold = null;
-    this.wallAssistReadyFlag = false;
-    this.holdFire(0.8);
-    this.world.log?.(`[WallSplit] assist ${this.name} release`);
-  }
-
-  /** アシストが来なかったとき、拘束役の膝蹴りを再開する。 */
-  resumePinKnees(): void {
-    if (!this.isPinning) return;
-    this.pinKneesLeft = Math.max(1, C.PinKneeCount);
-    this.pinNextKneeAt = this.now + 0.25;
-  }
-
-  /** 二人・三人がかりで打つ側が立つ位置と、彼女へ体を開く向き。 */
-  private resolveWallPunchSlot(hold: PlayerGrapple<any>, side: number): { spot: THREE.Vector3; yaw: number } {
-    const her = hold.body.position;
-    const forward = new THREE.Vector3(Math.sin(hold.body.yaw), 0, Math.cos(hold.body.yaw));
-    const kneeWeight = hold.session.splitKick ? 0 : (this.wallQuery?.wallSplitKneeWeight(this) ?? 0);
-    const faceStep = hold.session.splitKick ? 0 : (this.wallQuery?.wallSplitFaceStep(this) ?? 0);
-    const kneeStep = Math.max(kneeWeight, faceStep);
-    // 横は膝のときだけ詰める。顔パンで横へ詰めると、振りかぶった前腕がカメラと彼女の顔の間に横たわり、
-    // 3 人がかりで顔が隠れる（実測: アシストが 524 コマ中 33 コマ隠した）。前へは膝・顔のどちらでも踏み込む。
-    let gap = Mathf.lerp(C.WallSplitStandGap, C.WallSplitKneeGap, kneeWeight);
-    let depth = Mathf.lerp(C.WallSplitStandFront, C.WallSplitKneeFront, kneeStep);
-    const gangSlot = this.wallQuery?.tryGetWallGangSlot(this) ?? null;
-    if (gangSlot) {
-      gap = Mathf.lerp(gangSlot.lateral, C.WallSplitKneeGap, kneeWeight);
-      depth = Mathf.lerp(gangSlot.depth, C.WallSplitKneeFront, kneeStep);
-    }
-    const spot = her.clone().addScaledVector(new THREE.Vector3(1, 0, 0), side * gap).addScaledVector(forward, depth);
-    spot.y = this.pos.y;
-    const look = her.clone().sub(spot);
-    look.y = 0;
-    const yaw = look.lengthSq() > 0.0004
-      ? Math.atan2(look.x, look.z) - side * (15 * Math.PI / 180)
-      : this.yaw;
-    return { spot, yaw };
-  }
-
-  /** アシスト役の毎フレーム（待機 → 歩いて来る → 持ち場へ回り込む）。 */
-  protected updateWallAssist(dt: number): void {
-    const hold = this.wallAssistHold;
-    if (!hold || !hold.isGrappled || !hold.isWallPin) { this.releaseWallAssist(); return; }
-
-    let { spot, yaw } = this.resolveWallPunchSlot(hold, this.wallAssistSide);
-    let speed = Math.max(2.4, this.moveSpeed * this.state.moveSpeedMultiplier);
-    let turnRate = 10;
-
-    const herFront = new THREE.Vector3(Math.sin(hold.body.yaw), 0, Math.cos(hold.body.yaw));
-    const entrant = this.wallQuery?.third !== this;
-    const waiting = entrant && !this.wallQuery?.splitStarted && !this.wallQuery?.isWallEntranceWalking;
-    if (waiting) {
-      spot = hold.body.position.clone()
-        .addScaledVector(RightVec, this.wallAssistSide * WallEntranceWaitLateral)
-        .addScaledVector(herFront, WallEntranceWaitFront);
-      spot.y = this.pos.y;
-      const look = hold.body.position.clone().sub(spot);
-      look.y = 0;
-      if (look.lengthSq() > 0.0004) yaw = Math.atan2(look.x, look.z);
-    } else if (entrant && this.wallQuery?.isWallEntranceCalled && this.wallAssistReadyFlag && (this.wallQuery?.splitWeightR ?? 0) <= 0.001) {
-      spot = hold.body.position.clone()
-        .addScaledVector(RightVec, this.wallAssistSide * WallEntranceGrabLateral)
-        .addScaledVector(herFront, WallEntranceGrabFront);
-      spot.y = this.pos.y;
-      const toHer = hold.body.position.clone().sub(spot);
-      toHer.y = 0;
-      if (toHer.lengthSq() > 0.0004) yaw = Math.atan2(toHer.x, toHer.z);
-      speed = WallEntranceWalkSpeed;
-    } else if (entrant && this.wallQuery?.isWallEntranceCalled && !this.wallAssistReadyFlag) {
-      spot = hold.body.position.clone()
-        .addScaledVector(RightVec, this.wallAssistSide * WallEntranceGrabLateral)
-        .addScaledVector(herFront, WallEntranceGrabFront);
-      spot.y = this.pos.y;
-      const toHer = hold.body.position.clone().sub(spot);
-      toHer.y = 0;
-      if (toHer.lengthSq() > 0.0004) yaw = Math.atan2(toHer.x, toHer.z);
-      speed = WallEntranceWalkSpeed;
-      turnRate = 6;
-      const travel = spot.clone().sub(this.pos);
-      travel.y = 0;
-      if (travel.length() > 0.55) yaw = Math.atan2(travel.x, travel.z);
-    } else if (entrant && this.wallAssistReadyFlag && (this.wallQuery?.splitWeightR ?? 1) < 0.99) {
-      speed = 1.2;
-    }
-
-    this.pos.copy(MoveTowardsVec(this.pos, spot, speed * dt));
-    const d = (yaw - this.yaw) % (Math.PI * 2);
-    const wrapped = d > Math.PI ? d - Math.PI * 2 : d < -Math.PI ? d + Math.PI * 2 : d;
-    this.yaw += wrapped * (1 - Math.exp(-turnRate * dt));
-
-    if (!waiting && !this.wallAssistReadyFlag && this.pos.distanceToSquared(spot) < 0.02) {
-      this.wallAssistReadyFlag = true;
-      this.world.log?.(`[WallSplit] assist ${this.name} ready`);
-    }
-  }
-
-  /** 二人がかり中の拘束役。彼女の左側（+X）へ回り込む。 */
-  protected updateWallSplitCaptor(dt: number, hold: PlayerGrapple<any>): void {
-    const { spot, yaw } = this.resolveWallPunchSlot(hold, 1);
-    let speed = Math.max(hold.session.gangActive || hold.session.splitWeight < 0.99 ? 2.0 : 1.2, this.moveSpeed);
-    if (hold.session.gangActive) speed = Math.max(speed, 2.4);
-    this.pos.copy(MoveTowardsVec(this.pos, spot, speed * dt));
-    const d = (yaw - this.yaw) % (Math.PI * 2);
-    const wrapped = d > Math.PI ? d - Math.PI * 2 : d < -Math.PI ? d + Math.PI * 2 : d;
-    this.yaw += wrapped * (1 - Math.exp(-10 * dt));
+    if (this.pinKneesLeft === 0 && grapple.captor === this) this.world.tryPinChain?.(grapple);
   }
 
   // ------------------------------------------------------------------ 開始・終了の後始末
@@ -2016,12 +1703,6 @@ export class EnemyBrain implements WallEnemy, GroupMember {
   }
 
   protected clearGrappleState(clearAttackState = false, resetKneeTimer = false): void {
-    if (this.isWallPinning) {
-      this.isWallPinning = false;
-      this.wallReturn = WallReturnSeconds;
-      this.wallReturnX = this.pos.x;
-      this.wallReturnZ = this.pos.z;
-    }
     this.evadeActive = false;
     this.evadeTargetOffset = 0;
     this.evadeTargetLateral = 0;
@@ -2049,23 +1730,17 @@ export class EnemyBrain implements WallEnemy, GroupMember {
     return true;
   }
 
-  /** 演出用: 正面の押さえつけ（レーン／壁）を開始させる。 */
-  forceStartPin(wall: boolean): boolean {
+  /** 演出用: 正面の押さえつけを開始させる。 */
+  forceStartPin(): boolean {
     const grapple = this.player ? this.hold : null;
     const target = this.target;
     if (!grapple || grapple.isGrappled || !target) return false;
-    let started: boolean;
-    if (wall) {
-      const site = this.wallQuery?.nearest(target.position) ?? null;
-      started = !!site && this.tryWallPin(site);
-    } else {
-      started = this.tryBeginFrontGrapple(GrappleKind.Pin).ok;
-      if (started) {
-        this.clearGrappleState();
-        this.isPinning = true;
-        this.pinKneesLeft = Math.max(1, C.PinKneeCount);
-        this.pinNextKneeAt = this.now + C.FrontGrappleEscapeSeconds;
-      }
+    const started = this.tryBeginFrontGrapple(GrappleKind.Pin).ok;
+    if (started) {
+      this.clearGrappleState();
+      this.isPinning = true;
+      this.pinKneesLeft = Math.max(1, C.PinKneeCount);
+      this.pinNextKneeAt = this.now + C.FrontGrappleEscapeSeconds;
     }
     if (!started) return false;
     this.currentAttack = AttackId.Grab;
@@ -2180,7 +1855,6 @@ export class EnemyBrain implements WallEnemy, GroupMember {
     this.stopFlanking();
     this.absorbLungeOffset();
     this.hideTelegraph();
-    this.releaseWallAssist();
     this.isHolding = false;
     this.evadeActive = false;
     this.evadeTargetOffset = 0;
@@ -2188,7 +1862,6 @@ export class EnemyBrain implements WallEnemy, GroupMember {
     this.evadeOffset = 0;
     this.evadeLateral = 0;
     this.clearGrappleState(true, true);
-    this.wallReturn = 0;
     this.releaseToken();
     this.phase = EnemyPhase.Chase;
   }
@@ -2222,11 +1895,4 @@ export class EnemyBrain implements WallEnemy, GroupMember {
       b: Mathf.lerp(a.b, b.b, grow),
     });
   }
-}
-
-function lerpYawLocal(a: number, b: number, t: number): number {
-  let d = (b - a) % (Math.PI * 2);
-  if (d > Math.PI) d -= Math.PI * 2;
-  else if (d < -Math.PI) d += Math.PI * 2;
-  return a + d * Mathf.clamp01(t);
 }

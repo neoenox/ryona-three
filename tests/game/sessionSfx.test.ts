@@ -36,7 +36,7 @@ describe('GameSession の効果音の出口', () => {
     ]);
   });
 
-  it('敵の掴み中の打撃音（ベアハッグ締め・膝・二人がかり）が位置つきで鳴る', () => {
+  it('敵の掴み中の打撃音（ベアハッグ締め・膝）が位置つきで鳴る', () => {
     const { calls, session } = harness();
     calls.length = 0;
     session.enemies[0].sfx?.('impact', 0.85);

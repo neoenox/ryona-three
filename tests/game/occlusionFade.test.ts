@@ -15,7 +15,7 @@ function input(self: THREE.Vector3, o: Partial<OcclusionInput> = {}): OcclusionI
       return v(0.5 + l.x / (l.z * t * (16 / 9)) / 2, 0.5 + l.y / (l.z * t) / 2, l.z);
     },
     screenWidth: 1920, screenHeight: 1080,
-    inMountShot: false, wallShot: false, splitShot: false, isWallCaptor: false, wallCaptorPosition: null, heldParticipant: false,
+    inMountShot: false, heldParticipant: false,
     ...o,
   };
 }
@@ -83,13 +83,6 @@ describe('OcclusionFade 判定', () => {
     expect(f.isOccluding(i)).toBe(false);
   });
 
-  it('壁ショットの手前判定: 拘束役と彼女の中点よりカメラ側にいれば true', () => {
-    const f = new OcclusionFade();
-    const base = { wallShot: true, wallCaptorPosition: v(0, 0, 1) };
-    expect(f.inFrontOfWallShot(input(v(0, 0, -1), base))).toBe(true);   // 中点 z=0.5, 差 -1.5 < 0.45
-    expect(f.inFrontOfWallShot(input(v(0, 0, 3), base))).toBe(false);
-    expect(f.inFrontOfWallShot(input(v(0, 0, -1), { wallShot: true }))).toBe(false);
-  });
 });
 
 describe('OcclusionFade update / apply', () => {
@@ -116,28 +109,15 @@ describe('OcclusionFade update / apply', () => {
     expect(log.restored).toBe(1);
   });
 
-  it('拘束役・殴打役（heldParticipant）と壁拘束中・馬乗りは近接フェードの対象外', () => {
-    for (const o of [{ heldParticipant: true }, { wallShot: true, isWallCaptor: true }, { inMountShot: true }]) {
+  it('拘束役・殴打役（heldParticipant）と馬乗りは近接フェードの対象外', () => {
+    for (const o of [{ heldParticipant: true }, { inMountShot: true }]) {
       const f = new OcclusionFade();
       f.update(0.05, input(v(0, 0, -2), o));
       expect(f.currentAlpha).toBe(1);
     }
   });
 
-  it('壁ショットで手前に居る敵は即座に消える（alpha 0 → forceOff）', () => {
-    const f = new OcclusionFade();
-    const { r, log } = fakeRenderer(true);
-    f.setRenderers([r]);
-    f.update(0.016, input(v(0, 0, -1), { wallShot: true, wallCaptorPosition: v(0, 0, 1) }));
-    expect(f.currentAlpha).toBe(0);
-    expect(log.forceOff).toBe(true);
-  });
 
-  it('二人がかりの正面ショットの拘束役側（splitShot）は消さない', () => {
-    const f = new OcclusionFade();
-    f.update(0.016, input(v(0, 0, -1), { wallShot: true, splitShot: true, wallCaptorPosition: v(0, 0, 1) }));
-    expect(f.currentAlpha).toBe(1);
-  });
 
   it('馬乗りの攻撃役は即座に 1 のまま、fadeSeconds 0 なら即時に minAlpha', () => {
     const f = new OcclusionFade();

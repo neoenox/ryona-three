@@ -103,12 +103,6 @@ describe('掴まれる（Hold）', () => {
     expect(pin.body.faced!.z).toBeLessThan(0); // 相手（原点）の方を向く
   });
 
-  test('壁押さえつけは「相手の前」へ引き寄せない（位置は壁の段階が決める）', () => {
-    const { g, captor, body } = setup();
-    g.session.isWall = true;
-    g.begin(captor, GrappleKind.Pin);
-    expect(body.position.z).toBeCloseTo(1.4, 9);
-  });
 
   test('掴まれると移動が止まる', () => {
     const { g, captor, stats } = setup();
@@ -250,7 +244,7 @@ describe('膝蹴り（押さえつけ）', () => {
     expect(g.kneePulse).toBe(0);
   });
 
-  test('膝の合間は腹を晒す（kneeResetLift）。5 発食らい切ると脱力する（kneeExhaustion）。壁では出ない', () => {
+  test('膝の合間は腹を晒す（kneeResetLift）。5 発食らい切ると脱力する（kneeExhaustion）', () => {
     const { g, captor } = setup();
     g.begin(captor, GrappleKind.Pin);
     g.kickKnee();
@@ -262,8 +256,6 @@ describe('膝蹴り（押さえつけ）', () => {
     expect(g.kneeCount).toBe(C.PinKneeCount);
     expect(g.kneeExhaustion).toBeGreaterThan(0);
     expect(g.kneeResetLift).toBe(0);
-    g.session.isWall = true;
-    expect(g.kneeExhaustion).toBe(0);
   });
 });
 
@@ -332,63 +324,5 @@ describe('ベアハッグ', () => {
     g.begin(captor, GrappleKind.Pin);
     g.squeeze();
     expect(g.hugStageNow).toBe(HugStage.Rest);
-  });
-});
-
-describe('壁の見た目の重み', () => {
-  test('壁押さえつけの重みは Slam 以降で上がり、抜けるのは 0.25 秒。手首の貼り付きは Held で 0.40 秒', () => {
-    const { g, captor } = setup();
-    g.session.isWall = true;
-    g.begin(captor, GrappleKind.Pin);
-    g.session.setStage(4); // Slam
-    run(g, 0.3);
-    expect(g.wallPinWeight).toBe(1);
-    expect(g.wallAdhereWeight).toBe(0);
-    g.session.setStage(8); // Held
-    run(g, 0.41);
-    expect(g.wallAdhereWeight).toBe(1);
-    g.session.clearWall();
-    g.release();
-    run(g, 0.26);
-    expect(g.wallPinWeight).toBe(0);
-    run(g, 0.15);
-    expect(g.wallAdhereWeight).toBe(0);
-  });
-
-  test('壁の移動中・投げ捨ては、壁側の進行（hooks）が走り、時間切れの判定は走らない', () => {
-    const { g, captor } = setup();
-    g.session.isWall = true;
-    g.begin(captor, GrappleKind.Pin);
-    g.session.setStage(3); // Throw
-    let transitions = 0;
-    g.hooks.tickWallTransition = () => { transitions++; };
-    run(g, 0.1);
-    expect(transitions).toBeGreaterThan(0);
-    expect(g.isStruggleSuppressed).toBe(true); // Throw〜Lean はもがけない
-    g.session.setStage(9); // TossWindup（投げ捨て）
-    let tosses = 0;
-    g.hooks.tickWallToss = () => { tosses++; };
-    run(g, 0.1);
-    expect(tosses).toBeGreaterThan(0);
-  });
-
-  test('壁の段階が Held のまま時間切れになったら、投げ捨てへ（解放しない）。壁の段階進行が動いている間は時間切れにならない', () => {
-    const a = setup();
-    a.g.session.isWall = true;
-    a.g.begin(a.captor, GrappleKind.Pin);
-    a.g.session.setStage(8);
-    let tossed = 0;
-    a.g.hooks.beginWallToss = () => { tossed++; };
-    a.g.fail();
-    expect(tossed).toBe(1);
-    expect(a.g.isGrappled).toBe(true);
-
-    const b = setup();
-    b.g.session.isWall = true;
-    b.g.session.wallSequenceActive = true;
-    b.g.begin(b.captor, GrappleKind.Pin);
-    b.g.session.setStage(8);
-    run(b.g, C.GrappleLimitSeconds + 1);
-    expect(b.g.isGrappled).toBe(true);
   });
 });

@@ -50,10 +50,6 @@ class GrappleStub implements GrappleView {
   isHandingOff = false;
   kind = GrappleKind.Back;
   pushPulse = 0;
-  wallPinWeight = 0;
-  isWallTransition = false;
-  wallSplitWeight = 0;
-  wallGangWeight = 0;
   captor: unknown | null = null;
   strugglePulse = 0;
 }

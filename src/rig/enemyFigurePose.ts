@@ -1,10 +1,9 @@
 // EnemyFigure.Step.cs（基本姿勢・歩行・適用）と EnemyFigure.AttackPose.cs（振りかぶり・振り切り・足の軌道）の移植。
 // この段ではフェーズ別の基本姿勢（Chase/Strafe/Windup/Attack/Recover/Stagger/Dead）と、補間・接地・倒れの床合わせまで。
-// 拘束（BuildHeldPose）・壁・タッグ・引き起こし・受け止めは次の段で足す。式・定数は C# を逐語で写す。
+// 拘束（BuildHeldPose）・タッグ・引き起こし・受け止めは次の段で足す。式・定数は C# を逐語で写す。
 import * as THREE from 'three';
 import { Mathf } from '../unity/math';
 import { AttackId, EnemyPhase } from '../game/enemyBrain';
-import { WallStage } from '../game/grappleSession';
 import type { EnemyJoints } from './enemyFigure';
 import { figureDimensions } from './enemyFigure';
 
@@ -439,7 +438,7 @@ const setEuler = (o: THREE.Object3D, x: number, y: number, z: number) => {
 };
 
 /**
- * 目標姿勢を関節へ流し込む（C# の ApplyPoseTarget の内、拘束・壁・IK を除く部分）。
+ * 目標姿勢を関節へ流し込む（C# の ApplyPoseTarget の内、拘束・IK を除く部分）。
  * 補間は exp(-14*dt)、倒れは死亡時 exp(-4*dt)（C# どおり）。
  */
 export function applyPhasePose(joints: EnemyJoints, pose: PoseTarget, state: EnemyPoseState,

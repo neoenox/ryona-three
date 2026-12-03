@@ -137,10 +137,8 @@ export interface FaceGrapple {
   isHandingOff: boolean;
   kind: GrappleKind;
   isBearHugContact: boolean;
-  isWallPin: boolean;
   frontEscapePoseWeight: number;
   frontEscapeEffort: number;
-  wallEntranceSurprise: number;
   kneeResetLift: number;
 }
 
@@ -539,7 +537,7 @@ export class PlayerFace {
     const wb = sink.hasWorriedBrow;
     let brow = Mathf.lerp(65 + 17 * worry + 6 * effort, 34, brace);
     // 膝の予備動作では眉をはっきり上げる（フレーム間隔で 74 を割らないように）。
-    if (g.kind === GrappleKind.Pin && !g.isWallPin) brow = Math.max(brow, Mathf.lerp(76, 92, worry));
+    if (g.kind === GrappleKind.Pin) brow = Math.max(brow, Mathf.lerp(76, 92, worry));
     let angry: number, sad: number, mouth: number, grit: number, blink: number, squeeze: number;
     let surprised = 0;
 
@@ -558,12 +556,6 @@ export class PlayerFace {
     } else if (this.heldImpact > 0.05) {
       // 汎用打撃の被弾瞬間: 目をぎゅっと閉じ、息が詰まる苦悶で口を大きく開ける。
       brow = 92; angry = 0.88; sad = wb ? 0 : 0.90; mouth = 0.65; grit = 0.85; blink = 1; squeeze = 0.92;
-    } else if (g.isWallPin && this.heldImpact <= 0.05 && g.wallEntranceSurprise > 0.05) {
-      // 二人目に手首を掴まれた瞬間の「えっ？（なにするの？）」。眉を上げ、目を丸くして、口が小さく「え」の形に開く。
-      const shock = Mathf.clamp01(g.wallEntranceSurprise);
-      brow = Math.max(brow, Mathf.lerp(80, 100, shock));
-      angry = 0; sad = wb ? 0 : 0.30 * shock; mouth = Mathf.lerp(0.10, 0.26, shock); grit = 0; blink = 0; squeeze = 0;
-      surprised = 0.85 * shock;
     } else if (dangle >= 0.2) {
       // フィニッシュ前のグロッキー／引き起こし晒し: 半目で意識朦朧、引き起こし時は無防備に薄く目と口が開く。
       const hoist = anim ? anim.finisherHoistWeight : 0;
@@ -610,7 +602,7 @@ export class PlayerFace {
       angry = 0.62 * brace;
       grit = 0.70 * brace;
       blink = agony; squeeze = agony;
-      surprised = g.kind === GrappleKind.Pin && !g.isWallPin ? 0.22 * g.kneeResetLift * (1 - blink) : 0;
+      surprised = g.kind === GrappleKind.Pin ? 0.22 * g.kneeResetLift * (1 - blink) : 0;
     }
 
     // ダメージの直後は、どの表情でも目を閉じたまま（連打の合間に目が開かない）。

@@ -83,7 +83,7 @@ describe('PlayerMotor: 吹き飛ばし', () => {
     near(motor.position.x, -0.35, 0.01);
   });
 
-  test('壁の投げ捨て（1.7m・0.95m）の滞空は重力から決まる約 0.59 秒（Unity の ThrowFlightSeconds 0.62 は着地音の待ちで、少し長め）', () => {
+  test('放物線の滞空は重力から決まる（1.7m・0.95m で約 0.59 秒）', () => {
     const { motor } = make();
     motor.launchBack(1.7, 0.95, { x: 1, y: 0, z: 0 });
     let t = 0;

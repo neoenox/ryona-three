@@ -1,5 +1,5 @@
 // ArenaPlanTests / EnemyRoleRulesTests / PinOwnerRulesTests / PinballRulesTests /
-// WallGangTempoTests / WristLockRulesTests（Unity 版 EditMode）の移植。
+// WristLockRulesTests（Unity 版 EditMode）の移植。
 import { describe, expect, test } from 'vitest';
 import {
   ArenaPlan, CombatConstants as C, EnemyRole, EnemyRoleRules, PinballRules, PinballTiming,
@@ -119,57 +119,6 @@ describe('PinballRulesTests', () => {
   });
 });
 
-describe('WallGangTempoTests', () => {
-  // 以前は 15 発すべて同じ間隔（0.50 秒固定）だった。序盤は速く軽く、中盤で標準、締めは溜めて重く。
-  const Last = C.WallGangStrikes - 1;
-
-  test('段階は序盤と中盤と締めの3つに分かれる', () => {
-    expect(C.wallGangStage(0), '1 発目は序盤').toBe(0);
-    expect(C.wallGangStage(C.WallGangOpeningHits - 1), '序盤の最後').toBe(0);
-    expect(C.wallGangStage(C.WallGangOpeningHits), '序盤の次は中盤').toBe(1);
-    expect(C.wallGangStage(Last - 1), '最後の 1 発の前までが中盤').toBe(1);
-    expect(C.wallGangStage(Last), '最後の 1 発が締め').toBe(2);
-    expect(C.WallGangOpeningHits, '序盤が短すぎる').toBeGreaterThanOrEqual(3);
-    expect(C.WallGangOpeningHits, '序盤だけで全部を占めている').toBeLessThan(C.WallGangStrikes);
-  });
-
-  test('振りかぶりは締めへ向けて溜まる', () => {
-    expect(C.wallGangWindup(0), '締めの振りかぶりが序盤より短い').toBeLessThan(C.wallGangWindup(Last));
-    expect(C.wallGangWindup(0)).toBeLessThanOrEqual(C.wallGangWindup(C.WallGangOpeningHits));
-    expect(C.wallGangWindup(C.WallGangOpeningHits)).toBeLessThanOrEqual(C.wallGangWindup(Last));
-  });
-
-  test('間隔は締めへ向けて伸びる', () => {
-    expect(C.wallGangInterval(0), '締めの間隔が序盤より短い').toBeLessThan(C.wallGangInterval(Last));
-  });
-
-  test('序盤の拳は以前の固定テンポより速い', () => {
-    const before = 0.16 + 0.50; // 以前: 振りかぶり 0.16 + 間隔 0.50
-    const opening = C.wallGangWindup(0) + C.wallGangInterval(0);
-    expect(opening, `序盤が速くなっていない（${opening.toFixed(2)} 秒）`).toBeLessThan(before);
-  });
-
-  test('脚の一撃は拳より長くかかる', () => {
-    for (let i = 0; i < C.WallGangStrikes; i++) {
-      expect(C.wallGangLegWindup(i), `${i + 1} 発目: 脚の振りかぶりが拳以下`).toBeGreaterThan(C.wallGangWindup(i));
-      expect(C.wallGangLegInterval(i), `${i + 1} 発目: 脚の間隔が拳以下`).toBeGreaterThan(C.wallGangInterval(i));
-    }
-  });
-
-  test('締めの脚は以前の脚より重い', () => {
-    const before = 0.45 + 0.85; // 以前の脚: 振りかぶり 0.45 + 間隔 0.85
-    const finisher = C.wallGangLegWindup(Last) + C.wallGangLegInterval(Last);
-    expect(finisher, `締めの脚が以前より軽くなっている（${finisher.toFixed(2)} 秒）`).toBeGreaterThanOrEqual(before);
-  });
-
-  test('威力の倍率は段階ごとに上がる', () => {
-    const opening = C.wallGangImpactScale(0);
-    const build = C.wallGangImpactScale(C.WallGangOpeningHits);
-    const finisher = C.wallGangImpactScale(Last);
-    expect(build, '中盤が序盤より軽い').toBeGreaterThan(opening);
-    expect(finisher, '締めが中盤より軽い').toBeGreaterThan(build);
-  });
-});
 
 describe('WristLockRulesTests', () => {
   test('八回で割れる四秒で切れる', () => {

@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'vitest';
 import { SfxId, SampleRate, ClipPeak } from '../../src/game/feel/proceduralSfx';
 import {
-  newBuffer, fadeEdges, normalize, finish, buildSwing, buildImpact, buildWallSlam,
+  newBuffer, fadeEdges, normalize, finish, buildSwing, buildImpact,
   buildGuard, buildStagger, buildBreak, buildPipe, buildStep, buildBodyDrop,
   buildTell, buildClear, buildAllWaveforms,
 } from '../../src/game/feel/sfxWaveforms';
@@ -45,7 +45,6 @@ describe('各効果音の波形', () => {
   const cases: [string, () => Float32Array, number][] = [
     ['Swing', buildSwing, 0.14],
     ['Impact', buildImpact, 0.16],
-    ['WallSlam', buildWallSlam, 0.44],
     ['Guard', buildGuard, 0.11],
     ['Stagger', buildStagger, 0.22],
     ['Break', buildBreak, 0.25],
@@ -73,9 +72,9 @@ describe('各効果音の波形', () => {
     expect(measure(small).brightness).toBeGreaterThan(measure(heavy).brightness);
   });
 
-  test('BuildAllWaveforms は声以外 12 種を作る', () => {
+  test('BuildAllWaveforms は声以外 11 種を作る', () => {
     const clips = buildAllWaveforms();
-    expect(clips.size).toBe(12);
+    expect(clips.size).toBe(11);
     expect(clips.has(SfxId.Swing)).toBe(true);
     expect(clips.has(SfxId.TellHeavy)).toBe(true);
     expect(clips.has(SfxId.Clear)).toBe(true);
