@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { Mathf } from '../unity/math';
 import type { EnemyJoints } from './enemyFigure';
-import { solveTwoBone, settleElbowHinge, braceHoldUpperBody } from './holdPoseIk';
+import { solveTwoBone, settleElbowHinge, braceHoldUpperBody, GripPullback } from './holdPoseIk';
 
 const clamp01 = Mathf.clamp01;
 const smooth = (t: number) => Mathf.smoothStep(0, 1, t);
@@ -26,16 +26,16 @@ export interface TargetRig {
   forward: THREE.Vector3;
 }
 
-/** 腕を狙いへ向け、重みで元の姿勢へ戻す（各 Pose に共通の処理）。 */
+/** 腕を狙いへ向け、重みで元の姿勢へ戻す（各 Pose に共通の処理）。grip=true の掴む腕は、拳が彼女の手首を包む位置へ狙いを手前へ引く。 */
 function aimArm(joints: EnemyJoints, left: boolean, goal: THREE.Vector3,
-  pole: THREE.Vector3, bendAxis: THREE.Vector3, weight: number): void {
+  pole: THREE.Vector3, bendAxis: THREE.Vector3, weight: number, grip = false): void {
   if (weight <= 0) return;
   const upper = left ? joints.shoulderL : joints.shoulderR;
   const elbow = left ? joints.elbowL : joints.elbowR;
   const wrist = left ? joints.wristL : joints.wristR;
   const prevUpper = upper.quaternion.clone();
   const prevElbow = elbow.quaternion.clone();
-  solveTwoBone(upper, elbow, wrist, goal, pole, bendAxis);
+  solveTwoBone(upper, elbow, wrist, goal, pole, bendAxis, grip ? GripPullback : 0);
   settleElbowHinge(upper, elbow, wrist);
   // three.js の slerpQuaternions は先に自分を qa で上書きするので、qb に自分自身（upper.quaternion）を渡すと結果が常に qa（元の姿勢）になる。
   // 狙った回転は先に複製してから渡す（以前は上腕の IK の結果が捨てられ、壁の腕が狙いへ向かなかった）。
@@ -175,7 +175,7 @@ function solveArmStaged(joints: EnemyJoints, left: boolean, goal: THREE.Vector3,
     .addScaledVector(vup, Mathf.lerp(-0.40, 0.55, lift))
     .addScaledVector(outward, Mathf.lerp(0.45, 0.30, press))
     .addScaledVector(vup, -0.18 * press);
-  aimArm(joints, left, goal, pole, bodyRight, weight);
+  aimArm(joints, left, goal, pole, bodyRight, weight, true);
 }
 
 /** 彼女の手首を、敵の手首が届いた位置へ寄せる（接触を保つ）。 */
@@ -211,7 +211,7 @@ export function solveWallAssist(joints: EnemyJoints, rig: TargetRig, hold: {
       const outward = bodyRight.clone().negate();
       const pole = upper.getWorldPosition(new THREE.Vector3()).addScaledVector(outward, 0.55)
         .addScaledVector(vup, -0.30);
-      aimArm(joints, true, grip, pole, bodyRight, Math.max(split, gripWeight * 0.9) * (1 - gang));
+      aimArm(joints, true, grip, pole, bodyRight, Math.max(split, gripWeight * 0.9) * (1 - gang), true);
     }
     if (gang > 0.001) wallSplitGuard(joints, true, herPos, front, side, gang, bodyRight);
   } else {

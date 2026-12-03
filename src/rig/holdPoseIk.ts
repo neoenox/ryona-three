@@ -24,14 +24,29 @@ export function setWorldRotation(node: THREE.Object3D, world: THREE.Quaternion):
   node.quaternion.copy(parentQ.invert().multiply(world));
 }
 
+/**
+ * 掴む動作で、腕 IK の狙いを手前へずらす距離（m）。敵の手首関節から拳の中心までは約 0.078m（handLen + h*0.005、h=1.75）ある。
+ * 狙いを彼女の手首にすると敵の手首関節がそこへ着き、拳はさらに 0.078m 先へ出るので、彼女の手全体が拳の中に埋まって見えた。
+ * このぶん狙いを手前へ引くと、拳の中心が彼女の手首へ乗り「握っている」形になる。パンチには使わない（当てる拳は届いてよい）。
+ */
+export const GripPullback = 0.055;
+
 /** 腕・脚の 2 骨 IK（C# の ProceduralRig.SolveTwoBone 相当）。肘/膝の曲がる面を pole で決める。 */
 export function solveTwoBone(upper: THREE.Object3D, lower: THREE.Object3D, end: THREE.Object3D,
-  goal: THREE.Vector3, pole: THREE.Vector3, bendAxis: THREE.Vector3): void {
+  goal: THREE.Vector3, pole: THREE.Vector3, bendAxis: THREE.Vector3, gripPullback = 0): void {
   upper.updateWorldMatrix(true, true);
   const origin = upper.getWorldPosition(new THREE.Vector3());
   const upperLen = lower.position.length();
   const lowerLen = end.position.length();
   if (upperLen < 1e-6 || lowerLen < 1e-6) return;
+
+  if (gripPullback > 0) {
+    const len0 = goal.distanceTo(origin);
+    if (len0 > 1e-6) {
+      const pull = Math.min(gripPullback, len0 * 0.5);
+      goal = goal.clone().addScaledVector(goal.clone().sub(origin).normalize(), -pull);
+    }
+  }
 
   const to = goal.clone().sub(origin);
   const max = upperLen + lowerLen - 0.001;
@@ -114,7 +129,7 @@ export function solveAnkleHold(joints: EnemyJoints, targetFoot: THREE.Vector3, t
     const outward = rootRight.clone().multiplyScalar(isLeft ? -1 : 1);
     const pole = upper.getWorldPosition(new THREE.Vector3()).addScaledVector(outward, 0.35)
       .add(new THREE.Vector3(0, -0.40, 0));
-    solveTwoBone(upper, elbow, wrist, goal, pole, rootRight);
+    solveTwoBone(upper, elbow, wrist, goal, pole, rootRight, GripPullback);
     settleElbowHinge(upper, elbow, wrist);
   };
   solve(left, grip);
