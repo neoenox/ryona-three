@@ -253,7 +253,16 @@ session.enemyFist = (brain, left) => {
 const moveToward = (a: number, b: number, d: number) => (Math.abs(b - a) <= d ? b : a + Math.sign(b - a) * d);
 
 // ---------------------------------------------------------------- 彼女の姿勢が読む拘束の状態（GrappleView）
-const grappleView = session.grapple;
+// 姿勢側が読む受け止めの状態は PlayerGrapple ではなく拘束役（EnemyBrain）にあるので、ここで束ねる。
+const grappleView = new Proxy(session.grapple, {
+  get(target, key, receiver) {
+    if (key === 'captorCatch') {
+      const c = session.grapple.captor as unknown as { isCatching: boolean; catchImpact: number } | null;
+      return c ? { isCatching: c.isCatching, catchImpact: c.catchImpact } : null;
+    }
+    return Reflect.get(target, key, receiver);
+  },
+});
 
 // ---------------------------------------------------------------- 彼女の姿勢が読む馬乗りの状態（MountView）
 /** ゲームの座標 → 姿勢コード（UTransform と同じ Unity 空間。x 反転）。 */
