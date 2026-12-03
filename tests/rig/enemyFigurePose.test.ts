@@ -67,12 +67,12 @@ describe('フェーズ別の基本姿勢', () => {
     const pose = neutralPose(1.75);
     buildPhasePose(pose, input({ phase: EnemyPhase.Chase, time: 0 }), motion);
     expect(pose.LegsExact).toBe(true);
-    // 拳を構える分（C# の -20 / 30 / -13 / 24）
-    expect(pose.ArmRPitch).toBeCloseTo(-20, 0);
-    // 腕振りの分（肘 24 + 14）と構えの分（+30）が重なる
-    expect(pose.ElbowR).toBeCloseTo(68, 0);
-    expect(pose.ArmLPitch).toBeCloseTo(-13, 0);
-    expect(pose.ElbowL).toBeCloseTo(62, 0);
+    // 拳を構える分（肘を曲げて腰の前に手を保つ。水平に突き出すとゾンビに見える）
+    expect(pose.ArmRPitch).toBeCloseTo(-8, 0);
+    // 腕振りの分（肘 24 + 14）と構えの分（+46）が重なる
+    expect(pose.ElbowR).toBeCloseTo(84, 0);
+    expect(pose.ArmLPitch).toBeCloseTo(-5, 0);
+    expect(pose.ElbowL).toBeCloseTo(74, 0);
     expect(pose.TorsoYaw).toBeGreaterThan(-9);
     expect(pose.TorsoYaw).toBeLessThan(-3); // -6 + 呼吸 ±2.6
     expect(motion.idlePhase).toBeCloseTo(0.5 * 6.283, 6);

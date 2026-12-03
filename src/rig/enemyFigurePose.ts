@@ -242,12 +242,14 @@ export function buildPhasePose(pose: PoseTarget, input: PoseInput, motion: Figur
         pose.KneeL = 0;
         // 警戒の腕上げは間合いの近さに比例させる。遠くで待つ敵まで腕を前へ突き出していると、
         // 常時ゾンビのような姿勢に見える（間合いに入った敵だけが構える）。
+        // 構えは腕を水平に突き出すのではなく、肘を曲げて腰の前に手を保つ程度にする。
+        // 水平に突き出すとゾンビのように見える。
         const menace = input.menace ?? 1;
         const g2 = guard * menace;
-        pose.ArmRPitch += -20 * g2;
-        pose.ElbowR += 30 * g2;
-        pose.ArmLPitch += -13 * g2;
-        pose.ElbowL += 24 * g2;
+        pose.ArmRPitch += -8 * g2;
+        pose.ElbowR += 46 * g2;
+        pose.ArmLPitch += -5 * g2;
+        pose.ElbowL += 36 * g2;
         pose.TorsoPitch += 3 * g2;
         pose.TorsoYaw += -6 * g2;
         if (motion.idlePhase < 0) motion.idlePhase = input.random * 6.283;

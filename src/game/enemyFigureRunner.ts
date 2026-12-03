@@ -72,6 +72,8 @@ export interface FigureRunnerEnv {
   groundHaul?: { readonly attacker: unknown | null; readonly s: HaulState } | null;
   /** タッグ構えの起動引数。 */
   tagPose?: { armL: number; elbowL: number; spreadL: number };
+  /** 彼女の脅威度（0..1、省略時 1）。ダウン中など、襲う必要のない相手に敵は構えを解く。 */
+  herThreat?: number;
   /** 撮影用。true の間は dt=0 で姿勢だけ作る。 */
   frozen?: boolean;
   log?(message: string): void;
@@ -126,7 +128,7 @@ export class EnemyFigureRunner {
     // --- 1) フェーズ別の基本姿勢（Step.cs の BuildPhasePose） ---
     // 警戒姿勢の強さ: 間合い（2m）で 1、4m 以上で 0。遠くの敵は腕を下ろして待つ。
     const distToHer = env.herPos ? brain.pos.distanceTo(env.herPos) : 0;
-    const menace = Mathf.clamp01((4 - distToHer) / 2);
+    const menace = Mathf.clamp01((4 - distToHer) / 2) * (env.herThreat ?? 1);
     const phaseInput: PoseInput = {
       phase: brain.phase, speed: this.motion.speed, height: this.height, dt: dt || 1 / 60,
       windup: brain.windupProgress, attack: brain.currentAttack,

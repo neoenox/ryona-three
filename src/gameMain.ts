@@ -685,7 +685,7 @@ function frame() {
       lUpperArm: wp(playerRig.LUpperArm), rUpperArm: wp(playerRig.RUpperArm), lFoot: wp(playerRig.LFoot),
     } : undefined;
     for (const f of figures) {
-      f.runner.update(f.brain, { herPos: session.body.position, herForward: session.body.forward, time: session.now, random: 0.5, targetRig, wall: session.wall, groundMount: session.mount, groundHaul: session.haul }, dt);
+      f.runner.update(f.brain, { herPos: session.body.position, herForward: session.body.forward, time: session.now, random: 0.5, targetRig, wall: session.wall, groundMount: session.mount, groundHaul: session.haul, herThreat: session.stats.isDown ? 0.1 : 1 }, dt);
     }
     // 敵の体が動いたので、部品の逆行列のキャッシュを捨てる（bodyProxies）。
     proxyVersion++;
