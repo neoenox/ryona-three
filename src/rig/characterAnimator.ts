@@ -1422,8 +1422,11 @@ export class CharacterAnimator implements GrabbedHost {
       pose.LayAngle = 92 * lay;
       pose.LaySide = 5 * lay;
 
-      // 上体は腹を庇って折れ、着地してから脱力する
-      pose.TorsoPitch = Mathf.lerp(12, 2, lay);
+      // 上体は腹を庇って折れ、着地してから脱力する。
+      // 倒れ始めは上体が先に前へ倒れる（膝が抜けても胴が垂直だと「沈む」ように見える）。
+      // 前半で強めに倒し、寝そべるにつれ平躺へ戻す。
+      const tipFwd = Math.sin(Mathf.clamp01(rise / 0.62) * Math.PI) * 24;
+      pose.TorsoPitch = Mathf.lerp(12, 2, lay) + tipFwd;
       pose.TorsoRoll = 4 * lay;
       pose.HeadPitch = Mathf.lerp(10, -2, lay);
       // 顔は横へ逃がす（伏せたまま正面を向くと前髪が顔を覆う）
@@ -1435,6 +1438,14 @@ export class CharacterAnimator implements GrabbedHost {
       pose.LegTuck = 0;
       pose.FootL.add(v3(0, 0, -0.06 * knees));
       pose.FootR.add(v3(0, 0, -0.04 * knees));
+      // 寝そべるにつれ足も前へ引きずる。腰だけが前へ出ると脚が最大伸展になり、
+      // 足首が床へ下りず脛が上を向いて浮く（実測: 膝 y 0.045 に対し足首 y 0.127）。
+      pose.FootL.z += 0.04 * lay;
+      pose.FootR.z += 0.03 * lay;
+      // 足首の目標を床へ下ろす。rest の足首は立ち姿勢の高さ（床+0.1 程度）なので、
+      // そのまま寝かせると足先全体が床から浮いて見える。
+      pose.FootL.y -= 0.06 * lay;
+      pose.FootR.y -= 0.06 * lay;
 
       // 両手が腹へ寄る（腹パンの直後）→ 着地で床へ広がる
       pose.ArmLUpper = lerpV(Stance.ArmLUpper, this.DownArmLUpper, drop);
