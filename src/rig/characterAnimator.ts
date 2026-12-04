@@ -2208,6 +2208,23 @@ export class CharacterAnimator implements GrabbedHost {
       const worldRight = normalized(cross(Vec.up(), M.forward));
       const poleR = lerpV(poleNow, add(add(add(M.position, mul(worldRight, 0.5)), mul(M.forward, 2.0)), mul(Vec.up(), -0.15)), bt);
       R.solveLeg(false, M.transformPoint(pose.FootR), poleR);
+
+      // それでも膝が床を割るときは、足首の目標をその分だけ上げて解き直す（膝を床の上へ戻す）。
+      // 脚を後ろへ伸ばす方法は足首の向きが変わって爪先が床下 24cm まで刺さったので採らない。
+      const kneeFloor = 0.035;
+      const kneeY = (side: boolean) => (side ? R.LLowerLeg! : R.RLowerLeg!).node.getWorldPosition(new THREE.Vector3()).y;
+      const liftFoot = (footP: THREE.Vector3, side: boolean): THREE.Vector3 => {
+        const lift = Math.min(0.16, (kneeFloor - kneeY(side)) * 2.0);
+        return lift > 0.001 ? add(footP, v3(0, lift, 0)) : footP;
+      };
+      if (kneeY(true) < kneeFloor) {
+        pose.FootL = liftFoot(pose.FootL, true);
+        R.solveLeg(true, M.transformPoint(pose.FootL), poleNow);
+      }
+      if (kneeY(false) < kneeFloor) {
+        pose.FootR = liftFoot(pose.FootR, false);
+        R.solveLeg(false, M.transformPoint(pose.FootR), poleR);
+      }
     }
 
     // うつ伏せ系の腕は、体を回した後に**世界の向き**で置き直す。回す前に「上」で組むと、体が起きるにつれて腕が上を向き、バンザイで起き上がる。
@@ -2258,7 +2275,7 @@ export class CharacterAnimator implements GrabbedHost {
     const toeTarget = this._downForward && inDown && pose.LayAngle > 1
       ? (this._state === AnimState.Down
         ? Mathf.clamp01((downRise - 0.58) / 0.28)
-        : Mathf.clamp01(pose.LayAngle / 60))
+        : Mathf.clamp01(pose.LayAngle / 40))
       : 0;
     // 時間で平滑化する。直接 LayAngle に追随すると起き上がりの切り替わりで足先が跳ね上がる。
     this._proneToeBlend = Mathf.moveTowards(this._proneToeBlend, toeTarget, this.deltaTime * 2.5);
