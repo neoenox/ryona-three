@@ -74,9 +74,11 @@ describe('PoseAttack', () => {
     // 当たる直前（打ち込み p = 1）。戻りに入ると Unity の SmoothStep(0.15, 1, u) で p が 0.85 から始まる
     const a = attackAt(l, l.startupSeconds - 0.012);
     const b = attackAt(h, h.startupSeconds - 0.012);
-    expect(a.anim.DebugFootPitchR).toBeGreaterThan(42); // 弱: 44 × p × 威力 1.0
+    // 打ち込みは 1 コマで飛ばさず 3〜4 コマに分散させた（22.9 → 16.9 m/s）。
+    // 命中 12ms 前では p ≈ 0.9 なので、44 × 0.9 = 40 前後になる。
+    expect(a.anim.DebugFootPitchR).toBeGreaterThan(38); // 弱: 44 × p × 威力 1.0
     expect(a.anim.DebugFootPitchR).toBeLessThanOrEqual(44);
-    expect(b.anim.DebugFootPitchR).toBeGreaterThan(52); // 強: 44 × 威力 1.25 = 55
+    expect(b.anim.DebugFootPitchR).toBeGreaterThan(47); // 強: 44 × 威力 1.25 = 55（命中前に p ≈ 0.9）
     expect(b.anim.DebugFootPitchR).toBeLessThanOrEqual(55);
     // 戻りの始まり: p は 1 → 0.85 へ小さく段差を付ける（Unity の式どおり）
     const back = attackAt(l, l.startupSeconds + 0.004);
