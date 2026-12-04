@@ -1414,41 +1414,46 @@ export class CharacterAnimator implements GrabbedHost {
 
     // 前へ崩れる（腹を殴られた）: 膝が抜けて前へ倒れ、うつ伏せになる。
     if (this._downForward) {
-      // 振付: 前方への回転が主役。最初から上体が前へ傾き、回転と一緒に腰が下りる。
-      // 腰の落下を回転より先に終わらせると「深くしゃがんでから倒れる」ズッコケに見えるので、
-      // drop は lay と同じ窓で進め、途中は「傾いた高い体」にする。
-      const drop = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.10, 0.82, rise));
-      // 体が前へ倒れる（0 → 92° でうつ伏せ）
-      const lay = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.04, 0.72, rise));
-      // 受け身（手が床へ向かう）→ 着地で脱力
-      const brace = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.18, 0.70, rise));
-      const settleDown = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.70, 1.0, rise));
+      // ---- ダウンモーション: ゼロからの再設計 ----
+      // 腹を殴られて意識を失った人の崩れ方を3相で振り付ける。
+      //   crumble(0.00-0.38) 腰が砕ける: 膝が折れて腰が落ち、胴は腹を庇うように深く折れる。
+      //   pitch(0.30-0.85)  前へ倒れ込む: 低くなった腰を支点に体が前方へ回転し、手が床へ突き出る。
+      //   rest(0.80-1.00)   脱力する: 脚が伸び、体が平たくなり、顔が横を向く。
+      // 設計の要点: LayAngle（体の回転）は腰が十分に下りてから始める。
+      // 高い位置で回転を始めると一枚板が倒れる「ズッコケ」に見える。
+      const crumble = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.0, 0.38, rise));
+      const pitch = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.30, 0.85, rise));
+      const rest = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.80, 1.0, rise));
+      const lay = pitch; // 終端姿勢の調整は倒れ込みの進行に追従させる
+      const settleDown = rest;
 
       const lieY = 0.115 - R.RestHips.y;
-      pose.HipsOffset.y = Mathf.lerp(0, lieY, drop);
+      // 腰の高さ: crumble で膝立ちの深さ（全体の 62%）まで落ち、pitch で床へ着く。
+      pose.HipsOffset.y = Mathf.lerp(Mathf.lerp(0, lieY * 0.62, crumble), lieY, pitch);
       // うつ伏せでは腰が足より前へ出る（体が前へ伸びる）。仰向けのとき腰が 0.87m 後ろへ回るのと裏返しで、出さないと脚が畳まれる。
-      pose.HipsOffset.z = Mathf.lerp(0, 0.78, lay);
+      pose.HipsOffset.z = Mathf.lerp(0, 0.78, pitch);
 
-      pose.LayAngle = 92 * lay;
-      pose.LaySide = 5 * lay;
+      pose.LayAngle = 92 * pitch;
+      pose.LaySide = 5 * pitch;
 
-      // 上体は腹を庇って折れ、着地してから脱力する。
-      // 倒れ始めは上体が先に前へ倒れる（膝が抜けても胴が垂直だと「沈む」ように見える）。
-      // 前半で強めに倒し、寝そべるにつれ平躺へ戻す。
-      const tipFwd = Math.sin(Mathf.clamp01(rise / 0.5) * Math.PI) * 34;
-      pose.TorsoPitch = Mathf.lerp(12, 2, lay) + tipFwd;
-      pose.TorsoRoll = 4 * lay;
-      pose.HeadPitch = Mathf.lerp(10, 4, lay);
-      // 顔は横へ逃がす（伏せたまま正面を向くと前髪が顔を覆う）
-      // 顔は倒れている間は進行方向（床）を見たまま。着地してから横へ逃がすのが自然。
-      pose.HeadYaw = Mathf.lerp(0, 96, settleDown);
-      pose.HeadRoll = Mathf.lerp(0, -30, settleDown);
+      // 胴: crumble の間に腹を庇って深く折れる（最大42°）。pitch で体が水平になるにつれ平躺へ戻る。
+      // 胴が垂直のまま落ちると「沈む」に見え、回転だけだと「板」に見える。折れた胴が崩れの主役。
+      const fold = Math.sin(Mathf.clamp01(rise / 0.85) * Math.PI);
+      pose.TorsoPitch = 8 + 34 * fold * (1 - pitch * 0.4);
+      pose.TorsoRoll = 4 * pitch;
+      // 頭は胴に遅れてついてくる。倒れている間は床を見て、着地してから横を向く。
+      pose.HeadPitch = Mathf.lerp(14, 4, pitch);
+      pose.HeadYaw = Mathf.lerp(0, 96, rest);
+      pose.HeadRoll = Mathf.lerp(0, -30, rest);
 
-      // 膝から落ちる。落ちきる前に脚を伸ばして、うつ伏せで真っ直ぐにする。
-      const knees = Math.sin(Mathf.clamp01(rise / 0.72) * Math.PI);
+      // 脚: crumble で足が後ろへ引けて膝立ちになり、pitch で膝が伸びていく。
+      // 実際の崩れでは足は床に残ったままなので、足の目標は大きく動かさない。
       pose.LegTuck = 0;
-      pose.FootL.add(v3(0, 0, -0.06 * knees));
-      pose.FootR.add(v3(0, 0, -0.04 * knees));
+      const footBack = 0.28 * crumble * (1 - pitch) + 0.10 * crumble * pitch;
+      pose.FootL.z -= footBack;
+      pose.FootR.z -= footBack;
+      pose.FootL.y -= 0.05 * crumble;
+      pose.FootR.y -= 0.05 * crumble;
       // 寝そべるにつれ足も前へ引きずる。腰だけが前へ出ると脚が最大伸展になり、
       // 足首が床へ下りず脛が上を向いて浮く（実測: 膝 y 0.045 に対し足首 y 0.127）。
       pose.FootL.z += 0.04 * lay;
@@ -1465,11 +1470,11 @@ export class CharacterAnimator implements GrabbedHost {
       pose.FootR.y -= 0.06 * lay;
 
 
-      // 両手が腹へ寄る（腹パンの直後）→ 着地で床へ広がる
-      pose.ArmLUpper = lerpV(Stance.ArmLUpper, this.DownArmLUpper, drop);
-      pose.ArmLFore = lerpV(Stance.ArmLFore, this.DownArmLFore, drop);
-      pose.ArmRUpper = lerpV(Stance.ArmRUpper, this.DownArmRUpper, drop);
-      pose.ArmRFore = lerpV(Stance.ArmRFore, this.DownArmRFore, drop);
+      // 両手が腹へ寄る（腹パンの直後）→ 着地で床へ広がる。腕は膝が折れると同時に動き始める。
+      pose.ArmLUpper = lerpV(Stance.ArmLUpper, this.DownArmLUpper, crumble);
+      pose.ArmLFore = lerpV(Stance.ArmLFore, this.DownArmLFore, crumble);
+      pose.ArmRUpper = lerpV(Stance.ArmRUpper, this.DownArmRUpper, crumble);
+      pose.ArmRFore = lerpV(Stance.ArmRFore, this.DownArmRFore, crumble);
 
       // 参考のうつ伏せ: 片腕は頭の先へ伸ばし、もう片方は肘を張って手を顔の横へ。
       const spread = settleDown;
