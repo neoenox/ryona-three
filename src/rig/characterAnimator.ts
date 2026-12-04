@@ -1478,8 +1478,8 @@ export class CharacterAnimator implements GrabbedHost {
 
       // 参考のうつ伏せ: 片腕は頭の先へ伸ばし、もう片方は肘を張って手を顔の横へ。
       const spread = settleDown;
-      pose.ArmLUpper = lerpV(pose.ArmLUpper, v3(0.22, 0.95, 0.05), spread); // 左腕は頭の先へ伸ばす
-      pose.ArmLFore = lerpV(pose.ArmLFore, v3(0.10, 0.95, 0.05), spread);
+      pose.ArmLUpper = lerpV(pose.ArmLUpper, v3(0.30, 0.10, -0.10), spread); // 左腕も体の横へ脱力
+      pose.ArmLFore = lerpV(pose.ArmLFore, v3(0.55, 0.30, -0.05), spread);
       pose.ArmRUpper = lerpV(pose.ArmRUpper, v3(-0.88, 0.30, -0.06), spread); // 右は肘を張る
       pose.ArmRFore = lerpV(pose.ArmRFore, v3(0.62, 0.66, -0.04), spread); // 前腕を内へ、手は顔の横
 
@@ -2274,8 +2274,10 @@ export class CharacterAnimator implements GrabbedHost {
       // うつ伏せ: 左腕は頭の先へ伸ばし、右腕は肘を張って手を顔の横へ
       // 参考のうつ伏せ: 伸展腕も肘は少し曲がり気味で脱力。曲げる腕は肘を外へ張り、
       // 前腕を顔の横へ折り返す（肘が内へ崩れると手が顔から離れて不自然）。
-      upperL = comb([fwd, 0.82], [left, 0.40], [up, -0.10]);
-      foreL = comb([fwd, 0.95], [left, -0.05], [up, -0.04]);
+      // 脱力したうつ伏せの腕は頭の上へ伸びない。肘を少し開いて体の横に落ち、
+      // 手は肩〜顔の高さに転がる程度。左右で少し非対称にする。
+      upperL = comb([fwd, 0.05], [left, 0.88], [up, -0.22]);
+      foreL = comb([fwd, 0.52], [left, 0.30], [up, -0.32]);
       upperR = comb([fwd, 0.15], [left, -0.92], [up, -0.15]);
       foreR = comb([fwd, 0.72], [left, 0.60], [up, -0.26]);
       // 意識を失った倒れ方に受け身は無い。倒れている間は腕は腹を抱えたまま体と一緒に回り、
