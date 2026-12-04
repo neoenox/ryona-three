@@ -2277,9 +2277,9 @@ export class CharacterAnimator implements GrabbedHost {
       // 脱力したうつ伏せの腕は頭の上へ伸びない。肘を少し開いて体の横に落ち、
       // 手は肩〜顔の高さに転がる程度。左右で少し非対称にする。
       upperL = comb([fwd, 0.05], [left, 0.88], [up, -0.22]);
-      foreL = comb([fwd, 0.52], [left, 0.30], [up, -0.32]);
+      foreL = comb([fwd, 0.55], [left, 0.50], [up, -0.32]);
       upperR = comb([fwd, 0.15], [left, -0.92], [up, -0.15]);
-      foreR = comb([fwd, 0.72], [left, 0.60], [up, -0.26]);
+      foreR = comb([fwd, 0.55], [left, -0.30], [up, -0.32]);
       // 意識を失った倒れ方に受け身は無い。倒れている間は腕は腹を抱えたまま体と一緒に回り、
       // 着地してから脱力して最終の形へ広がる。
       const reach = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.78, 1.0, this._stateTime / Math.max(0.05, this._downFallSeconds)));
