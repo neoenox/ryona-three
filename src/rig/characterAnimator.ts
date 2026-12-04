@@ -2278,7 +2278,9 @@ export class CharacterAnimator implements GrabbedHost {
       foreL = comb([fwd, 0.95], [left, -0.05], [up, -0.04]);
       upperR = comb([fwd, 0.15], [left, -0.92], [up, -0.15]);
       foreR = comb([fwd, 0.72], [left, 0.60], [up, -0.26]);
-      const reach = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.22, 0.86, this._stateTime / Math.max(0.05, this._downFallSeconds)));
+      // 意識を失った倒れ方に受け身は無い。倒れている間は腕は腹を抱えたまま体と一緒に回り、
+      // 着地してから脱力して最終の形へ広がる。
+      const reach = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.78, 1.0, this._stateTime / Math.max(0.05, this._downFallSeconds)));
       upperL = slerpV(normalized(sub(R.LLowerArm!.position, R.LUpperArm!.position)), upperL, reach);
       foreL = slerpV(normalized(sub(R.LHand!.position, R.LLowerArm!.position)), foreL, reach);
       upperR = slerpV(normalized(sub(R.RLowerArm!.position, R.RUpperArm!.position)), upperR, reach);
