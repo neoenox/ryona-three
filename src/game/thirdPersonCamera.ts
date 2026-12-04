@@ -39,6 +39,28 @@ export interface CameraFrame {
   look?: { x: number; y: number };
 }
 
+/**
+ * 画角の上端に見切れないために必要な距離。
+ *
+ * カメラは注視点 pivot から direction（注視点 → カメラ）へ距離 d のところにあり、pivot を見ている。
+ * 頭頂 top は、カメラから見て「注視点より along だけカメラ寄り・軸から perp だけ外」にあるので、
+ * 軸からの角度は atan(perp / (d − along))。これが halfFov − margin 以下になる d を返す。
+ * 元の距離のままで収まるなら 0 を返す（呼び側は max で使う）。
+ */
+export function distanceToFitTop(
+  top: THREE.Vector3, pivot: THREE.Vector3, direction: THREE.Vector3, fovDegrees: number, marginDegrees = 2.5,
+): number {
+  const dir = direction.clone().normalize();
+  const v = top.clone().sub(pivot);
+  const along = v.dot(dir);
+  const perp = v.clone().addScaledVector(dir, -along);
+  // 注視点より下にある点は画角の下端側なので、上端の見切れ補正は要らない（カメラの up はほぼワールドの up）。
+  if (perp.y <= 0) return 0;
+  const tanLimit = Math.tan(Math.max(0.05, fovDegrees / 2 - marginDegrees) * Math.PI / 180);
+  const distance = perp.length() / tanLimit + along;
+  return distance > 0 ? distance : 0;
+}
+
 const ClosestShotZoom = 0.85;
 const CinematicExitSeconds = 0.35;
 const DefaultCinematicSharpness = 13;
@@ -80,6 +102,8 @@ export class ThirdPersonCamera {
 
   /** 死亡カメラが引きを押し直している間は true。拘束側の寄りがこれを消さないようにする。 */
   deathFramingActive = false;
+  /** 見切れ補正の対象（拘束役の頭頂）。null なら補正しない。 */
+  private headroomTop: THREE.Vector3 | null = null;
 
   // --- 出力（Unity 空間） ---
   readonly position = new THREE.Vector3();
@@ -252,6 +276,7 @@ export class ThirdPersonCamera {
       this.tickDown(frame.deltaTime);
       this.tickBelt();
       this.applyCinematicShot();
+      this.clampHeadroom(this.cinematicActive ? this.shotTarget : this.smoothPivot);
       this.framed = true;
       return;
     }
@@ -272,6 +297,12 @@ export class ThirdPersonCamera {
     const scaledDistance = Math.max(this.minDistance, this.distance * this._distanceScale * Mathf.lerp(1, this.downDistanceScale, this.downBlend));
 
     let desired = scaledDistance;
+    // 拘束中は拘束役の頭頂が画角の上端に掛かることがある（高い敵 1.85m ＋ Unity の寄り値）。
+    // 掛からない距離までだけ引く。掛からなければ Unity と同じ距離のまま。
+    if (this.headroomTop) {
+      const fit = distanceToFitTop(this.headroomTop, this.smoothPivot, direction, this.world.fov?.get() ?? 40);
+      if (fit > desired) desired = fit;
+    }
     // 敵はカメラの障害物にしない。囲まれると敵の体でカメラが押され、気づくと地面すれすれの真上からの画になってしまう（実測）。
     const nearest = this.world.sphereCast?.(this.smoothPivot, 0.22, direction, scaledDistance) ?? null;
     if (nearest !== null && nearest < scaledDistance) {
@@ -289,6 +320,7 @@ export class ThirdPersonCamera {
     this.rotation = lookRotation(this.smoothPivot.clone().sub(this.position), Vec.up());
 
     this.applyCinematicShot();
+    this.clampHeadroom(this.cinematicActive ? this.shotTarget : this.smoothPivot);
     this.framed = true;
   }
 
@@ -465,6 +497,30 @@ export class ThirdPersonCamera {
 
     this.position.copy(this.smoothPivot).addScaledVector(direction, distance);
     this.rotation = lookRotation(this.smoothPivot.clone().sub(this.position), Vec.up());
+  }
+
+  /**
+   * 画角の上端に拘束役の頭が掛かっていたら、掛からない距離まで後ろへ下げる。
+   * 通常の寄りにもシネマティックショットにも同じように効かせたいので、最終的な位置から測って直す。
+   */
+  private clampHeadroom(target: THREE.Vector3): void {
+    if (!this.headroomTop) return;
+    const dir = this.position.clone().sub(target);
+    const current = dir.length();
+    if (!(current > 0.05)) return;
+    dir.divideScalar(current);
+    const fit = distanceToFitTop(this.headroomTop, target, dir, this.world.fov?.get() ?? 40);
+    if (!(fit > current + 0.01)) return;
+    this.position.copy(target).addScaledVector(dir, fit);
+    this.rotation = lookRotation(target.clone().sub(this.position), Vec.up());
+  }
+
+  /**
+   * 見切れ補正の対象（拘束役の頭頂）。null なら補正しない。
+   * 拘束の種類ごとにカメラを分けず、最後の距離で一度だけ効かせる。
+   */
+  setHeadroomTop(top: THREE.Vector3 | null): void {
+    this.headroomTop = top ? top.clone() : null;
   }
 
   private pivot(): THREE.Vector3 {

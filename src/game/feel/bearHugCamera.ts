@@ -14,6 +14,8 @@
 // ThirdPersonCamera 側の BearHugDistanceScale（1.32）は「引く」係数なので、上の寄りと掛かって
 // 実距離は 5.2 × 0.25 × 1.32 = 1.716m、注視点の高さは 0.86 + 0.30 = 1.16m になる。Unity と同じ。
 // この寄りが無いと 5.2 × 1.32 = 6.864m（4.0 倍遠い）で、二人は画面の高さの 2 割ほどにしか写らない。
+// なお、高い敵（1.85m）だと頭が画角の上端に掛かるので、その分だけ ThirdPersonCamera が引く
+// （thirdPersonCamera.ts の setHeadroomTop / distanceToFitTop）。
 import { Mathf } from '../../unity/math';
 
 /** Unity の BearHugPose.HoldFocus の引数。 */
