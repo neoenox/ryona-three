@@ -27,7 +27,7 @@ describe('PoseHauled', () => {
     expect(p.ArmLUpper.y).toBeCloseTo(-0.70, 5);
     expect(p.ArmRUpper.x).toBeCloseTo(-0.66, 5);
     expect(p.ArmLFore.y).toBeCloseTo(-0.95, 5);
-    expect(p.Grip).toBeCloseTo(0.15, 5);
+    expect(p.Grip).toBeCloseTo(0.55, 5); // 脱力した手はゆるく曲がる。開きっぱなしはマネキンに見えるため変更
   });
 
   test('持ち上がりきると肘が曲がり、手は真っ直ぐ下ろした旧ポーズより体側（腿の前）へ寄る', () => {

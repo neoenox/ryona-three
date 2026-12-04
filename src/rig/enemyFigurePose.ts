@@ -51,7 +51,9 @@ export function walkDutyFor(speed: number): number {
 }
 /** 一歩の振れ幅の半分（C# の WalkReach）。 */
 export function walkReach(speed: number): number {
-  return clamp(0.10 + speed * 0.085, 0.11, 0.31);
+  // 歩幅を大きく。小さい歩幅だと速度に対して歩数が多くなり、ちょこまかと滑っているように見える。
+  // 速度2m/sで歩行周期が人間のジョグ程度（2.3〜2.5歩/秒）に収まる程度に合わせる。
+  return clamp(0.12 + speed * 0.14, 0.13, 0.40);
 }
 
 /** 振りかぶりの値（C# の CockArm / CockElbow / CockYaw / CockPitch）。 */
@@ -92,9 +94,14 @@ export interface PoseTarget {
   ElbowR: number; ElbowL: number;
   WristR: number; WristL: number; TwistR: number; TwistL: number;
   LegRPitch: number; LegLPitch: number;
+  /** 脚の開き（度。正で外へ開く）。立ち・踏み込みで脚が交差して見えるのを防ぐ。右脚は z 正・左脚は z 負が外。 */
+  LegRSpread: number; LegLSpread: number;
   KneeR: number; KneeL: number;
   Fall: number;
   LegsExact: boolean;
+  /** 足首の屈曲（度。正 = 爪先を下げる底屈、負 = 背屈）。歩行の接地/遊脚で足を床に合わせる。 */
+  FootPitchR: number;
+  FootPitchL: number;
   /** C# では PoseTarget の外のフィールド。歩行の足首目標（腰から見たローカル）。 */
   legTargetR?: THREE.Vector3;
   legTargetL?: THREE.Vector3;
@@ -112,8 +119,10 @@ export function neutralPose(height: number): PoseTarget {
     ElbowR: 22, ElbowL: 22,
     WristR: 0, WristL: 0, TwistR: 0, TwistL: 0,
     LegRPitch: 0, LegLPitch: 0,
+    LegRSpread: 6, LegLSpread: 6,
     KneeR: 10, KneeL: 10,
     Fall: 0, LegsExact: false,
+    FootPitchR: 0, FootPitchL: 0,
   };
 }
 
@@ -209,11 +218,30 @@ export function buildPhasePose(pose: PoseTarget, input: PoseInput, motion: Figur
       motion.walkPhase = u;
 
       const bob = lerp(0.008, 0.020, jog);
-      const hipBase = h * lerp(0.455, 0.437, jog) + bob * Math.cos(4 * Math.PI * u);
+      // 歩行中は腰を少し落とす。高いままだと脚が伸びきり、膝の屈伸が出ない。
+      const hipBase = h * lerp(0.452, 0.433, jog) + bob * Math.cos(4 * Math.PI * u);
       pose.HipsY = hipBase + h * 0.030;
-      const liftHeight = lerp(0.10, 0.16, jog);
+      // 足の上げ高さ: 大きいほど遊脚の膝が深く折れる（小さいと脚が棒のまま滑るように見える）。
+      const liftHeight = lerp(0.15, 0.24, jog);
       const R = footPath(u, reachEff, duty, liftHeight);
       const L = footPath(Mathf.repeat(u + 0.5, 1), reachEff, duty, liftHeight);
+
+      // 足首の关节: 接地中は足裏を床に水平に保ち（脛の前傾を打ち消す）、
+      // 遊脚では蹴り出し直後に爪先を下げ、着地前に踵から入るように背屈させる。
+      // 足首が固定だと脛の向きに足が引きずられて爪先立ちの人形に見える。
+      const footPitchFor = (uu: number, sweep: number): number => {
+        void sweep;
+        // 脛の傾きの打ち消しは IK 側で行う。ここでは歩行周期の底屈/背屈だけを返す。
+        if (uu < duty) return 0;
+        const a = (uu - duty) / Math.max(0.01, 1 - duty);
+        // 蹴り出しの底屈は足が持ち上がってから入れる。離地直後に全開だと
+        // 足首が床近くにある間に爪先が下を向き、床へめり込む。
+        const toeOff = 22 * smooth(a / 0.18) * Math.max(0, 1 - a / 0.45);
+        const heelIn = -12 * smooth((a - 0.55) / 0.45);
+        return toeOff + heelIn;
+      };
+      pose.FootPitchR = footPitchFor(u, R.sweep);
+      pose.FootPitchL = footPitchFor(Mathf.repeat(u + 0.5, 1), L.sweep);
 
       pose.HipsX = Math.cos(2 * Math.PI * (u - 0.30)) * h * 0.016 * amp;
       pose.TorsoRoll = -dirX * 4.5 * amp;
@@ -228,9 +256,10 @@ export function buildPhasePose(pose: PoseTarget, input: PoseInput, motion: Figur
       pose.ArmLPitch = s * swing * amp * fwdness;
       pose.ArmRSpread = -8 - s * 6 * amp * latness;
       pose.ArmLSpread = 8 - s * 6 * amp * latness;
-      const elbowBase = lerp(24, 62, jog * fwdness);
-      pose.ElbowR = elbowBase + Math.abs(s) * 14 * (0.35 + 0.65 * fwdness);
-      pose.ElbowL = elbowBase + Math.abs(s) * 14 * (0.35 + 0.65 * fwdness);
+      // 歩行中の肘は軽く曲がる程度。深く曲がっていると腕が常に前へ掲げているように見える。
+      const elbowBase = lerp(14, 42, jog * fwdness);
+      pose.ElbowR = elbowBase + Math.abs(s) * 8 * (0.35 + 0.65 * fwdness);
+      pose.ElbowL = elbowBase + Math.abs(s) * 8 * (0.35 + 0.65 * fwdness);
       pose.TorsoPitch = 5 * amp * (dirY >= 0 ? dirY : dirY * 0.45);
       pose.TorsoYaw = s * lerp(4, 7, jog) * amp;
 
@@ -278,7 +307,7 @@ export function buildPhasePose(pose: PoseTarget, input: PoseInput, motion: Figur
       pose.ArmRSpread = lerp(-8, -21, k);
       pose.ArmLSpread = lerp(8, breakAttack ? 17 : 11, k);
       const creep = clamp((t - pull) / Math.max(0.01, 1 - pull), 0, 1);
-      pose.TorsoYaw = -lerp(0, Cock.Yaw(attack), k) - 3 * creep;
+      pose.TorsoYaw = -lerp(0, Cock.Yaw(attack) * 1.35, k) - 3 * creep;
       pose.TorsoPitch = lerp(4, Cock.Pitch(attack), k);
       pose.HipsY = restY - 0.05 * k;
       pose.HipsZ = -0.035 * k;
@@ -289,11 +318,13 @@ export function buildPhasePose(pose: PoseTarget, input: PoseInput, motion: Figur
         pose.ArmLPitch = lerp(-8, -26, k);
         pose.ElbowL = lerp(22, 70, k);
       }
-      pose.LegRPitch = lerp(0, 8, k);
-      pose.LegLPitch = lerp(0, -10, k);
-      // Windup→Attack→Recover で膝の符号を揃える。正だとすねが前へ出る。
-      pose.KneeR = lerp(0, -24, k);
-      pose.KneeL = lerp(0, -26, k);
+      pose.LegRPitch = lerp(0, 5, k);
+      pose.LegLPitch = lerp(0, -6, k);
+      pose.LegRSpread = lerp(6, 12, k);
+      pose.LegLSpread = lerp(6, 12, k);
+      // 膝は正が自然な屈曲。負だと逆関節気味に絡まって見える。
+      pose.KneeR = lerp(10, 20, k);
+      pose.KneeL = lerp(10, 22, k);
       const release = clamp((t - 0.88) / 0.12, 0, 1);
       if (release > 0) {
         pose.ArmRPitch = lerp(pose.ArmRPitch, Strike.Arm(attack), release);
@@ -321,9 +352,10 @@ export function buildPhasePose(pose: PoseTarget, input: PoseInput, motion: Figur
       pose.HipsZ = Strike.Hips(attack);
       if (breakAttack) { pose.ArmLPitch = -70; pose.ElbowL = 10; }
       else { pose.ArmLPitch = -34; pose.ElbowL = 86; }
-      pose.LegRPitch = -6; pose.LegLPitch = 12;
-      // 攻撃中は踏み込み脚の膝を後ろへ折る（正のままだとすねが前へ出る）。
-      pose.KneeR = -14; pose.KneeL = -12;
+      pose.LegRPitch = 14; pose.LegLPitch = -10;
+      pose.LegRSpread = 14; pose.LegLSpread = 14;
+      // 踏み込みのランジ: 前脚の膝を曲げて体重を乗せる。膝は正が自然な屈曲。
+      pose.KneeR = 24; pose.KneeL = 16;
       break;
     }
     case EnemyPhase.Recover: {
@@ -348,8 +380,9 @@ export function buildPhasePose(pose: PoseTarget, input: PoseInput, motion: Figur
       } else {
         pose.ArmLPitch = lerp(-26, -34, s); pose.ElbowL = lerp(70, 86, s);
       }
-      pose.LegRPitch = lerp(8, -6, s); pose.LegLPitch = lerp(-10, 12, s);
-      pose.KneeR = lerp(-24, -14, s); pose.KneeL = lerp(-26, -12, s);
+      pose.LegRPitch = lerp(5, 14, s); pose.LegLPitch = lerp(-6, -10, s);
+      pose.LegRSpread = lerp(12, 14, s); pose.LegLSpread = lerp(12, 14, s);
+      pose.KneeR = lerp(20, 24, s); pose.KneeL = lerp(22, 16, s);
       break;
     }
     case EnemyPhase.Stagger: {
@@ -415,7 +448,7 @@ export interface EnemyPoseState {
   shoulderROffset: THREE.Vector3; shoulderLOffset: THREE.Vector3;
   elbowRAngle: number; elbowLAngle: number;
   wristRBend: number; wristLBend: number; wristRTwist: number; wristLTwist: number;
-  legRPitch: number; legLPitch: number; kneeRAngle: number; kneeLAngle: number;
+  legRPitch: number; legLPitch: number; legRSpread: number; legLSpread: number; kneeRAngle: number; kneeLAngle: number;
   fallAngle: number;
 }
 
@@ -427,7 +460,7 @@ export function newEnemyPoseState(height = 1.75): EnemyPoseState {
     shoulderROffset: new THREE.Vector3(), shoulderLOffset: new THREE.Vector3(),
     elbowRAngle: 22, elbowLAngle: 22,
     wristRBend: 0, wristLBend: 0, wristRTwist: 0, wristLTwist: 0,
-    legRPitch: 0, legLPitch: 0, kneeRAngle: 10, kneeLAngle: 10,
+    legRPitch: 0, legLPitch: 0, legRSpread: 6, legLSpread: 6, kneeRAngle: 10, kneeLAngle: 10,
     fallAngle: 0,
   };
 }
@@ -466,6 +499,8 @@ export function applyPhasePose(joints: EnemyJoints, pose: PoseTarget, state: Ene
   state.wristLTwist = lerp(state.wristLTwist, pose.TwistL, k2);
   const legK = pose.LegsExact ? 0 : k2;
   state.legRPitch = lerp(state.legRPitch, pose.LegRPitch, legK);
+  state.legRSpread = lerp(state.legRSpread, pose.LegRSpread, legK);
+  state.legLSpread = lerp(state.legLSpread, pose.LegLSpread, legK);
   state.legLPitch = lerp(state.legLPitch, pose.LegLPitch, legK);
   state.kneeRAngle = lerp(state.kneeRAngle, pose.KneeR, legK);
   state.kneeLAngle = lerp(state.kneeLAngle, pose.KneeL, legK);
@@ -488,8 +523,8 @@ export function applyPhasePose(joints: EnemyJoints, pose: PoseTarget, state: Ene
   setEuler(joints.elbowL, -state.elbowLAngle, 0, 0);
   setEuler(joints.wristR, state.wristRBend, state.wristRTwist, 0);
   setEuler(joints.wristL, state.wristLBend, state.wristLTwist, 0);
-  setEuler(joints.hipR, state.legRPitch, 0, 0);
-  setEuler(joints.hipL, state.legLPitch, 0, 0);
+  setEuler(joints.hipR, state.legRPitch, 0, state.legRSpread);
+  setEuler(joints.hipL, state.legLPitch, 0, -state.legLSpread);
   setEuler(joints.kneeR, state.kneeRAngle, 0, 0);
   setEuler(joints.kneeL, state.kneeLAngle, 0, 0);
   setEuler(joints.ankleR, 0, 0, 0);

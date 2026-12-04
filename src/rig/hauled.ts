@@ -40,7 +40,8 @@ export function poseHauled(a: CharacterAnimator, haul: HaulView): PoseValues {
   pose.ArmLFore = lerpV(a.DownArmLFore, hangLFore, limp);
   pose.ArmRUpper = lerpV(a.DownArmRUpper, mirrorX(hangLUpper), limp);
   pose.ArmRFore = lerpV(a.DownArmRFore, mirrorX(hangLFore), limp);
-  pose.Grip = 0.15;
+  // 脱力した手は指がゆるく曲がる。開きっぱなし（0.15）だと硬く開いたマネキンの手に見える。
+  pose.Grip = 0.55;
 
   // 引き上げ途中の足元の引きずり遅れと、立ち上がり直前の膝のふらつき。
   const drag = Math.sin(Math.PI * lift) * 0.08;
