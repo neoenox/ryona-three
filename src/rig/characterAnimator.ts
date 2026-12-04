@@ -1703,13 +1703,13 @@ export class CharacterAnimator implements GrabbedHost {
       pose.LayAngle = Mathf.lerp(92, 54, press);
       pose.LayAngle = Mathf.lerp(pose.LayAngle, 28, knee);
       pose.LayAngle = Mathf.lerp(pose.LayAngle, 0, stand);
-      pose.LaySide = 5 * (1 - press);
+      pose.LaySide = 0;
 
       // 腰: 前へ出たまま（0.78）→ 膝の上（0.30）→ 立ち位置（0）
-      pose.HipsOffset.z = Mathf.lerp(0.78, 0.34, knee);
+      pose.HipsOffset.z = Mathf.lerp(this._downEndHipsZ, 0.34, knee);
       pose.HipsOffset.z = Mathf.lerp(pose.HipsOffset.z, Stance.HipsZ, stand);
 
-      const lieY = 0.115 - R.RestHips.y;
+      const lieY = this._downEndHipsY;
       const kneelY = 0.46 - R.RestHips.y;
       const y = Mathf.lerp(lieY, kneelY, knee);
       pose.HipsOffset.y = Mathf.lerp(y, Stance.HipsY, stand);
@@ -1726,7 +1726,8 @@ export class CharacterAnimator implements GrabbedHost {
       pose.TorsoPitch = Mathf.lerp(2, 24, press);
       pose.TorsoRoll = 4 * (1 - press);
       pose.HeadPitch = Mathf.lerp(-2, -10, press);
-      pose.HeadYaw = Mathf.lerp(52, 18, press);
+      // 開始の向きはダウンの終端（カメラ側の頬）に合わせる。固定値だと切り替わりで顔が跳ねる。
+      pose.HeadYaw = Mathf.lerp(this.cameraYawToMe(92), 18, press);
       pose.HeadRoll = -6 * (1 - press);
 
       // 腕: 頭の横について押す → 立ち上がりで構えへ戻す
@@ -2180,7 +2181,9 @@ export class CharacterAnimator implements GrabbedHost {
     if (Math.abs(pose.LayAngle) > 0.01) R.layBody(pose.LayAngle, pose.LaySide);
 
     // うつ伏せ（前へ崩れる）だけは、体を回した後に脚を解き直す。LayBody は脚の IK より後に来るので、解いた脚ごと回すと脚が宙を向く。
-    if (this._downForward && this._state === AnimState.Down && needLegSolve && pose.LayAngle > 1) {
+    // うつ伏せ系は GetUp も含めて、体を回した後で必ず解き直す。LayAngle で切り替えると、
+    // 起き上がりの途中で解き方が変わって足が跳ぶ（実測 0.69m）。
+    if (this._downForward && inDown && needLegSolve && pose.LayAngle > 1) {
       R.solveLeg(true, M.transformPoint(pose.FootL), poleNow);
       // 右脚は膝を折り曲げるので、ポールを外側へ回す。下向きポールのまま脚を畳むと
       // 膝が床へ埋没する（実測 y -0.178）。横へ折れれば膝は床に乗ったまま脛が畳まれる。
@@ -2195,7 +2198,8 @@ export class CharacterAnimator implements GrabbedHost {
     if (this._downForward && inDown) this.placeProneArms(pose);
 
     // 倒れている間は手を床より下へ行かせない（寝かせた後の実際の高さで見る）。
-    if (this._state === AnimState.Down) {
+    // GetUp も含める。外すと手をついて押し上げる場面で手が床下 22cm まで沈む（実測）。
+    if (inDown) {
       this.keepHandAboveFloor(true);
       this.keepHandAboveFloor(false);
     }
@@ -2311,6 +2315,12 @@ export class CharacterAnimator implements GrabbedHost {
       foreL = comb([fwd, 0.46], [up, -0.88]);
       upperR = comb([fwd, 0.42], [left, -0.50], [up, -0.72]);
       foreR = comb([fwd, 0.46], [up, -0.88]);
+      // 起き上がり始めは伏せていた腕から寄せる。いきなり「手を肩の下へ」に切り替えると手が 1 フレームで 0.48m 飛ぶ（実測）。
+      const enter = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0, 0.18, gu));
+      upperL = slerpV(normalized(sub(R.LLowerArm!.position, R.LUpperArm!.position)), upperL, enter);
+      foreL = slerpV(normalized(sub(R.LHand!.position, R.LLowerArm!.position)), foreL, enter);
+      upperR = slerpV(normalized(sub(R.RLowerArm!.position, R.RUpperArm!.position)), upperR, enter);
+      foreR = slerpV(normalized(sub(R.RHand!.position, R.RLowerArm!.position)), foreR, enter);
     }
 
     if (toStanceArms > 0) {
