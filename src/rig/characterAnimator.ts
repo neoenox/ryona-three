@@ -2301,9 +2301,9 @@ export class CharacterAnimator implements GrabbedHost {
       R.pitchFootWorld(false, crouchToe);
     }
     if (this._proneToeBlend > 0.001) {
-      R.pitchFootWorld(true, 78 * this._proneToeBlend);
+      R.pitchFootWorld(true, 90 * this._proneToeBlend);
       // 右脚は膝を折って脛が床に沿う分、足が上を向きやすい。強めに伸ばして床へ寝かせる。
-      R.pitchFootWorld(false, 80 * this._proneToeBlend);
+      R.pitchFootWorld(false, 90 * this._proneToeBlend);
       // それでもつま先が床を割るとき（起き上がりの途中）は、不足分だけ足首を起こす。
       // 1 度 78/80° で寝かせているので、足りない分だけ足す（1° で約 1.2mm 上がる）。
       if (this._downForward && this._state === AnimState.GetUp) {
