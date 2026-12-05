@@ -1437,7 +1437,8 @@ export class CharacterAnimator implements GrabbedHost {
       // 腰の高さ: 膝が抜けて腰が落ち（尻もちの高さ）、land で床へ着く。
       // 立ったまま回すと板が倒れる画になり、先に落としすぎると宙に浮く。落とすのは回転より少しだけ先。
       // 崩れは「膝立ち」で止める。尻もちの高さまで落とすと、膝が床を突き抜けたまま前へ倒れる。
-      const kneelY = 0.34 - R.RestHips.y; // 膝が抜けて沈んだ腰の高さ
+      // 膝立ちの腰を高めに保つ。低いと脚が畳まれて膝が床を割る（実測 -0.035）。
+      const kneelY = 0.44 - R.RestHips.y; // 膝が抜けて沈んだ腰の高さ
       const lieY = 0.135 - R.RestHips.y;             // 伏せたときの腰（体の厚みの半分）
       pose.HipsOffset.y = Mathf.lerp(Mathf.lerp(0, kneelY, buckle), lieY, land);
       // 前へ伸びる: 膝立ちで少し、伏せて大きく前へ出る。
