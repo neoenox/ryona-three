@@ -162,7 +162,8 @@ export class CharacterAnimator implements GrabbedHost {
   WalkGrip = 0.55;
   /** 状態が切り替わったとき、前の姿勢から寄せる秒数。 */
   IdleBlendSeconds = 0.16;
-  AttackBlendSeconds = 0.06;
+  /** 攻撃状態に入るときの寄せ。短いと振りかぶりから打ち込み位置へ 1 コマで飛ぶ（実測 0.19m）。 */
+  AttackBlendSeconds = 0.07;
   DownBlendSeconds = 0.10;
   /** ガードを出してから構え終わるまで。 */
   GuardBlendSeconds = 0.09;
