@@ -1470,7 +1470,7 @@ export class CharacterAnimator implements GrabbedHost {
       const hipZ = R.RestHips.z + pose.HipsOffset.z;
       // 脚を伸ばすのは land ではなく rise で先に済ませる。land は smoothStep で始まりが遅く、
       // 腰が落ち始めた瞬間（rise 0.74）に extend が 0.37 しか進まず、脚が畳まれて膝が床を割る（実測: 腰-足首 0.47 / 脚長 0.80）。
-      const extend = Mathf.clamp01((rise - 0.52) / 0.12);
+      const extend = Mathf.clamp01((rise - 0.30) / 0.18);
       pose.FootL.z = Mathf.lerp(pose.FootL.z, hipZ - straight, extend);
       pose.FootR.z = Mathf.lerp(pose.FootR.z, hipZ - straight + 0.04, extend);
       // 足首を床の高さへ下ろす（伏せたときのくるぶしは床から 3cm ほど）。

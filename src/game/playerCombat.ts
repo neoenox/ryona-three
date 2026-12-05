@@ -298,7 +298,7 @@ export class PlayerCombat {
       let lunge = attack.lungeDistance;
       if (this.aimDistance > 0.01) lunge = Mathf.clamp(this.aimDistance - this.hitGap, 0, attack.lungeDistance);
       // 踏み込みは打撃の 1 コマあたりの移動を増やさないよう、発生＋持続に分けて運ぶ。
-      this.motor.lunge(lunge, attack.startupSeconds + attack.activeSeconds, attack.id);
+      this.motor.lunge(lunge, attack.startupSeconds + attack.activeSeconds + attack.recoverySeconds * 0.6, attack.id);
     }
 
     this.log(`[Combat] attack ${attack.id} step=${this._comboStep}`);
