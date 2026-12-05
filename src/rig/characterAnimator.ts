@@ -248,6 +248,9 @@ export class CharacterAnimator implements GrabbedHost {
   private _groundRolled = false;
   private _downEndLay = -92;
   private _proneToeBlend = 0;
+  /** 膝が床を割らないようにする足首の持ち上げ量（レート制限つき）。 */
+  private _kneeLiftL = 0;
+  private _kneeLiftR = 0;
   /** 伏せているときの腕の向き（GetUp の開始を滑らかにつなぐ）。 */
   private _proneArms: { lU: THREE.Vector3; lF: THREE.Vector3; rU: THREE.Vector3; rF: THREE.Vector3 } | null = null;
   private _proneFoldBlend = 0;
@@ -1876,7 +1879,9 @@ export class CharacterAnimator implements GrabbedHost {
       power = kind === AttackKind.Heavy ? 1.25 : kind === AttackKind.Break ? 1.45 : 1;
     }
 
-    const cockEnd = Math.max(0.015, startup * 0.40);
+    // 弱攻撃の startup は 100ms。振りかぶりに 40ms 使うと打ち込みが 60ms（3.6 コマ）しか残らず、
+    // 拳が 0.28m/コマで飛ぶ。命中までの時間は変えず、振りかぶりを削って打ち込みへ回す。
+    const cockEnd = Math.max(0.008, Math.min(startup * 0.40, startup - 0.10));
 
     // 手が伸びきる時刻。既定では「当たり判定の瞬間＝腕が伸びきった瞬間」に揃える。溜めと伸びが短すぎると腕が瞬間移動して見えるので、最低 60ms は伸びに使う。
     const strikeEnd = Math.max(startup, cockEnd + 0.060);
@@ -1913,7 +1918,7 @@ export class CharacterAnimator implements GrabbedHost {
       pBody = 0;
     } else if (st < strikeEnd) {
       const x = Mathf.clamp01((st - cockEnd + 0.012) / strikeSpan);
-      pBody = Mathf.smoothStep(0, 1, x);
+      pBody = x;
     } else {
       const u = Mathf.clamp01((st - strikeEnd) / recover);
       pBody = 1 - Mathf.smoothStep(0.15, 1, u);
@@ -2211,20 +2216,25 @@ export class CharacterAnimator implements GrabbedHost {
 
       // それでも膝が床を割るときは、足首の目標をその分だけ上げて解き直す（膝を床の上へ戻す）。
       // 脚を後ろへ伸ばす方法は足首の向きが変わって爪先が床下 24cm まで刺さったので採らない。
+      // 膝が床を割ったら足首を上げて解き直す。上げ幅は前フレームから少しずつ動かし、
+      // しきい値をまたぐ瞬間に足が跳ばないようにする（実測: 即時クランプだと 0.22m/コマ跳んだ）。
       const kneeFloor = 0.035;
-      const kneeY = (side: boolean) => (side ? R.LLowerLeg! : R.RLowerLeg!).node.getWorldPosition(new THREE.Vector3()).y;
-      const liftFoot = (footP: THREE.Vector3, side: boolean): THREE.Vector3 => {
-        const lift = Math.min(0.16, (kneeFloor - kneeY(side)) * 2.0);
-        return lift > 0.001 ? add(footP, v3(0, lift, 0)) : footP;
+      const tmpKnee = new THREE.Vector3();
+      const kneeY = (side: boolean) => (side ? R.LLowerLeg! : R.RLowerLeg!).node.getWorldPosition(tmpKnee).y;
+      const applyLift = (side: boolean, lift: number) => {
+        if (lift <= 0.0005) return;
+        const foot = side ? pose.FootL : pose.FootR;
+        const lifted = add(foot, v3(0, lift, 0));
+        if (side) pose.FootL = lifted; else pose.FootR = lifted;
+        R.solveLeg(side, M.transformPoint(lifted), side ? poleNow : poleR);
       };
-      if (kneeY(true) < kneeFloor) {
-        pose.FootL = liftFoot(pose.FootL, true);
-        R.solveLeg(true, M.transformPoint(pose.FootL), poleNow);
-      }
-      if (kneeY(false) < kneeFloor) {
-        pose.FootR = liftFoot(pose.FootR, false);
-        R.solveLeg(false, M.transformPoint(pose.FootR), poleR);
-      }
+      applyLift(true, this._kneeLiftL);
+      applyLift(false, this._kneeLiftR);
+      const rate = 0.006;
+      const targetL = Math.min(0.12, this._kneeLiftL + Math.max(0, kneeFloor - kneeY(true)));
+      const targetR = Math.min(0.12, this._kneeLiftR + Math.max(0, kneeFloor - kneeY(false)));
+      this._kneeLiftL = Mathf.moveTowards(this._kneeLiftL, targetL, rate);
+      this._kneeLiftR = Mathf.moveTowards(this._kneeLiftR, targetR, rate);
     }
 
     // うつ伏せ系の腕は、体を回した後に**世界の向き**で置き直す。回す前に「上」で組むと、体が起きるにつれて腕が上を向き、バンザイで起き上がる。
@@ -2291,6 +2301,17 @@ export class CharacterAnimator implements GrabbedHost {
       R.pitchFootWorld(true, 78 * this._proneToeBlend);
       // 右脚は膝を折って脛が床に沿う分、足が上を向きやすい。強めに伸ばして床へ寝かせる。
       R.pitchFootWorld(false, 80 * this._proneToeBlend);
+      // それでもつま先が床を割るとき（起き上がりの途中）は、不足分だけ足首を起こす。
+      // 1 度 78/80° で寝かせているので、足りない分だけ足す（1° で約 1.2mm 上がる）。
+      if (this._downForward && this._state === AnimState.GetUp) {
+        const tmpToe = new THREE.Vector3();
+        for (const side of [true, false]) {
+          const toe = side ? R.LToe : R.RToe;
+          if (!toe) continue;
+          const y = toe.node.getWorldPosition(tmpToe).y;
+          if (y < 0.005) R.pitchFootWorld(side, Math.min(30, (0.005 - y) / 0.0012));
+        }
+      }
     }
     R.storeAppliedPose();
   }
