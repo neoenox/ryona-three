@@ -2187,7 +2187,8 @@ export class CharacterAnimator implements GrabbedHost {
     if (this._downForward && inDown && pose.LayAngle > 1) {
       const t = Mathf.clamp01(pose.LayAngle / 92);
       // 下げすぎると、崩れ〜着地の途中で膝が床を突き抜ける（実測 -0.055）。
-      const pronePole = add(sub(M.position, mul(Vec.up(), 1.0)), mul(M.forward, 0.6));
+      // 下向きのポールだと膝立ちで膝が床を割る（実測 -0.045）。前寄りにして膝を前に逃がす。
+      const pronePole = add(sub(M.position, mul(Vec.up(), 0.2)), mul(M.forward, 2.0));
       poleNow = lerpV(pole, pronePole, t);
     }
 
