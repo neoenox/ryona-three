@@ -1468,7 +1468,9 @@ export class CharacterAnimator implements GrabbedHost {
       const drop = Math.max(0, hipY - 0.03);
       const straight = Math.sqrt(Math.max(0.09, legLen * legLen - drop * drop));
       const hipZ = R.RestHips.z + pose.HipsOffset.z;
-      const extend = Math.min(1, land * 3.4);
+      // 脚を伸ばすのは land ではなく rise で先に済ませる。land は smoothStep で始まりが遅く、
+      // 腰が落ち始めた瞬間（rise 0.74）に extend が 0.37 しか進まず、脚が畳まれて膝が床を割る（実測: 腰-足首 0.47 / 脚長 0.80）。
+      const extend = Mathf.clamp01((rise - 0.52) / 0.12);
       pose.FootL.z = Mathf.lerp(pose.FootL.z, hipZ - straight, extend);
       pose.FootR.z = Mathf.lerp(pose.FootR.z, hipZ - straight + 0.04, extend);
       // 足首を床の高さへ下ろす（伏せたときのくるぶしは床から 3cm ほど）。
@@ -1881,7 +1883,7 @@ export class CharacterAnimator implements GrabbedHost {
 
     // 弱攻撃の startup は 100ms。振りかぶりに 40ms 使うと打ち込みが 60ms（3.6 コマ）しか残らず、
     // 拳が 0.28m/コマで飛ぶ。命中までの時間は変えず、振りかぶりを削って打ち込みへ回す。
-    const cockEnd = Math.max(0.008, Math.min(startup * 0.40, startup - 0.10));
+    const cockEnd = Math.max(0.005, Math.min(startup * 0.40, startup - 0.16));
 
     // 手が伸びきる時刻。既定では「当たり判定の瞬間＝腕が伸びきった瞬間」に揃える。溜めと伸びが短すぎると腕が瞬間移動して見えるので、最低 60ms は伸びに使う。
     const strikeEnd = Math.max(startup, cockEnd + 0.060);
