@@ -1883,7 +1883,7 @@ export class CharacterAnimator implements GrabbedHost {
 
     // 弱攻撃の startup は 100ms。振りかぶりに 40ms 使うと打ち込みが 60ms（3.6 コマ）しか残らず、
     // 拳が 0.28m/コマで飛ぶ。命中までの時間は変えず、振りかぶりを削って打ち込みへ回す。
-    const cockEnd = Math.max(0.005, Math.min(startup * 0.40, startup - 0.19));
+    const cockEnd = Math.max(0.005, Math.min(startup * 0.40, startup - 0.28));
 
     // 手が伸びきる時刻。既定では「当たり判定の瞬間＝腕が伸びきった瞬間」に揃える。溜めと伸びが短すぎると腕が瞬間移動して見えるので、最低 60ms は伸びに使う。
     const strikeEnd = Math.max(startup, cockEnd + 0.060);
