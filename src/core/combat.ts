@@ -91,11 +91,12 @@ export class AttackData {
 export const AttackLibrary = {
   light: () => new AttackData({
     id: 'light', kind: AttackKind.Light, damage: 8, partDamage: 6, targetPart: BodyPart.Torso,
-    startupSeconds: 6 / 60, activeSeconds: 4 / 60, recoverySeconds: 10 / 60, lungeDistance: 0.38,
+    // 打撃を 4〜5 コマに分散させるため発生を 2 コマ延ばす（6 → 8）。
+    startupSeconds: 8 / 60, activeSeconds: 4 / 60, recoverySeconds: 10 / 60, lungeDistance: 0.38,
   }),
   heavy: () => new AttackData({
     id: 'heavy', kind: AttackKind.Heavy, damage: 18, partDamage: 14, targetPart: BodyPart.Torso,
-    startupSeconds: 12 / 60, activeSeconds: 5 / 60, recoverySeconds: 18 / 60, lungeDistance: 0.42,
+    startupSeconds: 15 / 60, activeSeconds: 5 / 60, recoverySeconds: 18 / 60, lungeDistance: 0.42,
   }),
   breakAttack: () => new AttackData({
     id: 'break', kind: AttackKind.Break, damage: 14, partDamage: 10, targetPart: BodyPart.Legs,

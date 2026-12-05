@@ -116,16 +116,16 @@ describe('踏み込み（Lunge）', () => {
   test('相手までの距離から hitGap（0.90）を引いた分だけ、攻撃の上限まで踏み込む', () => {
     const h = setup({ enemies: [new Enemy(v3(1.2, 0, 0))] });
     h.press('light');
-    h.step(Math.round(AttackLibrary.light().startupSeconds / DT) + 1);
+    h.step(Math.round(AttackLibrary.light().totalSeconds / DT) + 2);
     // 1.2 − 0.9 = 0.30（弱の上限 0.38 より小さい）
     expect(h.motor!.position.x).toBeCloseTo(0.30, 1);
     const far = setup({ enemies: [new Enemy(v3(2.0, 0, 0))] });
     far.press('light');
-    far.step(Math.round(AttackLibrary.light().startupSeconds / DT) + 1);
+    far.step(Math.round(AttackLibrary.light().totalSeconds / DT) + 2);
     expect(far.motor!.position.x).toBeCloseTo(0.38, 1); // 上限
     const none = setup({ enemies: [] });
     none.press('light');
-    none.step(Math.round(AttackLibrary.light().startupSeconds / DT) + 1);
+    none.step(Math.round(AttackLibrary.light().totalSeconds / DT) + 2);
     expect(none.motor!.position.x).toBeCloseTo(0.38, 1); // 相手がいなければ攻撃ごとの既定
   });
 

@@ -78,6 +78,9 @@ describe('GameSession 結合', () => {
     // 画面の外（-11.6）の敵が 1.1m から殴り続けて、彼女の攻撃が届かない行き詰まりになる（素朴な操作のため）。
     // 敵の拳を届かない位置に置いて、被弾を切り離す。
     s.enemyFist = () => new THREE.Vector3(1e6, 0, 0);
+    // 決定的にする: 乱数と敵の初期位置を固定し、必ず届く間合いから始める。
+    (s as unknown as { random: () => number }).random = () => 0.5;
+    for (const e of s.enemies) e.pos.x = s.motor.position.x + 1.05;
     for (let i = 0; i < 90 * 60 && s.encounter.wave < 2; i++) {
       const target = s.nearestEnemy();
       const dx = target ? target.position.x - s.motor.position.x : 0;
