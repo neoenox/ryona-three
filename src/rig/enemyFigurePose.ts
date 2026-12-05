@@ -177,6 +177,8 @@ export function tickMotion(motion: FigureMotion, position: THREE.Vector3, dt: nu
   motion.lastPosition = position.clone();
   const flat = new THREE.Vector3(delta.x, 0, delta.z);
   const speedBlend = 1 - Math.exp(-15 * dt);
+  // 直前の速さ。動き出した 1 フレーム目は speed が跳ね上がるので、それを見る前に覚えておく。
+  const wasSpeed = motion.speed;
   motion.speed = lerp(motion.speed, flat.length() / Math.max(1e-6, dt), speedBlend);
   motion.walkDist += flat.length();
   if (flat.lengthSq() > 1e-8) {
@@ -186,11 +188,16 @@ export function tickMotion(motion: FigureMotion, position: THREE.Vector3, dt: nu
     const localZ = flat.x * s + flat.z * c;
     const len = Math.hypot(localX, localZ) || 1;
     const wantX = localX / len, wantY = localZ / len;
-    const blend = Mathf.clamp01(1 - Math.exp(-12 * dt));
-    const nx = lerp(motion.walkDirX, wantX, blend);
-    const ny = lerp(motion.walkDirY, wantY, blend);
-    const n = Math.hypot(nx, ny);
-    if (n > 1e-3) { motion.walkDirX = nx / n; motion.walkDirY = ny / n; }
+    // 向きは角度で混ぜる。成分ごとに lerp してから正規化すると、真逆へ歩き出したときに
+    // 単位ベクトルのまま戻ってきてしまい符号が永久に反転しない（後退で接地足が体の 2 倍速で滑る）。
+    // 立ち止まりから動き出したときは瞬時に合わせる。混ぜると向きが定まるまで足が滑るため。
+    const blend = wasSpeed < 0.3 ? 1 : Mathf.clamp01(1 - Math.exp(-12 * dt));
+    const from = Math.atan2(motion.walkDirY, motion.walkDirX);
+    const to = Math.atan2(wantY, wantX);
+    const turn = Math.atan2(Math.sin(to - from), Math.cos(to - from));
+    const ang = from + turn * blend;
+    motion.walkDirX = Math.cos(ang);
+    motion.walkDirY = Math.sin(ang);
   }
 }
 

@@ -231,6 +231,14 @@ session.enemyHead = brain => {
   const f = figures.find(x => x.brain === brain);
   return f ? f.runner.joints.head.getWorldPosition(new THREE.Vector3()) : null;
 };
+// 頭の關節は頭頂より下（1.85m の敵で 1.47m）。身長から頭頂を出して、見切れ判定に使う。
+session.enemyTop = brain => {
+  const f = figures.find(x => x.brain === brain);
+  if (!f) return null;
+  const p = f.runner.joints.head.getWorldPosition(new THREE.Vector3());
+  p.y = Math.max(p.y, f.runner.height);
+  return p;
+};
 session.rigBones = {
   hips: () => (playerRig?.Ready && playerRig.Hips ? playerRig.Hips.node.getWorldPosition(new THREE.Vector3()) : null),
   head: () => (playerRig?.Ready && playerRig.Head ? playerRig.Head.node.getWorldPosition(new THREE.Vector3()) : null),

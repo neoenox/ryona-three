@@ -119,6 +119,27 @@ describe('フェーズ別の基本姿勢', () => {
     expect(a.walkDirY).toBeCloseTo(1, 3);
   });
 
+  test('体の向きと逆へ歩くと進行方向（walkDirY）が反転する', () => {
+    // 向きが反転しないと、後退中に接地足が体と同じ向きへ掃けて 2 倍速で滑る。
+    const motion = newFigureMotion();
+    for (let i = 0; i < 30; i++) tickMotion(motion, v3(0, 0, i * 0.03), 1 / 60, 0);
+    expect(motion.walkDirY).toBeGreaterThan(0.9);
+    for (let i = 30; i < 90; i++) tickMotion(motion, v3(0, 0, 0.9 - (i - 30) * 0.03), 1 / 60, 0);
+    expect(motion.walkDirY).toBeLessThan(-0.9);
+    expect(Math.hypot(motion.walkDirX, motion.walkDirY)).toBeCloseTo(1, 6);
+  });
+
+  test('立ち止まりから逆方向へ動き出した瞬間に進行方向が切り替わる', () => {
+    const motion = newFigureMotion();
+    for (let i = 0; i < 30; i++) tickMotion(motion, v3(0, 0, i * 0.03), 1 / 60, 0);
+    // 立ち止まって speed が落ちるまで待つ
+    for (let i = 0; i < 20; i++) tickMotion(motion, v3(0, 0, 0.87), 1 / 60, 0);
+    expect(motion.speed).toBeLessThan(0.3);
+    // 動き出した 1 フレームで向きが決まる
+    tickMotion(motion, v3(0, 0, 0.84), 1 / 60, 0);
+    expect(motion.walkDirY).toBeLessThan(0);
+  });
+
   test('予備動作: 0.55 秒で引き切り、0.88 から打ち込み始める', () => {
     const motion = newFigureMotion();
     const early = neutralPose(1.75);

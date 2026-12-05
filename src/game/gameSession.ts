@@ -155,6 +155,8 @@ export class GameSession {
   enemyChest: ((brain: EnemyBrain) => THREE.Vector3 | null) | null = null;
   /** 敵の頭の位置（ゲームの座標）。描画側の骨格から渡す（引き起こしのカメラの注視点）。 */
   enemyHead: ((brain: EnemyBrain) => THREE.Vector3 | null) | null = null;
+  /** 敵の頭の一番上（ゲームの座標）。拘束カメラで頭が見切れるか判定する。 */
+  enemyTop: ((brain: EnemyBrain) => THREE.Vector3 | null) | null = null;
   /** 彼女の腰・頭の骨の位置（ゲームの座標）。描画側の骨から渡す。 */
   /** 彼女の被弾姿勢の値（折れ・疲れ・持ち上げ・ぶら下がり・抱え上げ）。描画側の姿勢から渡す。無ければ 0（寄りの微調整だけが無くなる）。 */
   heldPunchPose: (() => HeldPunchPoseValues) | null = null;
@@ -307,7 +309,9 @@ export class GameSession {
 
     // 三人称カメラ（Unity の ThirdPersonCamera）。target は彼女の位置と向き（Unity 空間）。
     const camWorld: CameraWorld = {
-      isDown: () => self.stats.isDown,
+      // 拘束されている間は立ち姿勢へ持ち上げられるので、ダウンの寄り（腰を見る低いカメラ）は使わない。
+      // stats.isDown が残ったまま拘束されると、立っている二人を地面すれすれの画で撮ってしまう。
+      isDown: () => self.stats.isDown && !self.grapple.isGrappled,
       grappleKind: () => self.grapple.isGrappled ? self.grapple.kind : null,
       hipsPosition: () => self.body.position.clone().setY(self.body.position.y + RyonaConfig.instance.Camera.DownPivotHeight),
       project: opts.project,
@@ -620,6 +624,7 @@ export class GameSession {
         this.mountCameraActive = false;
       }
     }
+    this.syncCameraHeadroom();
     this.cameraRig.update(frame);
     return this.hudView;
   }
@@ -717,6 +722,17 @@ export class GameSession {
     const captor = g.captor as unknown as EnemyBrain | null;
     if (!captor || !captor.isBearHugging) return;
     driveBearHugCamera(this.cameraRig, this.body.position.x, this.body.forward.x, g.squeezePulse);
+  }
+
+  /**
+   * 拘束中は、拘束役の頭頂を見切れ補正へ渡す。
+   * 高い敵（1.85m）だと、Unity の寄り値のままだと頭が画角の上端で切れるため。
+   */
+  private syncCameraHeadroom(): void {
+    const g = this.grapple;
+    const captor = g.isGrappled ? (g.captor as unknown as EnemyBrain | null) : null;
+    const top = captor ? this.enemyTop?.(captor) ?? null : null;
+    this.cameraRig.setHeadroomTop(top);
   }
 
   private hudSnapshot(): HudSnapshot {

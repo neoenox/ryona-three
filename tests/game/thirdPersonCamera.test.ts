@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import { GrappleKind } from '../../src/core';
-import { CameraFrame, CameraTarget, CameraWorld, ThirdPersonCamera } from '../../src/game/thirdPersonCamera';
+import { CameraFrame, CameraTarget, CameraWorld, distanceToFitTop, ThirdPersonCamera } from '../../src/game/thirdPersonCamera';
 import { v3 } from '../../src/unity/math';
 
 const DT = 1 / 60;
@@ -16,6 +16,33 @@ function setup(opts: { world?: CameraWorld; x?: number } = {}) {
   };
   return { target, cam, step };
 }
+
+describe('拘束役の頭が見切れない距離（distanceToFitTop）', () => {
+  const pivot = v3(0, 1.16, 0);
+  const dir = v3(0, Math.sin(14 * Math.PI / 180), -Math.cos(14 * Math.PI / 180)); // 注視点 → カメラ
+
+  test('頭頂 1.85m・画角 40°・見切り 2.5° なら約 2.29m まで引く', () => {
+    const d = distanceToFitTop(v3(0, 1.85, 0), pivot, dir, 40);
+    expect(d).toBeCloseTo(2.29, 1);
+    // その距離で、頭頂は画角の上端より内側にいる
+    const v = v3(0, 1.85, 0).sub(pivot);
+    const along = v.dot(dir);
+    const perp = v.clone().addScaledVector(dir, -along).length();
+    const angle = Math.atan2(perp, d - along) * 180 / Math.PI;
+    expect(angle).toBeLessThan(40 / 2 - 2.5 + 0.01);
+  });
+
+  test('頭頂が注視点より低ければ引かない（0）', () => {
+    expect(distanceToFitTop(v3(0, 1.0, 0), pivot, dir, 40)).toBe(0);
+    expect(distanceToFitTop(v3(0, 1.16, 0), pivot, dir, 40)).toBe(0);
+  });
+
+  test('画角が狭いほど、同じ頭頂でもっと引く', () => {
+    const wide = distanceToFitTop(v3(0, 1.85, 0), pivot, dir, 40);
+    const narrow = distanceToFitTop(v3(0, 1.85, 0), pivot, dir, 30);
+    expect(narrow).toBeGreaterThan(wide);
+  });
+});
 
 describe('ベルトカメラ', () => {
   test('構図: 見下ろし 14°・ピボットの高さ 0.86・距離 5.2。彼女を画面の中心から少し先に置き、画面は彼女の少し先を見る', () => {
