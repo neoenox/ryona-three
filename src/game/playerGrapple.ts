@@ -154,6 +154,8 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
   strugglePulse = 0;
   /** 押さえつけ中に入る膝蹴りの 0..1。1 から 0 へ減衰する。 */
   kneePulse = 0;
+  /** 姿勢用に 0→1 を平滑化した膝パルス。判定やカメラは生の kneePulse を使う。 */
+  private kneePulseVisual = 0;
   kneeCount = 0;
   /** ベアハッグの密着度 0..1。 */
   squeezePulse = 0;
@@ -198,14 +200,16 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
 
   /** 膝蹴りと膝蹴りの合間に、押さえ役が彼女の両肩を引き起こして腹を晒させる度合い（0..1）。 */
   get kneeResetLift(): number {
+    const s = this.session;
     return this.isGrappled && this.kind === GrappleKind.Pin && this.kneeCount > 0 && this.kneeCount < C.PinKneeCount
-      ? Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.45, 0.08, this.kneePulse)) : 0;
+      ? Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.45, 0.08, this.kneePulseVisual)) : 0;
   }
   /** 5 発の膝蹴りを食らい切ったあとの脱力・膝崩れ度合い（0..1）。 */
   get kneeExhaustion(): number {
     return this.isGrappled && this.kind === GrappleKind.Pin && this.kneeCount >= C.PinKneeCount
-      ? Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.55, 0.10, this.kneePulse)) : 0;
+      ? Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.55, 0.10, this.kneePulseVisual)) : 0;
   }
+  get visualKneePulse(): number { return this.kneePulseVisual; }
 
   /** いま「密着して締め付けている」瞬間か（ダメージはこの瞬間に入れる）。 */
   get isBearHugContact(): boolean { return this.isGrappled && this.kind === GrappleKind.BearHug && this.hugStage === HugStage.Contact; }
@@ -267,6 +271,7 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
     this.frontEscapeEffort = 0;
     this.frontEffortHold = 0;
     this.kneePulse = 0;
+    this.kneePulseVisual = 0;
     this.kneeCount = 0;
     if (kind === GrappleKind.BearHug) {
       this.hugStage = HugStage.Rest;
@@ -447,6 +452,7 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
   resetForMotionPreview(): void {
     this.release();
     this.kneePulse = 0;
+    this.kneePulseVisual = 0;
     this.kneeCount = 0;
     this.squeezePulse = 0;
     this.pullPulse = 0;
@@ -470,6 +476,14 @@ export class PlayerGrapple<B extends GrappleCaptor = GrappleCaptor> {
       this.kneePulse = 1;
     } else if (this.kneePulse > 0) {
       this.kneePulse = Math.max(0, this.kneePulse - dt * 4);
+    }
+
+    // 膝の命中はパルスを 1 へ瞬時に上げるが、姿勢にそのまま渡すと腰・足・上体が
+    // 1 フレームで跳ねる（実測: frontpin #206 で手 0.27m、足 0.13m）。立ち上がりだけ 0.1 秒で追う。
+    if (this.kneePulse > this.kneePulseVisual) {
+      this.kneePulseVisual = Mathf.moveTowards(this.kneePulseVisual, this.kneePulse, dt / 0.10);
+    } else {
+      this.kneePulseVisual = this.kneePulse;
     }
 
     // 引き渡し中は、移動と同じ時計で押された姿勢を進める。

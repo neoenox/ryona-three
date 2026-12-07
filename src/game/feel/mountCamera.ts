@@ -56,6 +56,9 @@ export const DismountHeadOffset = 0.45;
 /** 降りる段の画へ寄る速さ（1 秒あたり）。顔の寄りから急に切らず、0.4 秒かけて引く。 */
 export const DismountSharpness = 6;
 
+/** 寝返りの画へ寄る速さ。既定の 13 だと 3.7m 離れた画へ 1 フレームで 0.7m 飛ぶ（実測 #23〜#26）。 */
+export const RollShotSharpness = 6;
+
 const UP = new THREE.Vector3(0, 1, 0);
 const total = () => 2 * FaceYaws.length * FaceDistances.length * FaceHeights.length;
 
@@ -144,6 +147,7 @@ export function leanBlocksFace(face: THREE.Vector3, hips: THREE.Vector3, lens: T
 export class MountCamera {
   // --- 状態（C# の End() が消すもの） ---
   private shotOffset = new THREE.Vector3();
+  private rollFlank: THREE.Vector3 | null = null;
   private mountWanted = new THREE.Vector3();
   private holdValid = false;
   private holdPos = new THREE.Vector3();
@@ -194,6 +198,7 @@ export class MountCamera {
     this.mountWanted.set(0, 0, 0);
     this.searchCursor = -1;
     this.mountLockUntil = 0;
+    this.rollFlank = null;
   }
 
   /**
@@ -228,12 +233,18 @@ export class MountCamera {
   /** 仰向けに返されるとき: 腰の脇から斜めに見下ろす（注視点は腰に固定。頭寄りにするとカメラの移動が大きくなる）。 */
   frameProneRoll(axis: THREE.Vector3): void {
     const hips = this.deps.hips();
-    let flank = new THREE.Vector3().crossVectors(UP, axis);
-    // Vector3.back = (0, 0, -1)
-    if (flank.dot(new THREE.Vector3(0, 0, -1)) < 0) flank = flank.negate();
+    // 寝返りのあいだ体軸が少し回るたびに cross(up, axis) の向きを選び直すと、
+    // 左右の符号が反転して 3.7m の飛びになる（実測 mountprone #23〜#26）。最初の脇を保つ。
+    if (!this.rollFlank) {
+      const flank = new THREE.Vector3().crossVectors(UP, axis);
+      if (flank.lengthSq() < 1e-6) flank.set(1, 0, 0);
+      flank.normalize();
+      if (flank.dot(new THREE.Vector3(0, 0, -1)) < 0) flank.negate();
+      this.rollFlank = flank;
+    }
     const target = hips.clone().addScaledVector(axis, 0.09).addScaledVector(UP, 0.32);
-    const position = target.clone().addScaledVector(flank, 1.85).addScaledVector(axis, 0.53).addScaledVector(UP, 1.18);
-    this.deps.camera.requestCinematicShot(position, target);
+    const position = target.clone().addScaledVector(this.rollFlank, 1.85).addScaledVector(axis, 0.53).addScaledVector(UP, 1.18);
+    this.deps.camera.requestCinematicShot(position, target, false, 0, RollShotSharpness);
   }
 
   /**

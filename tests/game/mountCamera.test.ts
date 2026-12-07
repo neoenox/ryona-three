@@ -4,7 +4,7 @@ import { describe, expect, test } from 'vitest';
 import {
   MountCamera, blendShotOffset, fallbackRank, leanBlocksFace, makeProbe,
   FaceDistances, FaceHeights, MountMaxElevation, MountMinLens, MountFaceTarget, MountMinFov, HoldDodgeSharpness,
-  HoldDodgeSpeed, HoldLensMargin,
+  HoldDodgeSpeed, HoldLensMargin, RollShotSharpness,
   type MountCameraDeps,
 } from '../../src/game/feel/mountCamera';
 import { MountBeat } from '../../src/game/feel/groundMount';
@@ -287,6 +287,18 @@ describe('段階ごとの画の使い分け（update）', () => {
     if (flank.dot(v(0, 0, -1)) < 0) flank.negate();
     expect(s.position.distanceTo(target.clone().addScaledVector(flank, 1.85).addScaledVector(axis, 0.53).add(v(0, 1.18, 0)))).toBeLessThan(1e-6);
     expect(s.cut).toBe(false);
+    expect(s.sharpness).toBe(RollShotSharpness);
+  });
+
+  test('寝返りのあいだ体軸が少し回っても、カメラの脇側を反転させない', () => {
+    const t = setup();
+    t.cam.update(MountBeat.Roll, 0.5, 0, false, v(0, 0, 1), 1 / 60);
+    const first = t.shots[0].position;
+    t.shots.length = 0;
+    // cross(up, axis) が z=0 をまたぐと従来は脇が反対側へ飛んだ
+    t.cam.update(MountBeat.Roll, 0.5, 0, false, v(-0.01, 0, 1), 1 / 60);
+    expect(t.shots[0].position.distanceTo(first)).toBeLessThan(0.3);
+    t.cam.reset();
   });
 
   test('Mount は進み 0.72 未満・怯え 0.40 未満では何も要求しない。Idle も何もしない', () => {

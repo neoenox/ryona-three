@@ -274,11 +274,11 @@ export function applyProneMountRoll(host: MountHost, mount: MountView): void {
   // （体が真横を向くと床へ向ける水平の方位が定まらず手が大きく振れる。実測: 0.5 秒で片手が 67cm）。
   const pulledHand = armGoalAboveFloor(pulledShoulder.position,
     Vec.down().multiplyScalar(0.55).addScaledVector(pulledOut, 0.25).addScaledVector(axis, 0.30), 0.28, groundY + 0.05);
-  const pulledPole = pulledShoulder.position.addScaledVector(pulledOut, 0.25).addScaledVector(axis, 0.22).addScaledVector(Vec.down(), 0.08);
+  const pulledPole = pulledShoulder.position.addScaledVector(pulledOut, 0.25).addScaledVector(axis, 0.22).addScaledVector(Vec.up(), 0.08);
 
   const freeHand = armGoalAboveFloor(freeShoulder.position,
     Vec.down().multiplyScalar(0.50).addScaledVector(freeOut, 0.30).addScaledVector(axis, 0.30), 0.40, groundY + 0.05);
-  const freePole = freeShoulder.position.addScaledVector(freeOut, 0.25).addScaledVector(axis, 0.22).addScaledVector(Vec.down(), 0.08);
+  const freePole = freeShoulder.position.addScaledVector(freeOut, 0.25).addScaledVector(axis, 0.22).addScaledVector(Vec.up(), 0.08);
 
   const leftRollHand = pulledLeft ? pulledHand : freeHand;
   const rightRollHand = pulledLeft ? freeHand : pulledHand;

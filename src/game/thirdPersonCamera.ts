@@ -62,7 +62,9 @@ export function distanceToFitTop(
 }
 
 const ClosestShotZoom = 0.85;
-const CinematicExitSeconds = 0.35;
+const CinematicExitSeconds = 0.70;
+/** 見切れ対象の頭頂が大きく飛んだときの 1 フレーム最大移動量。 */
+const HeadroomMaxStep = 0.08;
 const DefaultCinematicSharpness = 13;
 
 export class ThirdPersonCamera {
@@ -277,6 +279,10 @@ export class ThirdPersonCamera {
       this.tickBelt();
       this.applyCinematicShot();
       this.clampHeadroom(this.cinematicActive ? this.shotTarget : this.smoothPivot);
+      if (this.cinematicActive) {
+        this.lastCinematicPosition.copy(this.position);
+        this.lastCinematicRotation.copy(this.rotation);
+      }
       this.framed = true;
       return;
     }
@@ -321,6 +327,10 @@ export class ThirdPersonCamera {
 
     this.applyCinematicShot();
     this.clampHeadroom(this.cinematicActive ? this.shotTarget : this.smoothPivot);
+    if (this.cinematicActive) {
+      this.lastCinematicPosition.copy(this.position);
+      this.lastCinematicRotation.copy(this.rotation);
+    }
     this.framed = true;
   }
 
@@ -505,6 +515,9 @@ export class ThirdPersonCamera {
    */
   private clampHeadroom(target: THREE.Vector3): void {
     if (!this.headroomTop) return;
+    // 演出から通常画へ戻る補間中は、両端がそれぞれ別の注視点で補正済みなので、
+    // ここで通常画の注視点から再補正すると、1 フレームで 1m 以上飛ぶ。
+    if (this.exitRemaining > 0) return;
     const dir = this.position.clone().sub(target);
     const current = dir.length();
     if (!(current > 0.05)) return;
@@ -520,7 +533,18 @@ export class ThirdPersonCamera {
    * 拘束の種類ごとにカメラを分けず、最後の距離で一度だけ効かせる。
    */
   setHeadroomTop(top: THREE.Vector3 | null): void {
-    this.headroomTop = top ? top.clone() : null;
+    if (!top) {
+      this.headroomTop = null;
+      return;
+    }
+    // 膝の命中やピンボールの投入で敵の頭が大きく飛んでも、数フレームで追う。
+    // 1m 超を即時にすると見切れ補正がカメラを 0.4m 跳ねさせる（実測 pinball #71）。
+    if (!this.headroomTop) this.headroomTop = top.clone();
+    else {
+      const delta = top.clone().sub(this.headroomTop);
+      if (delta.lengthSq() > HeadroomMaxStep * HeadroomMaxStep) delta.setLength(HeadroomMaxStep);
+      this.headroomTop.add(delta);
+    }
   }
 
   private pivot(): THREE.Vector3 {
@@ -648,6 +672,9 @@ export class ThirdPersonCamera {
     this.holdingFocusBelt = false;
     this.deathFramingActive = false;
     this.cinematicRequested = this.cinematicActive = false;
+    this.cutExitPending = false;
+    this.exitRemaining = 0;
+    this.lastCinematicCut = false;
     this.focusPitch = 0;
     this.focusYaw = 0;
   }

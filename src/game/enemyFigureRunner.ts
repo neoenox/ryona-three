@@ -25,7 +25,7 @@ import {
   buildHeldPose, buildHaulPose, holdInputFromBrain, type HoldPoseInput,
 } from '../rig/enemyFigureHoldPose';
 import {
-  buildFinishPose, applyLunge, applyWeaponCharge, floorLift,
+  buildFinishPose, applyLunge, applyWeaponCharge, clampFeetAboveFloor, floorLift,
   type FinishPoseInput,
 } from '../rig/enemyFigureFinish';
 
@@ -165,6 +165,8 @@ export class EnemyFigureRunner {
     }
     const lift = floorLift(this.joints, this.poseState.fallAngle);
     this.joints.root.position.y += lift;
+    // 倒れていない段（歩き・拘束・馬乗り）の FK でも足首が床を割る（実測 -0.17m）。
+    this.joints.root.position.y += clampFeetAboveFloor(this.joints, 0.005);
     const lunge = applyLunge(pose, finishInput, hold, this.targetGap(brain, env));
     this.joints.root.position.z += lunge;
 
@@ -175,6 +177,9 @@ export class EnemyFigureRunner {
 
     // --- 6) 各 HoldPose（LateUpdate 相当、姿勢の後に手首を対象へ合わせる） ---
     this.applyHoldPoses(brain, env, dt);
+    // 馬乗りの ApplyGroundMount は手順 5 のあとで脚を組み直す。ここでも床を合わせないと
+    // 跨った敵の足首が 0.14m 沈む（実測 mount / mountprone）。
+    this.joints.root.position.y += clampFeetAboveFloor(this.joints, 0.005);
   }
 
   /** 彼女までの前後距離（踏み込みと拳のホーミングに使う）。 */

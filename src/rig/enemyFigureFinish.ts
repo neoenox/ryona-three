@@ -159,6 +159,14 @@ export function floorLift(joints: EnemyJoints, fallAngle: number): number {
   return Math.max(0, -lowest);
 }
 
+/** 倒れていない姿勢（歩き・掴み・馬乗り・引き起こし）で足首とひざが床下へ潜らないようにする。 */
+export function clampFeetAboveFloor(joints: EnemyJoints, floorY = 0.005): number {
+  const points = [joints.ankleL, joints.ankleR, joints.kneeL, joints.kneeR];
+  let lowest = Infinity;
+  for (const p of points) lowest = Math.min(lowest, p.getWorldPosition(new THREE.Vector3()).y);
+  return lowest >= floorY ? 0 : floorY - lowest;
+}
+
 /**
  * 足 IK（C# の ApplyPoseTarget の LegsExact 分）。
  * ProceduralRig の SolveTwoBone 相当を、純粋な 2 骨 IK で解く。

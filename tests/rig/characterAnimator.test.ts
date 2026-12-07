@@ -7,6 +7,7 @@ import { LaunchOptions } from '../../src/game/launchOptions';
 import { PlayerStats, PunchZone } from '../../src/game/playerStats';
 import { Signal } from '../../src/game/signal';
 import { AnimState, CharacterAnimator, CombatView, GrappleView } from '../../src/rig/characterAnimator';
+import { MountBeat, type MountView } from '../../src/rig/mountRoll';
 import { Stance } from '../../src/rig/poseValues';
 import { Vec, add, distance, normalized, rotate, sub, v3 } from '../../src/unity/math';
 import { UTransform } from '../../src/unity/transform';
@@ -14,11 +15,11 @@ import { buildSkeleton } from './skeleton';
 
 const DT = 1 / 60;
 
-function setup(opts: { grapple?: GrappleView; combat?: CombatView; camera?: () => THREE.Vector3 | null } = {}) {
+function setup(opts: { grapple?: GrappleView; combat?: CombatView; camera?: () => THREE.Vector3 | null; mount?: () => MountView | null } = {}) {
   const sk = buildSkeleton();
   const stats = new PlayerStats(new LaunchOptions([]));
   const anim = new CharacterAnimator({
-    rig: sk.rig, model: UTransform.of(sk.root), stats, grapple: opts.grapple ?? null, combat: opts.combat ?? null,
+    rig: sk.rig, model: UTransform.of(sk.root), stats, grapple: opts.grapple ?? null, combat: opts.combat ?? null, mount: opts.mount ?? undefined,
     cameraPosition: opts.camera,
   });
   const h = { sk, stats, anim, time: 0 };
@@ -204,6 +205,59 @@ describe('CharacterAnimator: 状態機械', () => {
     step(h, 1.0);
     expect(h.anim.current).toBe(AnimState.Idle);
     expect(h.stats.isDown).toBe(false);
+  });
+
+  test('setDownForward: サンドボックスで倒れる向きを変えると姿勢の向きも変わる', () => {
+    const h = setup();
+    h.stats.forceDown({ seconds: 10, reason: 'preview', forward: false });
+    step(h, 0.5);
+    expect(h.anim.poseDown().LayAngle).toBeLessThan(0);
+    h.anim.setDownForward(true);
+    expect(h.anim.poseDown().LayAngle).toBeGreaterThan(0);
+    h.anim.setDownForward(false);
+    expect(h.anim.poseDown().LayAngle).toBeLessThan(0);
+  });
+
+  test('馬乗りの怯えが 0→1 に変わっても 1 フレームで腕が飛ばない', () => {
+    let fear = 0;
+    const view = (): MountView => ({
+      stage: MountBeat.Windup, strugglePulse: 0, headRecoil: 0, torsoRecoil: 0, legRecoil: 0, fear, cock: 0,
+      strikeSide: v3(1, 0, 0), impactSide: v3(1, 0, 0), escaped: false, progress: 0, impactWasLeftPunch: false,
+      leftHookCentering: 0, hasTakenPunch: true, attackerHead: v3(0, 2, 0), armRecoil: 0, mountFatigue: 0, drive: 0,
+      shotOffset: v3(0, 0, -1), side: 1, shoulderRoll: 0, rollProgress: 0, rollLeftShoulder: true,
+      rollPhase: () => 0,
+    });
+    const h = setup({ mount: view });
+    h.stats.forceDown({ seconds: 10, reason: 'preview', forward: false });
+    step(h, 0.2);
+    const before = h.sk.rig.LHand!.position.clone();
+    fear = 1;
+    step(h, DT);
+    expect(h.sk.rig.LHand!.position.distanceTo(before)).toBeLessThan(0.12);
+    step(h, 0.3);
+    expect(h.sk.rig.LHand!.position.distanceTo(before)).toBeGreaterThan(0.10);
+  });
+
+  test('Roll → Windup の段境界面で、四肢が 1 フレームで飛ばない', () => {
+    let stage = MountBeat.Roll;
+    const view = (): MountView => ({
+      stage, strugglePulse: 0, headRecoil: 0, torsoRecoil: 0, legRecoil: 0, fear: stage === MountBeat.Roll ? 0 : 1, cock: 0,
+      strikeSide: v3(1, 0, 0), impactSide: v3(1, 0, 0), escaped: false, progress: 0, impactWasLeftPunch: false,
+      leftHookCentering: 0, hasTakenPunch: true, attackerHead: v3(0, 2, 0), armRecoil: 0, mountFatigue: 0, drive: 0,
+      shotOffset: v3(0, 0, -1), side: 1, shoulderRoll: 0.6, rollProgress: 0.6, rollLeftShoulder: true,
+      rollPhase: () => 0.6,
+    });
+    const h = setup({ mount: view });
+    h.stats.forceDown({ seconds: 10, reason: 'preview', forward: true });
+    step(h, 0.5);
+    const before = {
+      hand: h.sk.rig.LHand!.position.clone(),
+      knee: h.sk.rig.LLowerLeg!.position.clone(),
+    };
+    stage = MountBeat.Windup;
+    step(h, DT);
+    expect(h.sk.rig.LHand!.position.distanceTo(before.hand)).toBeLessThan(0.12);
+    expect(h.sk.rig.LLowerLeg!.position.distanceTo(before.knee)).toBeLessThan(0.12);
   });
 
   test('倒れる状態に入ると、着地の瞬間に bodyLanded が 1 回だけ鳴る（その場で崩れるなら強さ 0.7）', () => {

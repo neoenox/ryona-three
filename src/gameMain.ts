@@ -268,6 +268,8 @@ const grappleView = new Proxy(session.grapple, {
       const c = session.grapple.captor as unknown as { isCatching: boolean; catchImpact: number } | null;
       return c ? { isCatching: c.isCatching, catchImpact: c.catchImpact } : null;
     }
+    // 膝は命中の瞬間に生のパルスが 1 へ飛ぶ。姿勢には平滑化した値を渡し、1 フレームの跳ねを防ぐ。
+    if (key === 'kneePulse') return Reflect.get(target, 'visualKneePulse');
     return Reflect.get(target, key, receiver);
   },
 });
@@ -360,7 +362,7 @@ vrmSlot.load(v => {
   animator = new CharacterAnimator({
     rig, model: UTransform.of(v.scene), stats: session.stats,
     motor: {
-      lungeTravel: 0,
+      get lungeTravel() { return session.motor.lungeTravel; },
       get forward() { return UTransform.of(v.scene).forward; },
       get isAirborne() { return session.motor.isAirborne; },
       get beltFacing() { return session.motor.beltFacing; },

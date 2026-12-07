@@ -257,6 +257,19 @@ describe('膝蹴り（押さえつけ）', () => {
     expect(g.kneeExhaustion).toBeGreaterThan(0);
     expect(g.kneeResetLift).toBe(0);
   });
+
+  test('膝が入る瞬間の見た目は 0.1 秒で立ち上がり、1 フレームで跳ねない', () => {
+    const { g, captor } = setup();
+    g.begin(captor, GrappleKind.Pin);
+    g.kickKnee();
+    expect(g.visualKneePulse).toBe(0);
+    run(g, DT);
+    expect(g.visualKneePulse).toBeLessThan(0.2);
+    expect(g.kneeResetLift).toBeGreaterThan(0.5);
+    run(g, 0.12);
+    expect(g.visualKneePulse).toBeCloseTo(1, 2);
+    expect(g.kneeResetLift).toBe(0);
+  });
 });
 
 describe('ベアハッグ', () => {
