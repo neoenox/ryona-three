@@ -23,7 +23,7 @@ import { PoseValues, DownFallSeconds, ShoveSeconds, Stance, mirrorX, zeroPose } 
 import { ProceduralRig } from './proceduralRig';
 import { HeldPunchState, PunchDirectorView } from './heldPunch';
 import { GrabbedHost, poseFinisherBuckle, poseGrabbed } from './poseGrabbed';
-import { MountView, applyGroundMountReaction } from './mountRoll';
+import { MountBeat, MountView, applyGroundMountReaction } from './mountRoll';
 import { HaulView, applyHaulDaze, poseHauled, proneHauledArmDirections } from './hauled';
 
 export enum AnimState {
@@ -247,6 +247,10 @@ export class CharacterAnimator implements GrabbedHost {
   private _downLaunched = false;
   private _downForward = false;
   private _groundRolled = false;
+  /** 馬乗りの反応の重み（Roll→Windup で fear が 0→1 に飛ぶため 0.18 秒で追う）。 */
+  private _mountGuardBlend = 0;
+  /** 前フレームがロール段だったか（段境界で姿勢ブレンドを始めるため）。 */
+  private _wasMountRoll = false;
   private _downEndLay = -92;
   private _proneToeBlend = 0;
   /** 膝が床を割らないようにする足首の持ち上げ量（レート制限つき）。 */
@@ -473,14 +477,25 @@ export class CharacterAnimator implements GrabbedHost {
   }
 
   finishGroundRoll(): void {
-    this.rig.snapshotPose();
-    this._blend = 0;
-    this._blendSeconds = 0.15;
+    if (this._blend >= 1) {
+      this.rig.snapshotPose();
+      this._blend = 0;
+      this._blendSeconds = 0.15;
+    }
     this._downForward = false;
     this._groundRolled = true;
     this._downLaunched = false;
     this._airBlend = 0;
     this._downEndLay = -92;
+  }
+
+  /** デバッグ用: 倒れた向きを差し替える（サンドボックスの F キー・プレビュー API）。再入りせず姿勢だけを切り替える。 */
+  setDownForward(forward: boolean): void {
+    this._downForward = forward;
+    this._downEndLay = forward ? 92 : -92;
+    this._groundRolled = false;
+    this._proneFoldBlend = 0;
+    this._proneToeBlend = 0;
   }
 
   /** 攻撃の出始めに体を相手へ向ける（ソフトオートエイム）。振り向く角度は maxDegrees で制限する（真後ろまでは回らない）。 */
@@ -1699,6 +1714,41 @@ export class CharacterAnimator implements GrabbedHost {
     }
   }
 
+  /** 肘が床を割るときだけ上腕を回す。手は呼び出し側で再度クランプする。 */
+  private keepElbowAboveFloor(left: boolean): void {
+    const R = this.rig;
+    const elbow = left ? R.LLowerArm : R.RLowerArm;
+    const upper = left ? R.LUpperArm : R.RUpperArm;
+    if (!elbow || !upper) return;
+    const floor = this.body.position.y + 0.01;
+    const below = floor - elbow.position.y;
+    if (below <= 0.002) return;
+    const arm = sub(elbow.position, upper.position);
+    const reach = Math.max(0.2, arm.length());
+    const axis = cross(arm, Vec.up());
+    if (axis.lengthSq() < 1e-8) return;
+    axis.normalize();
+    const degrees = Math.asin(Mathf.clamp01(below / reach)) * 180 / Math.PI;
+    upper.rotation = qMul(angleAxis(degrees, axis), upper.rotation);
+  }
+
+  /** 伏せ中の膝が床を割るときだけ太腿を回す。 */
+  private keepKneeAboveFloor(left: boolean): void {
+    const R = this.rig;
+    const knee = left ? R.LLowerLeg : R.RLowerLeg;
+    const thigh = left ? R.LUpperLeg : R.RUpperLeg;
+    if (!knee || !thigh) return;
+    const floor = this.body.position.y + 0.005;
+    const below = floor - knee.position.y;
+    if (below <= 0.002) return;
+    const leg = sub(knee.position, thigh.position);
+    const axis = cross(leg, Vec.up());
+    if (axis.lengthSq() < 1e-8) return;
+    axis.normalize();
+    const degrees = Math.asin(Mathf.clamp01(below / Math.max(0.2, leg.length()))) * 180 / Math.PI;
+    thigh.rotation = qMul(angleAxis(degrees, axis), thigh.rotation);
+  }
+
   /** 起き上がり。手をつく → 片膝 → 立ち。 */
   poseGetUp(uOverride = -1): PoseValues {
     const pose = this.poseDefaults();
@@ -2246,12 +2296,6 @@ export class CharacterAnimator implements GrabbedHost {
     // 手は地面（−Y）へ、肘は外へ。起き上がりの後半で構えの腕へ戻す。
     if (this._downForward && inDown) this.placeProneArms(pose);
 
-    // 倒れている間は手を床より下へ行かせない（寝かせた後の実際の高さで見る）。
-    // GetUp も含める。外すと手をついて押し上げる場面で手が床下 22cm まで沈む（実測）。
-    if (inDown) {
-      this.keepHandAboveFloor(true);
-      this.keepHandAboveFloor(false);
-    }
 
     // The supine pose normally points toward the opposite end of the lane.
     // Mirror its facing around the feet without turning the gameplay root mid-roll.
@@ -2266,8 +2310,38 @@ export class CharacterAnimator implements GrabbedHost {
 
     // 馬乗りされて起き上がれない間の反応（守りの腕・頭の反動・膝の曲げ）と、うつ伏せからのロール。
     if (this._state === AnimState.Down) {
-      const mount = this.mount();
-      if (mount) applyGroundMountReaction({ rig: R, time: this.time, groundY: this.body.position.y }, mount);
+      const rawMount = this.mount();
+      if (rawMount) {
+        const rolling = rawMount.stage === MountBeat.Roll;
+        // ロールが終わった瞬間は反応姿势ごと入れ替わる。前フレームの姿勢から 0.18 秒で寄せる。
+        if (this._wasMountRoll && !rolling) {
+          this.rig.snapshotPose();
+          this._blend = 0;
+          this._blendSeconds = 0.18;
+        }
+        this._wasMountRoll = rolling;
+        this._mountGuardBlend = Mathf.moveTowards(this._mountGuardBlend, rawMount.fear, blendDt / 0.18);
+        const mount = { ...rawMount, fear: this._mountGuardBlend };
+        applyGroundMountReaction({ rig: R, time: this.time, groundY: this.body.position.y }, mount);
+      } else {
+        this._mountGuardBlend = 0;
+        this._wasMountRoll = false;
+      }
+    } else {
+      this._mountGuardBlend = 0;
+      this._wasMountRoll = false;
+    }
+    // 倒れている間は手を床より下へ行かせない（寝かせた後の実際の高さで見る）。
+    // GetUp も含める。外すと手をついて押し上げる場面で手が床下 22cm まで沈む（実測）。
+    if (inDown) {
+      this.keepHandAboveFloor(true);
+      this.keepHandAboveFloor(false);
+      this.keepElbowAboveFloor(true);
+      this.keepElbowAboveFloor(false);
+      this.keepHandAboveFloor(true);
+      this.keepHandAboveFloor(false);
+      this.keepKneeAboveFloor(true);
+      this.keepKneeAboveFloor(false);
     }
 
     // 状態が切り替わった直後は、切り替え前の姿勢から寄せる（カクつき防止）

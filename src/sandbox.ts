@@ -320,6 +320,7 @@ function setMotion(state: AnimState): void {
   // 状態を差し替えても animator の _stateTime が残っていると、倒れ始めの 1 フレーム目から
   // 途中の姿勢（既に 0.5 秒倒れている形）になっていた。ここで必ず 0 から始める。
   animator?.restartState();
+  animator?.setDownForward(!!puppet?.downForward);
 }
 
 function cycle<T>(list: readonly T[], current: T): T {
@@ -448,7 +449,12 @@ requestAnimationFrame(loop);
   setAttackKind(kind: number) { if (puppet) puppet.attackKind = kind; setMotion(AnimState.Attack); render(); updateHud(); },
   setStaggerTier(tier: StaggerTier) { if (puppet) puppet.staggerTier = tier; setMotion(AnimState.Stagger); render(); updateHud(); },
   setGrabKind(kind: GrappleKind) { if (puppet) puppet.grabKind = kind; setMotion(AnimState.Grabbed); render(); updateHud(); },
-  setDownForward(v: boolean) { if (puppet) puppet.downForward = v; render(); updateHud(); },
+  setDownForward(v: boolean) {
+    if (puppet) puppet.downForward = v;
+    animator?.setDownForward(v);
+    animator?.restartState();
+    render(); updateHud();
+  },
   struggle() { puppet?.struggle(); },
   setSpeed(v: number) { st.speed = Math.max(0.25, Math.min(2, v)); updateHud(); },
   setPaused(v: boolean) { st.paused = v; updateHud(); },

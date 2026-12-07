@@ -42,6 +42,17 @@ describe('拘束役の頭が見切れない距離（distanceToFitTop）', () => 
     const narrow = distanceToFitTop(v3(0, 1.85, 0), pivot, dir, 30);
     expect(narrow).toBeGreaterThan(wide);
   });
+
+  test('拘束役の頭頂が急に動いても、見切れ補正でカメラが 1 フレームで飛ばない', () => {
+    const h = setup();
+    h.step(60);
+    h.cam.setHeadroomTop(v3(0, 1.85, 0));
+    h.step(2);
+    const before = h.cam.position.clone();
+    h.cam.setHeadroomTop(v3(0.32, 1.85, 0));
+    h.step(1);
+    expect(h.cam.position.distanceTo(before)).toBeLessThan(0.2);
+  });
 });
 
 describe('ベルトカメラ', () => {
@@ -292,7 +303,7 @@ describe('固定ショット（RequestCinematicShot）', () => {
     expect(Number.isFinite(up.x + up.y + up.z)).toBe(true);
   });
 
-  test('終わったあと、最後の画から 0.35 秒で通常のカメラへ戻る（cut の画は戻りの補間なし）', () => {
+  test('終わったあと、最後の画から 0.70 秒で通常のカメラへ戻る（cut の画は戻りの補間なし）', () => {
     const h = setup();
     h.step(60);
     const normal = h.cam.position.clone();
@@ -311,6 +322,7 @@ describe('固定ショット（RequestCinematicShot）', () => {
     expect(c.cam.position.distanceTo(shot)).toBeGreaterThan(1);
   });
 
+
   test('画角: ショットの fov へ寄せ、終わると通常の画角へ戻す。cut は即座', () => {
     let fov = 45;
     const h = setup({ world: { fov: { get: () => fov, set: v => { fov = v; } } } });
@@ -326,6 +338,18 @@ describe('固定ショット（RequestCinematicShot）', () => {
     h.cam.requestCinematicShot(v3(3, 1.6, -1.2), v3(3, 1.4, 0), true, 30);
     h.step(1);
     expect(fov).toBe(30);
+  });
+
+  test('見切れ補正で下げた画から演出を抜けるとき、補正後の位置を起点にする', () => {
+    const h = setup();
+    h.step(60);
+    h.cam.setHeadroomTop(v3(0, 3, 0));
+    const shot = v3(1, 1.4, -1);
+    for (let i = 0; i < 40; i++) { h.cam.requestCinematicShot(shot, v3(1, 1.4, 0)); h.step(1); }
+    const rendered = h.cam.position.clone();
+    h.step(1); // 要求が切れた最初のフレーム
+    expect(h.cam.position.distanceTo(rendered)).toBeLessThan(0.35);
+    h.cam.setHeadroomTop(null);
   });
 
   test('ホイールでショットの距離も変わる（寄ると最短 0.85 倍）', () => {

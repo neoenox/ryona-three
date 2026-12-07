@@ -205,6 +205,7 @@ export class ProceduralRig {
     if (this.Hips) this.snapshotHips = fromLast ? this.lastAppliedHips : this.Hips.position;
   }
 
+
   /** 1 フレーム分の姿勢が決まったあとに呼び、次回の遷移ブレンドの起点を控える。 */
   storeAppliedPose(): void {
     this.lastApplied.clear();

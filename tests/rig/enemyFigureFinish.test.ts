@@ -6,7 +6,7 @@ import { GrappleKind, CombatConstants as C } from '../../src/core';
 import { neutralPose, newEnemyPoseState } from '../../src/rig/enemyFigurePose';
 import { buildEnemyFigure } from '../../src/rig/enemyFigure';
 import {
-  applyLunge, applyWeaponCharge, buildFinishPose, floorLift, solveLegIK,
+  applyLunge, applyWeaponCharge, buildFinishPose, clampFeetAboveFloor, floorLift, solveLegIK,
   type FinishPoseInput,
 } from '../../src/rig/enemyFigureFinish';
 import { sampleRise } from '../../src/rig/enemyFigurePose';
@@ -169,6 +169,14 @@ describe('仕上げ（踏み込み・床・発光・IK）', () => {
     joints.root.position.y = -0.3;
     joints.root.updateMatrixWorld(true);
     expect(floorLift(joints, -84)).toBeGreaterThan(0);
+  });
+
+  test('立ち・歩きの姿勢でも足首が床下へ潜らない（Fall 以外の床クランプ）', () => {
+    const { joints } = buildEnemyFigure();
+    expect(clampFeetAboveFloor(joints)).toBe(0);
+    joints.root.position.y = -0.12;
+    joints.root.updateMatrixWorld(true);
+    expect(clampFeetAboveFloor(joints)).toBeGreaterThan(0.1);
   });
 
   test('足 IK: 目標位置へ足首が近づく（2 骨を解く）', () => {
