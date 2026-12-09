@@ -46,6 +46,8 @@ export enum AttackKind {
   Heavy = 1,
   Break = 2,
   Grapple = 3,
+  /** 蹴り（プレイヤーの K）。腰から蹴り上げ、足で当てる。 */
+  Kick = 4,
 }
 
 /** 1 つの攻撃の定義。フレームデータは 60fps 基準で秒に換算して持つ。 */
@@ -81,6 +83,7 @@ export class AttackData {
       case AttackKind.Light: return 12;
       case AttackKind.Heavy: return 26;
       case AttackKind.Break: return 34;
+      case AttackKind.Kick: return 22;
       case AttackKind.Grapple: return 6;
       default: return 0;
     }
@@ -89,6 +92,16 @@ export class AttackData {
 
 /** SPEC §4.5 の攻撃テーブル。発生フレームを秒に直してある。 */
 export const AttackLibrary = {
+  /** プレイヤーのパンチ（J）。弱と同じフレームデータで、id だけ分ける。 */
+  punch: () => new AttackData({
+    id: 'punch', kind: AttackKind.Light, damage: 8, partDamage: 6, targetPart: BodyPart.Torso,
+    startupSeconds: 8 / 60, activeSeconds: 4 / 60, recoverySeconds: 10 / 60, lungeDistance: 0.38,
+  }),
+  /** プレイヤーのキック（K）。発生は遅いが、間合いが長く、脚へダメージが入る。 */
+  kick: () => new AttackData({
+    id: 'kick', kind: AttackKind.Kick, damage: 15, partDamage: 12, targetPart: BodyPart.Legs,
+    startupSeconds: 13 / 60, activeSeconds: 5 / 60, recoverySeconds: 20 / 60, lungeDistance: 0.30,
+  }),
   light: () => new AttackData({
     id: 'light', kind: AttackKind.Light, damage: 8, partDamage: 6, targetPart: BodyPart.Torso,
     // 打撃を 4〜5 コマに分散させるため発生を 2 コマ延ばす（6 → 8）。
@@ -206,6 +219,7 @@ function tierFromKind(kind: AttackKind): StaggerTier {
     case AttackKind.Light: return StaggerTier.Small;
     case AttackKind.Heavy: return StaggerTier.Medium;
     case AttackKind.Break: return StaggerTier.Medium;
+    case AttackKind.Kick: return StaggerTier.Medium;
     case AttackKind.Grapple: return StaggerTier.Large;
     default: return StaggerTier.None;
   }

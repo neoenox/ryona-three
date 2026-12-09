@@ -16,15 +16,14 @@ import { Signal } from './game/signal';
 import { AnimState, CharacterAnimator, CombatView, GrappleView } from './rig/characterAnimator';
 import { UTransform } from './unity/transform';
 
-export const ATTACK_LIGHT = 0;
-export const ATTACK_HEAVY = 1;
-export const ATTACK_BREAK = 2;
+/** 攻撃の種類（J = パンチ / K = キック）。 */
+export const ATTACK_PUNCH = 0;
+export const ATTACK_KICK = 1;
 
-/** 攻撃の種類（J / K / L）ごとの本物の攻撃データ。 */
+/** 攻撃の種類（J / K）ごとの本物の攻撃データ。 */
 const attackFactories: Record<number, () => AttackData> = {
-  [ATTACK_LIGHT]: AttackLibrary.light,
-  [ATTACK_HEAVY]: AttackLibrary.heavy,
-  [ATTACK_BREAK]: AttackLibrary.breakAttack,
+  [ATTACK_PUNCH]: AttackLibrary.punch,
+  [ATTACK_KICK]: AttackLibrary.kick,
 };
 
 /** 攻撃を 1 回振り終えてから、次を振るまでの間（秒）。 */
@@ -68,7 +67,7 @@ export class SandboxPuppet {
 
   /** いま見せている状態（アニメータの実際の状態とは別。Down を見ていても途中は GetUp になる等）。 */
   motion: AnimState = AnimState.Idle;
-  attackKind = ATTACK_LIGHT;
+  attackKind = ATTACK_PUNCH;
   staggerTier: StaggerTier = StaggerTier.Small;
   grabKind: GrappleKind = GrappleKind.Back;
   /** ダウンで前へ崩れるか（false は後ろへ倒れる）。 */
