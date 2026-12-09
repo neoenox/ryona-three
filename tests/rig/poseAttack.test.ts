@@ -6,6 +6,7 @@ import { PlayerStats } from '../../src/game/playerStats';
 import { AnimState, CharacterAnimator } from '../../src/rig/characterAnimator';
 import { buildSkeleton } from './skeleton';
 import { UTransform } from '../../src/unity/transform';
+import { add, v3 } from '../../src/unity/math';
 
 const DT = 1 / 240;
 
@@ -49,6 +50,41 @@ describe('PoseAttack', () => {
     const after = attackAt(a, a.totalSeconds + 0.3);
     expect(reach(early)).toBeLessThan(reach(hit));
     expect(reach(after)).toBeLessThan(reach(hit));
+  });
+
+  test('踏み込みで体が前へ出ても、接地した左足は床の同じ位置に残る（滑らない）', () => {
+    const sk = buildSkeleton();
+    const stats = new PlayerStats(new LaunchOptions([]));
+    const model = UTransform.of(sk.root);
+    let lunge = 0;
+    const motor = {
+      get lungeTravel() { return lunge; },
+      forward: v3(0, 0, 1),
+      get isAirborne() { return false; },
+      get beltFacing() { return false; },
+      get laneFacingSign() { return 1; },
+    };
+    const anim = new CharacterAnimator({
+      rig: sk.rig, model, stats, motor,
+      combat: { isAttacking: true, currentAttack: light(), aimDistance: 0 },
+    });
+    const foot = sk.rig.LFoot!;
+    let prev = foot.position.clone();
+    let maxSlip = 0;
+    let t = 0;
+    for (let i = 0; i < 12; i++) {
+      // モーターが体を前へ出し、アニメータが足を床に残す（pose.Foot − lungeTravel）
+      lunge += 0.021;
+      model.position = add(model.position, v3(0, 0, 0.021));
+      t += DT;
+      stats.update(DT);
+      anim.lateUpdate({ time: t, deltaTime: DT });
+      const p = foot.position;
+      maxSlip = Math.max(maxSlip, Math.hypot(p.x - prev.x, p.z - prev.z));
+      prev.copy(p);
+    }
+    // 補正が効かないと 0.021m/コマ 滑る（実測）
+    expect(maxSlip).toBeLessThan(0.010);
   });
 
   test('戻しの終わりには構えへ帰る（打ち込み量 p が 0 に戻る）', () => {

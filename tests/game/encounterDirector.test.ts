@@ -52,8 +52,9 @@ describe('BeltScreenLock', () => {
     // 半幅 5 - 余白 0.5 = 4.5
     expect(s.motor.forwardLimitX).toBeCloseTo(-1.5, 6);
     expect(s.motor.backLimitX).toBeCloseTo(-10.5, 6);
-    expect(s.camera.gateMaxX).toBeCloseTo(-5.5, 6);
-    expect(s.camera.gateMinX).toBeCloseTo(-6.5, 6);
+    // ゲートは歩ける幅（± 4.5）＋揺れ幅（0.5）まで開く。固定 ±0.5 だと端で体が切れた（2026-12-05）。
+    expect(s.camera.gateMaxX).toBeCloseTo(-1, 6);
+    expect(s.camera.gateMinX).toBeCloseTo(-11, 6);
   });
   it('release で制限を戻し、未ロックなら何もしない', () => {
     const s = setup();

@@ -51,6 +51,62 @@ describe('PoseGrabbed: 後ろ拘束（羽交い締め）', () => {
     expect(h.anim.DebugHeadPitch).toBeGreaterThan(14); // 前へ折れる（顎が引ける）
   });
 
+  test('掴み開始の 1 コマで腕が跳ばない（羽交い締めへ寄せながら腕を回す）', () => {
+    const g = { isGrappled: false, isHandingOff: false, kind: GrappleKind.Back, pushPulse: 0, captor: null } as unknown as GrappleView;
+    const h = setup(g);
+    step(h, 0.5);
+    (g as unknown as { isGrappled: boolean }).isGrappled = true;
+    const hand = h.sk.rig.LHand!;
+    let prev = hand.position.clone();
+    let maxStep = 0;
+    for (let i = 0; i < 40; i++) {
+      step(h, DT);
+      const p = hand.position;
+      maxStep = Math.max(maxStep, p.distanceTo(prev));
+      prev.copy(p);
+    }
+    // 寄せが 0.08 秒だと 1 コマで跳ぶ（実測）。0.14 秒に伸ばして連続させる。
+    expect(maxStep).toBeLessThan(0.10);
+  });
+
+  test('掴まれ中に体が速く回るときは足を浮かせる（床に貼ったままだと滑って見える）', () => {
+    const h = setup(view(GrappleKind.Back));
+    step(h, 0.5);
+    const axis = new THREE.Vector3(0, 1, 0);
+    const q = new THREE.Quaternion();
+    let maxLift = 0;
+    for (let i = 0; i < 8; i++) {
+      // 掴み直しの実測は 1 コマ 25°。1 コマ 23° ずつ回す。
+      h.sk.root.quaternion.multiply(q.setFromAxisAngle(axis, 0.4));
+      h.time += DT;
+      h.stats.update(DT);
+      h.anim.lateUpdate({ time: h.time, deltaTime: DT });
+      maxLift = Math.max(maxLift, h.anim.visualLift);
+    }
+    // 描画側（gameMain）がこれをモデルの Y に足す。実 VRM では足先の床からの浮きが 0 → 4.7cm（旋回中は 4〜7cm）になった。
+    // 5cm では靴（高さ約 8cm）が床をかすめて滑って見えたので、7cm まで上げてある。
+    expect(maxLift).toBeGreaterThan(0.06);
+    // 回り終わったら床へ戻る
+    step(h, 0.4);
+    expect(h.anim.visualLift).toBeLessThan(0.005);
+  });
+
+  test('歩きの向き変えでは体を浮かせない（掴まれ中の旋回だけ）', () => {
+    const idle = setup(view(GrappleKind.Back, { isGrappled: false }));
+    step(idle, 0.3);
+    const axis = new THREE.Vector3(0, 1, 0);
+    const q = new THREE.Quaternion();
+    let maxLift = 0;
+    for (let i = 0; i < 6; i++) {
+      idle.sk.root.quaternion.multiply(q.setFromAxisAngle(axis, 0.4));
+      idle.time += DT;
+      idle.stats.update(DT);
+      idle.anim.lateUpdate({ time: idle.time, deltaTime: DT });
+      maxLift = Math.max(maxLift, idle.anim.visualLift);
+    }
+    expect(maxLift).toBe(0);
+  });
+
   test('もがき（strugglePulse）で上体が前へ投げ出され、腰が前へ寄る', () => {
     const calm = setup(view(GrappleKind.Back, { strugglePulse: 0 }));
     const hard = setup(view(GrappleKind.Back, { strugglePulse: 1 }));

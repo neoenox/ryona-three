@@ -39,6 +39,15 @@ export class CameraDirector {
   deathPivotDrop = -0.85;
   deathPivotSeconds = 0.5;
   deathHoldSeconds = 0.5;
+  /**
+   * 死亡カメラの構図（three.js 版の値）。null にすると Unity の deathPullScale / deathPivotDrop に戻る。
+   * Unity の既定（引き 1.25 / 見下ろし -0.85）だと頭まで 6.3m で彼女が小さく、うつ伏せ死では
+   * 足が HUD パネルの下に隠れていた（実測 2026-12-05）。引きは通常距離（1.0）に詰め、
+   * 見下ろしを -1.3m にして死体を画面の中段へ上げる（960×540 の画素実測で HUD との隙間
+   * うつ伏せ 66px / 仰向け 60px）。
+   */
+  deathPullOverride: number | null = 1.0;
+  deathPivotOverride: number | null = -1.3;
 
   /** 腹パンの連撃（HeldBellyPunchDirector）が自分でカメラを動かしているか。 */
   isHeldPunchCameraActive: () => boolean = () => false;
@@ -151,7 +160,10 @@ export class CameraDirector {
     // 押し直しの窓は最低 1 フレームぶん確保する（0 を渡すと「即座に戻す」の意味になる）
     const hold = Math.max(this.deathHoldSeconds, unscaledDt);
 
-    this.rig.pushDistance(Mathf.lerp(1, this.deathPullScale, ease), hold);
-    this.rig.pushPivot(Mathf.lerp(0, this.deathPivotDrop, ease), hold);
+    // 設定値（移植時の値）はそのままに、three.js 版だけ deathPullOverride / deathPivotOverride で構図を詰める。
+    const pull = this.deathPullOverride ?? this.deathPullScale;
+    const drop = this.deathPivotOverride ?? this.deathPivotDrop;
+    this.rig.pushDistance(Mathf.lerp(1, pull, ease), hold);
+    this.rig.pushPivot(Mathf.lerp(0, drop, ease), hold);
   }
 }

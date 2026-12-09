@@ -163,7 +163,12 @@ export class PlayerMotor {
   // ---------------------------------------------------------------- 毎フレーム
   update(dt: number, input: MotorInput = {}): void {
     if (this.stats.isDead) {
-      this.isMoving = false;
+      // 死んでも横には動かないが、重力は止めない。空中で HP が尽きたときに
+      // その高さで固まると死体が浮いたままになるので、地面まで落として着地させる。
+      this.haltHorizontalMotion();
+      this.applyGravity(dt);
+      // 空中扱いは残り時間ぶんだけ続ける（演出側が「飛ばされながら落ちる」姿勢を選べる）。
+      this.tickLaunchTime(dt);
       this.applyLane();
       return;
     }
@@ -171,12 +176,7 @@ export class PlayerMotor {
     // 掴まれている間は動けない（レバガチャだけ受け付ける）。踏み込み・ノックバック・吹き飛びの残りはここで切る
     // （減らさずに抱えていると、解放直後に不意に滑り出す）。
     if (this.stats.grapple?.isGrappled) {
-      this.isMoving = false;
-      this.stats.isMoving = false;
-      this.velocityX = 0;
-      this.lungeLeft = 0;
-      this._lungeTravel = 0;
-      this.knockLeft = 0;
+      this.haltHorizontalMotion();
       this.launchLeft = 0;
       this.applyLane();
       return;
@@ -191,16 +191,8 @@ export class PlayerMotor {
     if (this.beltFacing && Math.abs(moveX) >= 0.2) this.facingSign = Math.sign(moveX);
 
     // 重力と接地
-    if (this.grounded && this.verticalVelocity < 0) this.verticalVelocity = -2;
-    this.verticalVelocity += this.gravity * dt;
     this.position.x += this.velocityX * dt;
-    this.position.y += this.verticalVelocity * dt;
-    if (this.position.y <= 0) {
-      this.position.y = 0;
-      this.grounded = true;
-    } else {
-      this.grounded = false;
-    }
+    this.applyGravity(dt);
 
     // ベルトの画面。左右の端より外へは歩けない
     if (this.position.x > this.forwardLimitX || this.position.x < this.backLimitX) {
@@ -231,14 +223,41 @@ export class PlayerMotor {
     }
 
     // 着地したら空中扱いを終える（次フレームからは普通の接地）
-    if (this.launchLeft > 0) {
-      this.launchLeft = Math.max(0, this.launchLeft - dt);
-      if (this.launchLeft <= 0) this.log?.(`[Launch] landed y=${this.position.y.toFixed(2)}`);
-    }
+    this.tickLaunchTime(dt);
 
     this.isMoving = this.velocityX * this.velocityX > 0.05;
     this.stats.isMoving = this.isMoving;
     this.applyLane();
+  }
+
+  /** 横方向の移動を止める（死亡・掴まれ中）。踏み込みとノックバックの残りも切り、解放後に滑り出さないようにする。 */
+  private haltHorizontalMotion(): void {
+    this.isMoving = false;
+    this.stats.isMoving = false;
+    this.velocityX = 0;
+    this.lungeLeft = 0;
+    this._lungeTravel = 0;
+    this.knockLeft = 0;
+  }
+
+  /** 空中扱いの残り時間を進める。0 になったフレームで着地としてログに出す。 */
+  private tickLaunchTime(dt: number): void {
+    if (this.launchLeft <= 0) return;
+    this.launchLeft = Math.max(0, this.launchLeft - dt);
+    if (this.launchLeft <= 0) this.log?.(`[Launch] landed y=${this.position.y.toFixed(2)}`);
+  }
+
+  /** 重力を掛けて床（y = 0）で止める。生存中も死亡中も同じ式を使う。 */
+  private applyGravity(dt: number): void {
+    if (this.grounded && this.verticalVelocity < 0) this.verticalVelocity = -2;
+    this.verticalVelocity += this.gravity * dt;
+    this.position.y += this.verticalVelocity * dt;
+    if (this.position.y <= 0) {
+      this.position.y = 0;
+      this.grounded = true;
+    } else {
+      this.grounded = false;
+    }
   }
 
   /** Unity の LateUpdate: z は常にレーン（または上書き）へ戻す。 */

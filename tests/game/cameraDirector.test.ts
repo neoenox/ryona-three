@@ -69,19 +69,20 @@ describe('寄り引き', () => {
 });
 
 describe('死亡の見下ろし', () => {
-  test('死ぬと 0.5 秒かけて引き（1.25 倍）と見下ろし（−0.85m）へ smoothstep で寄せ、毎フレーム押し直して保持する', () => {
+  test('死ぬと 0.5 秒かけて見下ろし（−1.3m）へ smoothstep で寄せ、毎フレーム押し直して保持する。引きは通常距離で止める', () => {
     const h = setup();
     h.stats.state.applyHpDamage(1000);
     h.d.update(0.25); // k = 0.5 → ease 0.5
     expect(h.rig.deathFramingActive).toBe(true);
-    expect(h.dist[0][0]).toBeCloseTo(1 + 0.25 * 0.5, 6);
-    expect(h.pivot[0][0]).toBeCloseTo(-0.85 * 0.5, 6);
+    // Unity の 1.25 は頭まで 6.3m で彼女が小さかった。three.js 版は通常距離（1.0）で頭打ち（実測 2026-12-05）。
+    expect(h.dist[0][0]).toBeCloseTo(1, 6);
+    expect(h.pivot[0][0]).toBeCloseTo(-1.3 * 0.5, 6);
     expect(h.dist[0][1]).toBe(0.5); // 押し直しの窓
     h.d.update(0.25);
-    expect(h.dist[1][0]).toBeCloseTo(1.25, 6);
-    expect(h.pivot[1][0]).toBeCloseTo(-0.85, 6);
+    expect(h.dist[1][0]).toBeCloseTo(1, 6);
+    expect(h.pivot[1][0]).toBeCloseTo(-1.3, 6);
     h.d.update(1.0); // そのまま保持（戻さない）
-    expect(h.dist[2][0]).toBeCloseTo(1.25, 6);
+    expect(h.dist[2][0]).toBeCloseTo(1, 6);
   });
 
   test('押し直しの窓は最低 1 フレーム（0 を渡すと「即座に戻す」になる）。生き返ると解除する', () => {
@@ -103,7 +104,8 @@ describe('死亡の見下ろし', () => {
     h.d.deathPivotSeconds = 0;
     h.stats.state.applyHpDamage(1000);
     h.d.update(0.01);
-    expect(h.dist[0][0]).toBeCloseTo(1.25, 6);
+    expect(h.dist[0][0]).toBeCloseTo(1, 6);
+    expect(h.pivot[0][0]).toBeCloseTo(-1.3, 6);
     const none = new CameraDirector(null, null, null);
     none.update(0.1);
     expect(() => none.update(0.1)).not.toThrow();

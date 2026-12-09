@@ -7,6 +7,7 @@ import { ProceduralRig } from './rig/proceduralRig';
 import { sourceFromVrmNodes } from './rig/humanBones';
 import { UTransform } from './unity/transform';
 import { CharacterAnimator, AnimState } from './rig/characterAnimator';
+import { animatorMotorView } from './game/animatorMotorView';
 import { buildEnemyFigure } from './rig/enemyFigure';
 import { EnemyFigureRunner } from './game/enemyFigureRunner';
 import { JointWarningMonitor } from './rig/jointProbe';
@@ -361,13 +362,7 @@ vrmSlot.load(v => {
   session.onRigReady = () => !!playerRig?.Ready;
   animator = new CharacterAnimator({
     rig, model: UTransform.of(v.scene), stats: session.stats,
-    motor: {
-      get lungeTravel() { return session.motor.lungeTravel; },
-      get forward() { return UTransform.of(v.scene).forward; },
-      get isAirborne() { return session.motor.isAirborne; },
-      get beltFacing() { return session.motor.beltFacing; },
-      get laneFacingSign() { return session.motor.laneFacingSign; },
-    },
+    motor: animatorMotorView(session, () => UTransform.of(v.scene).forward),
     combat: session.combat,
     grapple: grappleView as never,
     cameraPosition: () => new THREE.Vector3(-camera.position.x, camera.position.y, camera.position.z),
@@ -618,7 +613,26 @@ function frame() {
     renderMotionDebug();
 
     // 見た目へ写す
+    // 彼女の姿勢は敵より先に当てる。敵の掴み IK は彼女の骨のワールド位置を狙うので、
+    // 前フレームの姿勢のままだと旋回中に手首が前腕から最大 0.2m 遅れた（実測 2026-12-08）。
+    // 馬乗りの拳は、従来どおり「前フレームの頭の位置」で測る（当たり判定のタイミングを変えない）。
+    const mountHead = playerRig?.Head ? playerRig.Head.node.getWorldPosition(new THREE.Vector3()) : null;
+    if (vrm && animator) {
+      vrm.scene.position.set(session.body.position.x, session.body.position.y, session.body.position.z);
+      vrm.scene.rotation.set(0, session.body.yaw, 0);
+      vrm.humanoid.resetNormalizedPose();
+      vrm.scene.updateMatrixWorld(true);
+      animator.lateUpdate({ time: session.now, deltaTime: dt, unscaledDeltaTime: raw, hitStopActive: false });
+      // 速い旋回（掴み直しの 180° など）では、足が床を滑らないよう体を少し浮かせる（見た目のみ）。
+      // 姿勢を組む前（モデルの位置）に足すと、遷移ブレンド中の腰の補間に打ち消されるので、最後に足す。
+      const lift = animator.visualLift;
+      if (lift > 0) {
+        vrm.scene.position.y += lift;
+        vrm.scene.updateMatrixWorld(true);
+      }
+    }
     // 彼女の体（敵の掴み・拳が合わせる先）。シーンのワールド位置のまま渡す（敵の骨格も同じ空間に置いてある）。
+    // 姿勢を当てたあとの値なので、旋回中でも敵の IK は同じコマの前腕を狙える。
     const wp = (t: { node: THREE.Object3D } | null | undefined) => (t ? t.node.getWorldPosition(new THREE.Vector3()) : null);
     const targetRig = playerRig && playerRig.Ready ? {
       head: wp(playerRig.Head), neck: wp(playerRig.Neck), hips: wp(playerRig.Hips), chest: wp(playerRig.Chest), spine: wp(playerRig.Spine),
@@ -632,10 +646,10 @@ function frame() {
     proxyVersion++;
     // 馬乗りの拳の当たり判定: 打つ側の拳（偶数発は右、奇数発は左）から彼女の頭までの距離（Unity の `Vector3.Distance(Fist(LeftPunch), Head)`）。
     const mountFigure = figures.find(f => f.brain === (session.mount.attacker as unknown));
-    if (mountFigure && playerRig?.Head) {
+    if (mountFigure && mountHead) {
       const fist = (session.mount.s.punches & 1) !== 0 ? mountFigure.runner.joints.fistL : mountFigure.runner.joints.fistR;
       mountFigure.runner.holder.updateWorldMatrix(true, true);
-      session.mountFistDistance = fist.getWorldPosition(new THREE.Vector3()).distanceTo(playerRig.Head.node.getWorldPosition(new THREE.Vector3()));
+      session.mountFistDistance = fist.getWorldPosition(new THREE.Vector3()).distanceTo(mountHead);
     } else {
       session.mountFistDistance = null;
     }
@@ -643,11 +657,6 @@ function frame() {
     session.mountStrikeExternal = true;
     session.resolveMountStrike();
     if (vrm && animator) {
-      vrm.scene.position.set(session.body.position.x, session.body.position.y, session.body.position.z);
-      vrm.scene.rotation.set(0, session.body.yaw, 0);
-      vrm.humanoid.resetNormalizedPose();
-      vrm.scene.updateMatrixWorld(true);
-      animator.lateUpdate({ time: session.now, deltaTime: dt, unscaledDeltaTime: raw, hitStopActive: false });
       // 羽交い締め: 彼女の腕を拘束役の胸へ押し付ける（Unity の BearHugPose.BracePlayerArm）。
       if (playerRig?.Ready && session.grapple.isGrappled && session.grapple.kind === GrappleKind.BearHug) {
         const holder = figures.find(f => f.brain === session.grapple.session.captor);

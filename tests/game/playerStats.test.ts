@@ -97,6 +97,27 @@ describe('ダウン', () => {
     s.forceDown({ reason: 'x' });
     expect(s.isDown).toBe(false);
   });
+
+  test('HP が尽きたら、立ったままでもダウン相当になる（もがいても起き上がらない）', () => {
+    const s = make();
+    s.state.applyHpDamage(1000);
+    expect(s.isDead).toBe(true);
+    s.update(1 / 60);
+    expect(s.isDown, '死亡はダウン扱い').toBe(true);
+    run(s, 2, { strugglePressed: true });
+    expect(s.isDown, '死んでいる間は倒れたまま').toBe(true);
+    expect(s.isGettingUp).toBe(false);
+    s.restoreAll();
+    expect(s.isDown, '復帰でダウンが解ける').toBe(false);
+  });
+
+  test('拘束されたまま HP が尽きてもダウン相当になる', () => {
+    const s = make();
+    s.grapple = { isGrappled: true, captor };
+    hit(s, inFront(captor), new AttackData({ kind: AttackKind.Light, damage: 1000 }));
+    expect(s.isDead).toBe(true);
+    expect(s.isDown, '拘束中に死んだら倒れ扱い').toBe(true);
+  });
 });
 
 describe('起き上がり', () => {

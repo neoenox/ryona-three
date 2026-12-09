@@ -267,6 +267,19 @@ describe('PlayerFace 平常・倒れている間', () => {
     expect(t.face.eyeCloseWeight).toBe(0);
   });
 
+  it('死んだら目を閉じ、まばたきしない（ダウン相当の死も同じ）。復帰したら開く', () => {
+    const t = setup();
+    t.state.dead = true;
+    t.state.anim = animOf({ state: FaceAnimState.Down, stateTime: 0.1, stateDuration: 1 });
+    t.step(0.05, 12);
+    expect(t.face.eyeCloseWeight).toBe(1);
+    expect(t.face.blinkAmount(), '死亡中はまばたきしない').toBe(0);
+    expect((t.sink as FakeSink).exp.blink, 'まぶたは閉じたまま').toBe(1);
+    t.state.dead = false;
+    t.step(0.05, 12);
+    expect(t.face.eyeCloseWeight).toBe(0);
+  });
+
   it('グロッキー（dangle > 0.5）や抱え上げでは目を閉じる', () => {
     const t = setup();
     t.state.anim = animOf({ heldComboDangle: 0.6 });
