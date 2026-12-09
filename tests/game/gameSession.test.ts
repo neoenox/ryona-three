@@ -131,7 +131,7 @@ describe('GameSession 結合', () => {
     seen = s.hudView.grappleText;
     expect(s.hudView.grappleVisible).toBe(true);
     expect(seen).toContain('拘束中');
-    expect(seen).toContain('J / K / L を連打して脱出');
+    expect(seen).toContain('J / K を連打して脱出');
   });
 
 

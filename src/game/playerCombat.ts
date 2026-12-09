@@ -2,7 +2,7 @@
 // ダメージ計算は DamageResolver（EnemyBrain.takeHit）に丸投げし、ここは「いつ・誰に」だけを扱う。
 // Unity の MonoBehaviour 依存（入力・敵の登録簿・アニメータ・モーター・拘束・手首ロック・時計）は、注入して持つ。
 import * as THREE from 'three';
-import { AttackData, AttackLibrary, CombatState, HitResult } from '../core';
+import { AttackData, AttackKind, AttackLibrary, CombatState, HitResult } from '../core';
 import { RyonaConfig } from './config/ryonaConfig';
 import { PlayerGrapple } from './playerGrapple';
 import { PlayerMotor } from './playerMotor';
@@ -10,11 +10,10 @@ import { PlayerStats } from './playerStats';
 import { Signal } from './signal';
 import { Mathf } from '../unity/math';
 
-/** 攻撃の入力（InputReader の Light / Heavy / Break）。 */
+/** 攻撃の入力（InputReader の Light / Heavy = パンチ / キック）。 */
 export interface CombatInput {
   lightPressed(): boolean;
   heavyPressed(): boolean;
-  breakPressed(): boolean;
   /** 検証用: 常に左で打つ（-leftpunch）。 */
   readonly forceLeftPunch?: boolean;
 }
@@ -29,9 +28,15 @@ export interface CombatEnemy {
 
 /** 彼女のアニメータのうち、戦闘が触る部分（CharacterAnimator がこの形を満たす）。 */
 export interface CombatAnimator {
+  /** 0 = 右パンチ、1 = 左パンチ。キックは 0。 */
   ComboStep: number;
   readonly stateTime?: number;
-  readonly rig?: { readonly Ready: boolean; readonly LHand: { readonly position: THREE.Vector3 } | null; readonly RHand: { readonly position: THREE.Vector3 } | null } | null;
+  readonly rig?: {
+    readonly Ready: boolean;
+    readonly LHand: { readonly position: THREE.Vector3 } | null;
+    readonly RHand: { readonly position: THREE.Vector3 } | null;
+    readonly RFoot?: { readonly position: THREE.Vector3 } | null;
+  } | null;
   cancelAim(): void;
   aimAt(worldPoint: THREE.Vector3, maxDegrees: number): void;
 }
@@ -62,6 +67,8 @@ export class PlayerCombat {
   bodyRadius = 0.24;
   /** 拳が届く間合い。ここまで踏み込んで殴る。 */
   hitGap = 0.90;
+  /** キックが届く間合い。脚の方が長いので拳より広い。 */
+  kickGap = 1.05;
 
   // --- オートエイム ---
   /** この距離までの敵には、攻撃の出始めに向きを合わせる。 */
@@ -74,7 +81,7 @@ export class PlayerCombat {
   settleEpsilon = 0.001;
   /** 硬直中に押された攻撃を覚えておく時間（先行入力）。0 にすると完全に無視。 */
   inputBufferSeconds = 0.15;
-  /** 3 段コンボの受付時間。この秒数内に弱を押すと次の段へ進む。 */
+  /** パンチの左右を切り替える受付時間。この秒数内に J を押すと反対の腕で打つ。 */
   comboWindowSeconds = 0.45;
   /**
    * 拘束を解かれた直後に、新しい攻撃を受け付けない秒数。拘束中はもがきのために連打するので、解除の瞬間に押されていた分がそのまま攻撃になると、
@@ -99,7 +106,7 @@ export class PlayerCombat {
   private bufferedAge = 0;
   private settleLogged = false;
 
-  // 何段目か（0 = 右, 1 = 左, 2 = 強）と、そのコンボを受け付ける期限。
+  // 何段目か（0 = 右パンチ, 1 = 左パンチ）と、その切り替えを受け付ける期限。
   private bufferedStep = 0;
   private _comboStep = 0;
   private comboUntil = 0;
@@ -156,7 +163,7 @@ export class PlayerCombat {
     // 手首ロック中は攻撃ではなく輪を割る入力として扱う（バッファにも積まない）。
     const wrist = this.deps.wristLock;
     if (wrist && wrist.isLocked) {
-      if (input.lightPressed() || input.heavyPressed() || input.breakPressed()) wrist.breakInput();
+      if (input.lightPressed() || input.heavyPressed()) wrist.breakInput();
       this.cancelAttack();
       this.buffered = null;
       return;
@@ -209,21 +216,19 @@ export class PlayerCombat {
     if (this.tryConsumeBuffered()) return;
 
     if (input.lightPressed()) {
-      const { attack, step } = this.resolveLight();
+      const { attack, step } = this.resolvePunch();
       this.begin(attack, step);
     } else if (input.heavyPressed()) {
-      this.begin(AttackLibrary.heavy());
-    } else if (input.breakPressed()) {
-      this.begin(AttackLibrary.breakAttack());
+      this.begin(AttackLibrary.kick());
     }
   }
 
-  /** 弱の段数を進めて、撃つ攻撃と段数を返す。2 段目は左腕、3 段目は強（フィニッシュ）。時間が空いたら 1 段目に戻る。 */
-  private resolveLight(): { attack: AttackData; step: number } {
-    let step = this.now <= this.comboUntil ? (this._comboStep + 1) % 3 : 0;
+  /** パンチの腕を決める。受付時間内に続けて押すと右→左→右と入れ替わる。時間が空いたら右腕に戻る。 */
+  private resolvePunch(): { attack: AttackData; step: number } {
+    const step = this.now <= this.comboUntil ? (this._comboStep + 1) % 2 : 0;
     // 検証用: 常に左で打つ（-leftpunch）
-    if (this.deps.input.forceLeftPunch) step = 1;
-    return { attack: step === 2 ? AttackLibrary.heavy() : AttackLibrary.light(), step };
+    if (this.deps.input.forceLeftPunch) return { attack: AttackLibrary.punch(), step: 1 };
+    return { attack: AttackLibrary.punch(), step };
   }
 
   /** 攻撃中／足の戻り待ちに押された攻撃を 1 つだけ覚えておく。古くなったものは捨てる（押しっぱなしで勝手に撃ち続けない）。 */
@@ -231,7 +236,7 @@ export class PlayerCombat {
     if (this.buffered) {
       this.bufferedAge += this.dt;
       if (this.bufferedAge > this.inputBufferSeconds) {
-        // 段数も一緒に捨てる。残すと、次に強 / 崩しを出したときに古い段数（＝左腕）が当たり判定と姿勢へ漏れる。
+        // 段数も一緒に捨てる。残すと、次にキックを出したときに古い段数（＝左腕）が当たり判定と姿勢へ漏れる。
         this.buffered = null;
         this.bufferedStep = 0;
       }
@@ -242,14 +247,12 @@ export class PlayerCombat {
     const input = this.deps.input;
 
     if (input.lightPressed()) {
-      // 連続で弱を押すと 右 → 左 → 強 の 3 段になる。
-      const r = this.resolveLight();
+      // 連続で J を押すと 右 → 左 で打ち分ける。
+      const r = this.resolvePunch();
       pressed = r.attack;
       step = r.step;
     } else if (input.heavyPressed()) {
-      pressed = AttackLibrary.heavy();
-    } else if (input.breakPressed()) {
-      pressed = AttackLibrary.breakAttack();
+      pressed = AttackLibrary.kick();
     }
 
     if (!pressed) return;
@@ -272,8 +275,8 @@ export class PlayerCombat {
   }
 
   /**
-   * 攻撃を始める。step は弱の段数（0 = 右, 1 = 左, 2 = 強）。強 / 崩しは必ず 0。
-   * 先行入力の段数をここで受け取らないと、時間切れした段数が残って強攻撃の当たり判定が左拳の位置で取られる（実測）。
+   * 攻撃を始める。step はパンチの腕（0 = 右, 1 = 左）。キックは必ず 0。
+   * 先行入力の段数をここで受け取らないと、時間切れした段数が残ってキックの当たり判定が左拳の位置で取られる（実測）。
    */
   begin(attack: AttackData, step = 0): void {
     this.attack = attack;
@@ -281,7 +284,7 @@ export class PlayerCombat {
     this.hitDone = false;
 
     // 何段目かは姿勢の左右反転に使う。攻撃の種類が違えば必ず 1 段目扱い。
-    this._comboStep = Mathf.clamp(step, 0, 2);
+    this._comboStep = attack.kind === AttackKind.Kick ? 0 : Mathf.clamp(step, 0, 1);
     this.bufferedStep = 0;
     this.comboUntil = this.now + attack.totalSeconds + this.comboWindowSeconds;
 
@@ -293,10 +296,11 @@ export class PlayerCombat {
     }
     this.aimAtNearestEnemy();
 
-    // 踏み込み。拳が届く間合い（hitGap）までだけ詰める。距離を見ずに固定量だと、近いときに拳が体へ入り、遠いときに届かない。
+    // 踏み込み。拳（または足）が届く間合いまでだけ詰める。距離を見ずに固定量だと、近いときに拳が体へ入り、遠いときに届かない。
     if (this.motor) {
+      const gap = attack.kind === AttackKind.Kick ? this.kickGap : this.hitGap;
       let lunge = attack.lungeDistance;
-      if (this.aimDistance > 0.01) lunge = Mathf.clamp(this.aimDistance - this.hitGap, 0, attack.lungeDistance);
+      if (this.aimDistance > 0.01) lunge = Mathf.clamp(this.aimDistance - gap, 0, attack.lungeDistance);
       // 踏み込みは打撃の 1 コマあたりの移動を増やさないよう、発生＋持続に分けて運ぶ。
       this.motor.lunge(lunge, attack.startupSeconds + attack.activeSeconds + attack.recoverySeconds * 0.6, attack.id);
     }
@@ -412,12 +416,16 @@ export class PlayerCombat {
     return d.length() <= this.fistRadius + this.bodyRadius;
   }
 
-  /** 拳の実際の位置。当たり判定を「見えている拳」に寄せるための基準。VRM の読み込み前は attackOrigin で代用する。 */
+  /** 攻撃が当たる点。パンチは拳、キックは右足。VRM の読み込み前は attackOrigin で代用する。 */
   fistPoint(): THREE.Vector3 {
     const rig = this.anim?.rig;
     if (rig && rig.Ready) {
-      const hand = this._comboStep === 1 ? rig.LHand : rig.RHand;
-      if (hand) return hand.position.clone();
+      if (this.attack?.kind === AttackKind.Kick) {
+        if (rig.RFoot) return rig.RFoot.position.clone();
+      } else {
+        const hand = this._comboStep === 1 ? rig.LHand : rig.RHand;
+        if (hand) return hand.position.clone();
+      }
     }
     return this.deps.attackOrigin?.() ?? this.deps.body.position.clone();
   }

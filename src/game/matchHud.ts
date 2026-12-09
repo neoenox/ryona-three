@@ -197,7 +197,7 @@ export class MatchHud {
     const downLeft = Math.max(0, CombatConstants.MaxFlinch - p.flinch);
     const lightHits = Math.ceil(downLeft / LightFlinch);
     const heavyHits = Math.ceil(downLeft / HeavyFlinch);
-    view.downHitsText = p.isDown ? 'ダウン中' : downLeft <= 0 ? '上限到達' : `弱あと${lightHits}発 / 強あと${heavyHits}発`;
+    view.downHitsText = p.isDown ? 'ダウン中' : downLeft <= 0 ? '上限到達' : `パンチあと${lightHits}発 / キックあと${heavyHits}発`;
 
     const bellyLeft = Math.max(0, CombatConstants.MaxHeldBellyDamage - p.heldBellyDamage);
     const punchHits = Math.ceil(bellyLeft / CombatConstants.HeldBellyPunchDamage);
@@ -239,7 +239,7 @@ export class MatchHud {
   private wristLock(snap: HudSnapshot, view: HudView): void {
     const w = snap.wrist;
     view.wristVisible = !!w && w.isLocked;
-    if (w && w.isLocked) view.wristText = `手首ロック — J/K/L で割る ${w.inputs}/${w.inputsToBreak}　${w.remaining.toFixed(1)}s`;
+    if (w && w.isLocked) view.wristText = `手首ロック — J/K で割る ${w.inputs}/${w.inputsToBreak}　${w.remaining.toFixed(1)}s`;
   }
 
   /** 掴まれている間だけ、画面下中央に「連打しろ」とバーを出す。数値は PlayerGrapple が持っているので、ここは見た目だけ。 */
@@ -295,7 +295,7 @@ export class MatchHud {
           : g.kind === GrappleKind.AnkleGrab ? '（足を掴まれている）' : '';
 
     const { tail, danger } = this.grappleTail(g, bp);
-    const escapeHint = g.isStruggleSuppressed ? '連打は一時停止中' : 'J / K / L を連打して脱出';
+    const escapeHint = g.isStruggleSuppressed ? '連打は一時停止中' : 'J / K を連打して脱出';
     view.grappleText = `拘束中${where}　${tail}\n${escapeHint}　${g.inputCount}/${need}`;
     view.grappleColor = danger ? DANGER : lerpColor(GRAPPLE_RED, GRAPPLE_GREEN, progress);
     view.grappleFill = progress;

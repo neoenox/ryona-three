@@ -26,7 +26,7 @@ function make(opts: { args?: string[]; pad?: () => GamepadLike | null; now?: () 
 }
 
 describe('キーボード', () => {
-  test('J / K / L は押された瞬間だけ 1 フレーム true。押しっぱなしでは繰り返さない', () => {
+  test('J / K は押された瞬間だけ 1 フレーム true。押しっぱなしでは繰り返さない', () => {
     const { r, target } = make();
     r.beginFrame();
     target.fire('keydown', { code: 'KeyJ' });
@@ -40,8 +40,6 @@ describe('キーボード', () => {
     target.fire('keyup', { code: 'KeyJ' });
     target.fire('keydown', { code: 'KeyK' });
     expect(r.heavyPressed()).toBe(true);
-    target.fire('keydown', { code: 'KeyL' });
-    expect(r.breakPressed()).toBe(true);
   });
 
   test('R / G / P / Space は押された瞬間。レバガチャは攻撃キーとスペースのどれでも 1 回', () => {
@@ -122,7 +120,7 @@ describe('ゲームパッド', () => {
     expect(Math.hypot(m.x, m.y)).toBeCloseTo(1, 6);
   });
 
-  test('ボタン: A = 弱 / X = 強 / Y = 崩し / スタート = リスタート。押された瞬間だけ', () => {
+  test('ボタン: A = パンチ / X = キック / スタート = リスタート。押された瞬間だけ', () => {
     let g: GamepadLike | null = pad();
     const { r } = make({ pad: () => g });
     r.beginFrame();
@@ -137,8 +135,6 @@ describe('ゲームパッド', () => {
     r.endFrame();
     g = pad([0, 0, 0, 0], [2]);
     r.beginFrame(); expect(r.heavyPressed()).toBe(true); r.endFrame();
-    g = pad([0, 0, 0, 0], [3]);
-    r.beginFrame(); expect(r.breakPressed()).toBe(true); r.endFrame();
     g = pad([0, 0, 0, 0], [9]);
     r.beginFrame(); expect(r.restartPressed()).toBe(true); r.endFrame();
   });
@@ -169,21 +165,19 @@ describe('自動検証用の強制入力（起動引数）', () => {
     expect(make({ args: ['-leftpunch'] }).r.forceLeftPunch).toBe(true);
   });
 
-  test('-holdattack: 1.2 秒で最初の予約 → 弱 → 強 → 崩し の順に、一致した種類だけが消費する。予約は保持される', () => {
+  test('-holdattack: 1.2 秒で最初の予約 → パンチ → キック の順に、一致した種類だけが消費する。予約は保持される', () => {
     const { r, log } = make({ args: ['-holdattack'] });
     r.beginFrame(1.0);
     expect(r.lightPressed()).toBe(false);
     r.beginFrame(0.3);
-    expect(r.heavyPressed()).toBe(false); // 今は弱の番
+    expect(r.heavyPressed()).toBe(false); // 今はパンチの番
     expect(r.lightPressed()).toBe(true);
     expect(r.lightPressed()).toBe(false); // 消費済み
     r.beginFrame(1.7); // 間隔 1.6 秒
-    expect(r.lightPressed()).toBe(false); // 次は強
+    expect(r.lightPressed()).toBe(false); // 次はキック
     expect(r.heavyPressed()).toBe(true);
     r.beginFrame(1.7);
-    expect(r.breakPressed()).toBe(true);
-    r.beginFrame(1.7);
-    expect(r.lightPressed()).toBe(true); // 3 つで一巡
+    expect(r.lightPressed()).toBe(true); // 2 つで一巡
     expect(log.some(l => l.includes('auto attack'))).toBe(true);
   });
 
