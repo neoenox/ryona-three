@@ -1075,11 +1075,11 @@ export class CharacterAnimator implements GrabbedHost {
     return p;
   }
 
-  /** 立ち（自然体）。半身の構えは作らず、呼吸と体重移動だけを足す。 */
+  /** 立ち（構え）。拳を顎の高さへ上げ、脇を締め、前足に体重を乗せる。呼吸と体重移動だけを足す。 */
   poseIdle(): PoseValues {
     const pose = this.poseDefaults();
-    // Stance（構え）は他状態が使うので、ここで自然体の値へ上書きする。腕は体の横へ下ろし、
-    // 肘を軽く曲げて手が腿の前に来るようにする（完全に真っ直ぐだと棒立ちに見える）。
+    // 武闘家の構え（2026-12-09）: 両腕は下ろさず、肘を体の横に落として前腕を立て、拳を顎の高さへ置く。
+    // Stance（半身の構え）を土台に、後ろの手（左）は頬の横、前の手（右）は顎の高さでわずかに前へ出す。
     const t = this.time;
     const shift = Math.sin(t * 0.62);
     const bounce = Math.sin(t * 3.4) * 0.004;
@@ -1095,25 +1095,25 @@ export class CharacterAnimator implements GrabbedHost {
     const breathHips = Math.sin(t * breathRate - 0.30);
     const breathHead = Math.sin(t * breathRate - 0.85);
 
-    // 腰は構え（−0.085）より浅い −0.04。膝を曲げすぎず、体重移動だけを小さく足す。
-    pose.HipsOffset.y = -0.04 + breathHips * 0.006 * breathAmp + bounce - 0.02 * this._tired;
+    // 腰は構え（−0.085）に近い −0.065。膝を落として前足へ体重を乗せ、前後はわずかに前へ。
+    pose.HipsOffset.y = -0.065 + breathHips * 0.006 * breathAmp + bounce - 0.02 * this._tired;
     pose.HipsOffset.x = shift * 0.006;
-    pose.HipsOffset.z = 0.005;
+    pose.HipsOffset.z = 0.015;
 
-    // 戦う姿勢。半身を少しだけ作り、上体は前へ。後ろ反りにはしない。
-    pose.TorsoPitch = 5 + slowBreath * 0.7 * breathAmp + 4 * this._tired;
-    pose.TorsoYaw = -12 + shift * 1.2;
+    // 戦う姿勢。半身を強め、上体は前へ。後ろ反りにはしない。
+    pose.TorsoPitch = 7 + slowBreath * 0.7 * breathAmp + 4 * this._tired;
+    pose.TorsoYaw = -20 + shift * 1.2;
     pose.TorsoRoll = shift * 0.6;
-    pose.HeadYaw = 10 - shift * 0.8;
+    pose.HeadYaw = 16 - shift * 0.8;
     pose.HeadPitch = 1 + breathHead * 0.5 * breathAmp + 2 * this._tired;
 
-    // 腕は下ろしたまま。半身の構えだけ残し、拳は顔の前に上げない。
-    // 肘を軽く曲げ、手は腿の前に置く。疲れるとさらに垂れる。
-    const droop = 0.5 * this._tired;
-    pose.ArmLUpper = lerpV(v3(0.33, -0.98, -0.02), v3(0.30, -1.05, 0.02), droop);
-    pose.ArmLFore = lerpV(v3(0.10, -1, 0.20), v3(0.10, -1.05, 0.22), droop);
-    pose.ArmRUpper = lerpV(v3(-0.33, -0.98, -0.02), v3(-0.30, -1.05, 0.02), droop);
-    pose.ArmRFore = lerpV(v3(-0.10, -1, 0.20), v3(-0.10, -1.05, 0.22), droop);
+    // 拳を顎の高さへ。肘は体の横に落として脇を締め、前腕を立てる（疲れると拳が下がる）。
+    // 後ろの手（左）は頬の横、前の手（右）は顎の高さでわずかに前。
+    const droop = this._tired;
+    pose.ArmLUpper = lerpV(v3(0.14, -0.60, 0.56), v3(0.20, -0.80, 0.34), droop);
+    pose.ArmLFore = lerpV(v3(0.02, 0.80, 0.40), v3(0.07, 0.55, 0.36), droop);
+    pose.ArmRUpper = lerpV(v3(-0.22, -0.66, 0.56), v3(-0.26, -0.82, 0.38), droop);
+    pose.ArmRFore = lerpV(v3(-0.04, 0.62, 0.66), v3(-0.06, 0.44, 0.56), droop);
 
     // 呼吸で手がわずかに上下する。腕を完全に止めると「止め絵」に見える。
     const armBreath = slowBreath * 0.013 * breathAmp;
@@ -1122,10 +1122,10 @@ export class CharacterAnimator implements GrabbedHost {
     pose.ArmRUpper.add(v3(0, armBreath * 0.8, 0));
     pose.ArmRFore.add(v3(0, armBreath * 0.5, 0));
 
-    // 掌は腿の側へ向ける（構え用の HandRoll は使わない）。手首も完全には止めない。
-    pose.HandRollL = Math.sin(t * 0.83) * 2.5;
-    pose.HandRollR = Math.sin(t * 0.71 + 1.7) * 2.5;
-    pose.Grip = 0.5 - 0.2 * this._tired;
+    // 掌は体の中心へ向け、拳を握る（開いた手は構えに見えない）。手首も完全には止めない。
+    pose.HandRollL = Stance.HandRollL + Math.sin(t * 0.83) * 2.5;
+    pose.HandRollR = Stance.HandRollR + Math.sin(t * 0.71 + 1.7) * 2.5;
+    pose.Grip = 0.85 - 0.2 * this._tired;
 
     // 振りほどいた直後は両手で突き放す（立ち姿へ戻る前に 1 拍だけ入れる）。
     if (this._shoveTime > 0) {
@@ -1147,10 +1147,10 @@ export class CharacterAnimator implements GrabbedHost {
       pose.Grip = Mathf.lerp(pose.Grip, 0.35, s);
     }
 
-    // 左足を半歩前、右足を半歩後ろ。腰幅は保ち、構えほど深くしない。
-    // ローカルの −X が彼女の左。
-    pose.FootL.add(v3(-0.04, 0, -0.10));
-    pose.FootR.add(v3(0.04, 0, 0.08));
+    // 右足を半歩前、左足を後ろへ引いた構え（Stance と同じ前後）。腰幅は保つ。
+    // ローカルの −X が彼女の左、＋Z が前。
+    pose.FootL.add(v3(-0.05, 0, -0.14));
+    pose.FootR.add(v3(0.05, 0, 0.11));
     return pose;
   }
 
