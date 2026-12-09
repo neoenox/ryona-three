@@ -13,7 +13,7 @@ import { LaunchOptions } from '../../src/game/launchOptions';
 
 describe('CameraDirector.update の GameSession 結線', () => {
   // it.skip → it への切り替えは lead が Phase 2 で行う。
-  it('死亡後 0.5 秒で deathFramingActive=true と pushDistance(1.25) / pushPivot(-0.85) が入る', () => {
+  it('死亡後 0.5 秒で deathFramingActive=true と pushDistance(1.0) / pushPivot(-1.3) が入る', () => {
     const s = new GameSession({ enemyCount: 3, launch: new LaunchOptions([]), random: () => 0.5 });
     const pushDistance = vi.spyOn(s.cameraDirector.rig!, 'pushDistance');
     const pushPivot = vi.spyOn(s.cameraDirector.rig!, 'pushPivot');
@@ -28,8 +28,9 @@ describe('CameraDirector.update の GameSession 結線', () => {
     expect(pushPivot).toHaveBeenCalled();
     const lastDistance = pushDistance.mock.calls.at(-1);
     const lastPivot = pushPivot.mock.calls.at(-1);
-    expect(lastDistance?.[0]).toBeCloseTo(1.25, 6);
-    expect(lastPivot?.[0]).toBeCloseTo(-0.85, 6);
+    // Unity の 1.25 / -0.85 は three.js 版では deathPullOverride / deathPivotOverride で詰めている（HUD 回避）。
+    expect(lastDistance?.[0]).toBeCloseTo(1.0, 6);
+    expect(lastPivot?.[0]).toBeCloseTo(-1.3, 6);
   });
 
   it('生存中は deathFramingActive が false のまま', () => {

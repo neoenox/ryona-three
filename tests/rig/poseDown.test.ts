@@ -80,6 +80,23 @@ describe('PoseStagger: 怯み', () => {
     expect(hipsDrop(h)).toBeLessThan(hipsDrop(bodyH));
   });
 
+  test('怯みで接地した足が 1 コマで滑らない（上体は速く崩れても足は引きずる）', () => {
+    const h = setup();
+    step(h, 0.3);
+    const foot = h.sk.rig.LFoot!;
+    let prev = foot.position.clone();
+    hit(h, PunchZone.Body);
+    let maxSlip = 0;
+    for (let i = 0; i < 30; i++) {
+      step(h, DT);
+      const p = foot.position;
+      maxSlip = Math.max(maxSlip, Math.hypot(p.x - prev.x, p.z - prev.z));
+      prev = p.clone();
+    }
+    // 上体と同じ速さで足を動かすと、接地した足が 1 コマ 9.9cm 滑ってワープしたように見えた（実 VRM 実測）。
+    expect(maxSlip).toBeLessThan(0.05);
+  });
+
   test('重い一撃ほど長く、ゆっくり揺れる（減衰が小さい）。軽い一撃は早く戻る', () => {
     const light = setup(), heavy = setup();
     step(light, 0.2); step(heavy, 0.2);
@@ -158,12 +175,175 @@ describe('PoseDown: 倒れる', () => {
     expect(Math.max(...ys) - Math.min(...ys)).toBeLessThan(0.05);
   });
 
+  test('死んだら息をしない（倒れたままの体が上下し続けない）', () => {
+    const h = setup();
+    knockDown(h);
+    step(h, 1.3);
+    // 生きているあいだは浅い息で腰が動いている
+    const alive: number[] = [];
+    for (let i = 0; i < 90; i++) { step(h, DT); alive.push(h.sk.rig.Hips!.position.y); }
+    expect(Math.max(...alive) - Math.min(...alive)).toBeGreaterThan(0.004);
+
+    h.stats.state.applyHpDamage(10000);
+    expect(h.stats.isDead).toBe(true);
+    step(h, 0.6); // 脱力して呼吸が止まるまで
+    const dead: number[] = [];
+    for (let i = 0; i < 90; i++) { step(h, DT); dead.push(h.sk.rig.Hips!.position.y); }
+    expect(Math.max(...dead) - Math.min(...dead)).toBeLessThan(0.0005);
+  });
+
+  test('死んで数秒たつと、立てた膝が外へ滑り落ちて脚が伸びる（二次モーション）', () => {
+    const h = setup();
+    knockDown(h);
+    step(h, 1.6);
+    const r = h.sk.rig;
+    const kneeAlive = r.LLowerLeg!.position.y;
+    const reachAlive = distance(r.Hips!.position, r.LFoot!.position);
+
+    h.stats.state.applyHpDamage(10000);
+    step(h, 0.9); // 呼吸が止まるまで。この時点では膝を立てたまま
+    const kneeEarly = r.LLowerLeg!.position.y;
+    expect(kneeEarly).toBeGreaterThan(kneeAlive - 0.02);
+
+    let last = kneeEarly;
+    let maxFrameStep = 0;
+    for (let i = 0; i < 180; i++) {
+      step(h, DT);
+      maxFrameStep = Math.max(maxFrameStep, Math.abs(r.LLowerLeg!.position.y - last));
+      last = r.LLowerLeg!.position.y;
+    }
+    const kneeLate = r.LLowerLeg!.position.y;
+
+    // 膝が落ちて、腰から足首までの距離が伸びる（脚が伸びる）
+    expect(kneeLate).toBeLessThan(kneeEarly - 0.07);
+    expect(distance(r.Hips!.position, r.LFoot!.position)).toBeGreaterThan(reachAlive + 0.05);
+    // 右脚（もともと伸びている）と同じ高さまで寝る
+    expect(Math.abs(kneeLate - r.RLowerLeg!.position.y)).toBeLessThan(0.03);
+    // 足首は床に残る（膝だけが滑り落ちる）
+    expect(r.LFoot!.position.y).toBeGreaterThan(0);
+    expect(r.LFoot!.position.y).toBeLessThan(0.2);
+    // 1 コマで飛ばない（滑らかに落ちる）
+    expect(maxFrameStep).toBeLessThan(0.012);
+  });
+
   test('腰は床の下へ潜らない（クランプ 0.11m）', () => {
     const h = setup();
     knockDown(h);
     let minY = 99;
     for (let i = 0; i < 150; i++) { step(h, DT); minY = Math.min(minY, h.sk.rig.Hips!.position.y); }
     expect(minY).toBeGreaterThan(0.08);
+  });
+
+  test('うつ伏せで倒れきると、左右の足首が同じ高さで床に着く（左脚だけ浮かない）', () => {
+    const h = setup();
+    step(h, 0.2);
+    for (let i = 0; i < 9; i++) h.stats.receiveHit(new CombatState(), AttackLibrary.light(), { position: { x: 0, y: 0, z: -1 } });
+    step(h, 1.4);
+    const r = h.sk.rig;
+    // 左脚だけ下向きポールのままだと、膝が床を割るのを避ける膝保護が足首を 4.6cm 吊り上げていた。
+    expect(Math.abs(r.LFoot!.position.y - r.RFoot!.position.y)).toBeLessThan(0.02);
+  });
+
+  test('仰向けで倒れきったあと、指先が床の下へ潜らない（手首だけでなく指先まで見る）', () => {
+    const h = setup();
+    knockDown(h);
+    step(h, 1.4);
+    const r = h.sk.rig;
+    let minTip = 99;
+    for (let i = 0; i < 120; i++) {
+      step(h, DT);
+      for (const left of [true, false]) {
+        const tip = r.lowestFingerBone(left);
+        if (tip) minTip = Math.min(minTip, tip.position.y);
+      }
+    }
+    // 手首だけを 2.5cm 上に保つと、仰向けで小指の先が床下 5.7cm まで潜っていた。
+    expect(minTip).toBeGreaterThan(-0.01);
+  });
+
+  test('うつ伏せで倒れきると、左右の膝が同じ高さで床に近い（脚を伸ばす長さは実測の脚長から出す）', () => {
+    const h = setup();
+    step(h, 0.2);
+    for (let i = 0; i < 9; i++) h.stats.receiveHit(new CombatState(), AttackLibrary.light(), { position: { x: 0, y: 0, z: -1 } });
+    step(h, 1.4);
+    const r = h.sk.rig;
+    const kl = r.LLowerLeg!.position.y;
+    const kr = r.RLowerLeg!.position.y;
+    // 実モデルでは脚長を 0.84 決め打ちにすると右脚だけ届かず、膝が 1.2cm 浮いていた（このテスト骨格はたまたま 0.84 に近い）。
+    expect(Math.abs(kl - kr)).toBeLessThan(0.02);
+    expect(kl).toBeLessThan(0.12);
+  });
+
+  test('指が真下を向いていても、手首を返して指先を床の上へ戻す（回す軸が決まらないときの逃げ道）', () => {
+    const h = setup();
+    knockDown(h);
+    step(h, 1.4);
+    const hand = h.sk.rig.LHand!;
+    const tip = h.sk.rig.lowestFingerBone(true)!;
+    // いちばん低い指が手首の真下を向くまで手首を回す（吹き飛ばされて着地した瞬間と同じ向き）。
+    // 1 回だけだと別の指がもっと低くなり、その指は斜めを向いていて補正できてしまう。
+    for (let i = 0; i < 4; i++) {
+      const low = h.sk.rig.lowestFingerBone(true)!;
+      const lever = low.position.clone().sub(hand.position).normalize();
+      const q = new THREE.Quaternion().setFromUnitVectors(lever, new THREE.Vector3(0, -1, 0));
+      hand.rotation = q.multiply(hand.rotation);
+    }
+    expect(h.sk.rig.lowestFingerBone(true)!.position.y).toBeLessThan(0.01);
+
+    // 回す軸 cross(lever, up) が 0 になるので、そのままでは補正できず −5.3mm 潜っていた。
+    (h.anim as unknown as { keepHandAboveFloor(left: boolean): void }).keepHandAboveFloor(true);
+    expect(h.sk.rig.lowestFingerBone(true)!.position.y).toBeGreaterThan(0);
+  });
+
+  test('その場で崩れる倒れは、着地の瞬間も手が 1 コマで跳ばない（投げ出しの持ち越しは吹き飛ばしだけ）', () => {
+    const h = setup();
+    step(h, 0.3);
+    knockDown(h);
+    let prev = h.sk.rig.LHand!.position.clone();
+    let maxJump = 0;
+    let maxAt = -1;
+    for (let i = 0; i < 150; i++) {
+      step(h, DT);
+      const d = h.sk.rig.LHand!.position.distanceTo(prev);
+      // 着地（f47 前後）以降だけを見る。落ちていく途中の手は速いのが正しい。
+      if (i >= 46 && d > maxJump) { maxJump = d; maxAt = i; }
+      prev = h.sk.rig.LHand!.position.clone();
+    }
+    // 以前は着地（stateTime 0.80s）の 1 コマで腕が投げ出し位置へ飛び、手が 11.3cm 動いていた。
+    expect(maxJump).toBeLessThan(0.05);
+    expect(maxAt).toBeGreaterThan(0);
+  });
+
+  test('倒れきった瞬間に呼吸が唐突に入らず、腰が 1 コマで跳ねない', () => {
+    const h = setup();
+    knockDown(h);
+    let prev = h.sk.rig.Hips!.position.clone();
+    let maxJump = 0;
+    for (let i = 0; i < 150; i++) {
+      step(h, DT);
+      // 着地（f48 前後）とその跳ね返りが終わってからを見る
+      if (i >= 52) maxJump = Math.max(maxJump, h.sk.rig.Hips!.position.distanceTo(prev));
+      prev = h.sk.rig.Hips!.position.clone();
+    }
+    // 呼吸は rise 0.97（stateTime 0.92s）から始まる。以前はその 1 コマで腰が 1.1cm 跳ねていた。
+    expect(maxJump).toBeLessThan(0.006);
+  });
+
+  test('倒れきる直前も足首は床へ潜らない（体がまだ数度傾いているあいだ、脚を伸ばしても床に残る）', () => {
+    const h = setup();
+    knockDown(h);
+    const floor = h.sk.rig.RestFootL.y;
+    let minL = 99, minR = 99;
+    for (let i = 0; i < 150; i++) {
+      step(h, DT);
+      minL = Math.min(minL, h.sk.rig.LFoot!.position.y);
+      minR = Math.min(minR, h.sk.rig.RFoot!.position.y);
+    }
+    // 以前は着地の 4 コマで 0.026（床の 10cm 下）まで沈み、そのあと 10cm 跳ね戻っていた。
+    expect(minL).toBeGreaterThan(floor - 0.02);
+    expect(minR).toBeGreaterThan(floor - 0.02);
+    // 生きているあいだは片膝を立てたまま（床クランプで膝の上げ下げまで消していない）
+    expect(h.sk.rig.LLowerLeg!.position.y).toBeGreaterThan(h.sk.rig.RLowerLeg!.position.y + 0.05);
   });
 
   test('吹き飛ばされて倒れるときは、空中のあいだ体を倒しきらず、着地してから水平になる', () => {
@@ -189,20 +369,25 @@ describe('PoseDown: 倒れる', () => {
     expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(0.01);
   });
 
-  test('倒れる途中は拳を顔の横へ保ち、腕を横へ開かない（守る形）', () => {
+  test('倒れ始めは腕を前へ出してバランスを取り、着地で床の横へ落ちる', () => {
     const h = setup();
     step(h, 0.2);
     knockDown(h);
-    for (const seconds of [0.4, 0.13]) {
-      step(h, seconds);
-      const r = h.sk.rig;
-      const lh = r.LHand!.position;
-      const rh = r.RHand!.position;
-      const head = r.Head!.position;
-      // 構え 0.30m 程度から離れず、T ポーズのように開かない（実測 0.31m / 0.45m）。
-      expect(Math.max(distance(head, lh), distance(head, rh))).toBeLessThan(0.36);
-      expect(distance(lh, rh)).toBeLessThan(0.55);
-    }
+    step(h, 0.18);
+    const r = h.sk.rig;
+    const hips = r.Hips!.position;
+    const lh = r.LHand!.position;
+    const rh = r.RHand!.position;
+    // 膝が抜ける間、両手を体の前へ出す。T ポーズのように横へ開かない。
+    expect(lh.z).toBeGreaterThan(hips.z + 0.12);
+    expect(rh.z).toBeGreaterThan(hips.z + 0.12);
+    expect(distance(lh, rh)).toBeLessThan(0.60);
+
+    // 着地すると腕は床の横へ落ち、掌を下に向ける。
+    step(h, 1.2);
+    expect(r.LHand!.position.y).toBeLessThan(0.09);
+    expect(r.RHand!.position.y).toBeLessThan(0.09);
+    expect(distance(r.LHand!.position, r.RHand!.position)).toBeGreaterThan(0.60);
   });
 
   test('仰向けで倒れきると、腕は肘を曲げて脇腹の横に落ち、掌が床を向く', () => {
@@ -285,6 +470,31 @@ describe('PoseGetUp: 起き上がり', () => {
     step(h, 0.6);
     expect(h.sk.rig.Head!.position.y).toBeGreaterThan(yPress);
     expect(h.sk.rig.Head!.position.y).toBeGreaterThan(1.0);
+  });
+
+  test('うつ伏せから起き上がる間、膝・脛・足首・つま先が床下へ潜らない（急な腰の上昇にも追従する）', () => {
+    const h = setup();
+    step(h, 0.2);
+    for (let i = 0; i < 9; i++) h.stats.receiveHit(new CombatState(), AttackLibrary.light(), { position: { x: 0, y: 0, z: -1 } });
+    step(h, C.DownDuration + 0.2);
+    h.stats.requestGetUp();
+    const r = h.sk.rig;
+    const parts = (): [string, UTransform | null][] => [
+      ['kneeL', r.LLowerLeg], ['kneeR', r.RLowerLeg],
+      ['footL', r.LFoot], ['footR', r.RFoot],
+      ['toeL', r.LToe], ['toeR', r.RToe],
+    ];
+    let minY = 99, minName = '';
+    let guard = 0;
+    while (h.anim.current !== AnimState.Idle && guard++ < 240) {
+      step(h, DT);
+      for (const [name, t] of parts()) {
+        if (t && t.position.y < minY) { minY = t.position.y; minName = name; }
+      }
+    }
+    // 押し上げで腰が急に上がる 2 フレームだけ、右膝が −2.3cm まで潜っていた（実測）。
+    expect(h.anim.current).toBe(AnimState.Idle);
+    expect(minY, `${minName} が床下 ${minY.toFixed(4)}m`).toBeGreaterThan(0);
   });
 
   test('poseGetUp の u を直接与えて曲線を確かめる: u = 1 は構えと一致', () => {

@@ -118,6 +118,20 @@ export class ProceduralRig {
 
   private bone(id: HumanBodyBones): UTransform | null { return this.bones.get(id); }
 
+  /**
+   * 指の関節（第 1〜3）のうち、いちばん低い骨。手首だけを見る床の判定では、指先が床へ潜るのを見逃す
+   * （実 VRM の仰向けで、手首は 0.03m なのに小指の先が −0.057m だった）。
+   * 指先だけでなく付け根まで見るのは、手首を返して指先を上げると、着地の瞬間に付け根が床へ潜るため。
+   */
+  lowestFingerBone(left: boolean): UTransform | null {
+    let best: UTransform | null = null;
+    for (const id of (left ? LEFT : RIGHT).fingers) {
+      const b = this.bone(id);
+      if (b && (!best || b.position.y < best.position.y)) best = b;
+    }
+    return best;
+  }
+
   capture(): void {
     this.Hips = this.bone('Hips'); this.Spine = this.bone('Spine'); this.Chest = this.bone('Chest');
     this.Neck = this.bone('Neck'); this.Head = this.bone('Head');

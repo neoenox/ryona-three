@@ -116,6 +116,21 @@ describe('PlayerMotor: 吹き飛ばし', () => {
     run(motor, 0.5, { moveX: 1 });
     expect(motor.position.x).toBe(0);
   });
+
+  test('空中で死んでも、その高さで固まらず地面まで落ちて着地する', () => {
+    const { motor, stats } = make();
+    motor.launchBack(0.35, 0.56, { x: -1, y: 0, z: 0 });
+    for (let i = 0; i < 50; i++) motor.update(1 / 240); // 頂点付近まで上昇
+    expect(motor.position.y).toBeGreaterThan(0.4);
+
+    stats.state.applyHpDamage(1000);
+    expect(stats.isDead).toBe(true);
+    const xAtDeath = motor.position.x;
+
+    for (let i = 0; i < 120; i++) motor.update(1 / 240);
+    expect(motor.position.y).toBe(0);
+    near(motor.position.x, xAtDeath, 1e-6); // 死後は横へ滑らない
+  });
 });
 
 describe('PlayerMotor: レーン', () => {

@@ -78,9 +78,13 @@ export class BeltScreenLock {
       this.motor.backLimitX = center - inner;
     }
     if (this.camera) {
+      // カメラのゲートは「歩ける幅」まで開ける（それに従来の揺れ幅を足す）。
+      // 中心 ±gateRange（0.5m）に固定していたため、レーンの端まで歩かれるとカメラが彼女の真横に残り、
+      // 体が画面の端で切れていた（実測: 腰の表示 x=0.03）。歩ける幅は画面幅から測っているので、
+      // 同じ幅までカメラが横に追えば必ず画に収まる（ロック中でもレーンの端でカメラが追従する）。
       const range = Math.max(0.5, this.gateRange);
-      this.camera.gateMaxX = center + range;
-      this.camera.gateMinX = center - range;
+      this.camera.gateMaxX = center + inner + range;
+      this.camera.gateMinX = center - inner - range;
     }
   }
 }

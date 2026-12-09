@@ -461,7 +461,8 @@ export class PlayerFace {
   }
 
   private updateBlink(dt: number): void {
-    if (!this.blinkEnabled) { this.blinkT = -1; return; }
+    // 死んでいる間はまばたきしない（目は閉じたまま。閉じ具合は updateEyesClosed が 1 へ持っていく）。
+    if (!this.blinkEnabled || this.env.isDead) { this.blinkT = -1; return; }
     if (this.blinkT >= 0) {
       this.blinkT += dt;
       if (this.blinkT >= this.blinkSeconds) {
@@ -483,11 +484,14 @@ export class PlayerFace {
     return 1 - (u - 0.55) / 0.45;
   }
 
-  /** 倒れたら目を閉じる。倒れきる手前で閉じ、立ち上がりの途中で開ける。 */
+  /** 倒れたら目を閉じる。倒れきる手前で閉じ、立ち上がりの途中で開ける。死んだら（ダウン相当でも）閉じたまま。 */
   private updateEyesClosed(dt: number): void {
     let target = 0;
     const anim = this.env.anim();
-    if (this.closeEyesWhenDown && anim) {
+    if (this.env.isDead) {
+      // 立ったまま・拘束中に死んだ場合も、倒れて死んだ場合と同じく目を閉じる。
+      target = 1;
+    } else if (this.closeEyesWhenDown && anim) {
       if (anim.state === FaceAnimState.Down) target = this.progress(anim) > this.eyeCloseAtDown ? this.downEyeLid : 0;
       else if (anim.state === FaceAnimState.GetUp) target = this.progress(anim) < this.eyeOpenAtGetUp ? this.downEyeLid : 0;
     }

@@ -196,6 +196,9 @@ export class PlayerStats<B = unknown> {
       }
     }
 
+    // HP が尽きていたら、立ったまま・拘束中でも「倒れた」状態に揃える（死亡はダウン相当）。
+    this.enterDeadDown();
+
     if (this.isDown && !this.isDead && !this._gettingUp && !this.groundMount.blocksGetUp && !input.paused && dt > 0) {
       if ((input.moveSqrMagnitude ?? 0) > 0.04 || input.strugglePressed) this.requestGetUp();
       // 起き上がりの再生が無いときは、自分で 0.8 秒の起き上がりを始める（再生があるなら再生側が beginGetUp を呼ぶ）。
@@ -227,6 +230,21 @@ export class PlayerStats<B = unknown> {
     this._gettingUp = true;
     this._downRemaining = seconds;
     this._downImmuneUntil = this._time + seconds + C.DownImmunitySeconds;
+  }
+
+  /**
+   * HP が尽きたらダウン相当（倒れたまま）として扱う。立ったまま・拘束中に死んだ場合も、
+   * 姿勢・カメラ・HUD の扱いをダウンへ揃える（起き上がりは isDead で止まるので、ここから立て直すことはない）。
+   * 復帰は restoreAll が isDown を戻す。
+   */
+  private enterDeadDown(): void {
+    if (!this.isDead) return;
+    this._gettingUp = false;
+    this._getUpRequested = false;
+    if (this.state.isDown) return;
+    this.state.isDown = true;
+    this.state.resetFlinch();
+    this.log?.('[Down] 死亡 → 倒れたまま（ダウン相当）');
   }
 
   /** 引きずり起こし（GroundHaulUp）で立たされた。起き上がりの動きを挟まず、その場でダウンを終える。 */
@@ -321,6 +339,8 @@ export class PlayerStats<B = unknown> {
 
     // ゴッドモードでは致死ダメージでも HP を 1 で踏みとどめる（update で回復する）。
     if (this._godMode) this.state.ensureHpAtLeast(1);
+    // 死んだらその場でダウン相当へ（姿勢側が同じフレームで倒れ姿勢に入れるよう、イベントより先に立てる）。
+    this.enterDeadDown();
 
     if (attackerInfo) {
       this._lastAttacker = attackerInfo;

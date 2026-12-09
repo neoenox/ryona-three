@@ -213,7 +213,10 @@ export class EncounterDirector {
     const playerX = this.playerX();
     const z = this.host.player ? this.host.player.position.z : 0;
     const half = this.host.camera ? this.host.camera.screenHalfWidth(z) : 5;
-    const edge = Math.max(this.plan.entryX(arena, half, 1), playerX + Math.max(0, this.minSpawnGap));
+    // 入場地点は「いまのカメラの右端の外」。カメラが彼女に横追従して右へ動くと、アリーナ基準の右端
+    // （entryX）は画面の中になり、敵が画面内に現れてしまう。
+    const camX = this.host.camera ? this.host.camera.currentX : this.plan.centerOf(arena);
+    const edge = Math.max(this.plan.entryX(arena, half, 1), camX + half + 1, playerX + Math.max(0, this.minSpawnGap));
 
     for (let i = 0; i < this.enemies.length; i++) {
       const brain = this.enemies[i];

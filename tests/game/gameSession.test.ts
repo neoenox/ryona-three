@@ -63,6 +63,19 @@ describe('GameSession 結合', () => {
     expect(s.motor.position.x).toBeGreaterThanOrEqual(StartX - 4.5 - 1e-3);
   });
 
+  it('左右の切り替えで体の向きは 1 コマで反転せず、TurnSpeed で回る', () => {
+    const s = make();
+    run(s, 2, { moveX: 1 });
+    expect(s.motor.laneFacingSign).toBe(1);
+    expect(s.body.yaw).toBeCloseTo(Math.PI / 2, 2);
+    s.update(DT, { moveX: -1 });
+    expect(s.motor.laneFacingSign).toBe(-1);
+    // 180° が 1 コマで飛ばない（旧: 即座に -π/2 へ）。
+    expect(Math.abs(s.body.yaw - (-Math.PI / 2))).toBeGreaterThan(1.0);
+    run(s, 1, { moveX: -1 });
+    expect(s.body.yaw).toBeCloseTo(-Math.PI / 2, 2);
+  });
+
   it('敵は彼女へ歩いて寄り、攻撃して体力を削る（何もしなければ倒される）', () => {
     const s = make();
     const hp0 = s.stats.state.hp;

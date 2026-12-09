@@ -311,7 +311,8 @@ export class GameSession {
     const camWorld: CameraWorld = {
       // 拘束されている間は立ち姿勢へ持ち上げられるので、ダウンの寄り（腰を見る低いカメラ）は使わない。
       // stats.isDown が残ったまま拘束されると、立っている二人を地面すれすれの画で撮ってしまう。
-      isDown: () => self.stats.isDown && !self.grapple.isGrappled,
+      // 死亡は CameraDirector の死亡フレーミング（引き＋見下ろし）が受け持つので、ダウンの寄りは二重に掛けない。
+      isDown: () => self.stats.isDown && !self.stats.isDead && !self.grapple.isGrappled,
       grappleKind: () => self.grapple.isGrappled ? self.grapple.kind : null,
       hipsPosition: () => self.body.position.clone().setY(self.body.position.y + RyonaConfig.instance.Camera.DownPivotHeight),
       project: opts.project,
@@ -590,7 +591,7 @@ export class GameSession {
     this.combat.update(dt, this.time);
     this.motor.moveScale = this.wristLock.moveScale;
     this.motor.update(dt, { moveX: input.moveX ?? 0 });
-    this.syncBody();
+    this.syncBody(dt);
 
     for (const e of this.enemies) e.update(dt);
     for (const e of this.enemies) e.lateUpdate(dt);
@@ -626,6 +627,8 @@ export class GameSession {
     }
     this.syncCameraHeadroom();
     this.cameraRig.update(frame);
+    // 画面ロックの歩ける幅と敵の入場位置が読む「いまの画面の中心」を、実際のカメラの X に合わせる。
+    this.camera.currentX = this.cameraRig.currentX;
     return this.hudView;
   }
 
@@ -661,11 +664,19 @@ export class GameSession {
     });
   }
 
-  private syncBody(): void {
+  private syncBody(dt = 0): void {
     const p = this.motor.position;
     this.body.position.set(p.x, p.y, p.z);
-    // ベルトの向きは motor が持つ（左右の入力で ±X）。
-    if (this.motor.beltFacing && !this.grapple.isGrappled) this.body.yaw = this.motor.laneFacingSign >= 0 ? Math.PI / 2 : -Math.PI / 2;
+    // ベルトの向きは motor が持つ（左右の入力で ±X）。1 コマで 180° 反転させると不自然なので、
+    // Unity の PlayerMotor と同じ指数補間（TurnSpeed）で回す。
+    if (this.motor.beltFacing && !this.grapple.isGrappled) {
+      const target = this.motor.laneFacingSign >= 0 ? Math.PI / 2 : -Math.PI / 2;
+      if (dt > 0) {
+        const diff = Math.atan2(Math.sin(target - this.body.yaw), Math.cos(target - this.body.yaw));
+        const k = 1 - Math.exp(-Math.max(0, this.motor.turnSpeed) * dt);
+        this.body.yaw = Math.abs(diff) < 0.001 ? target : this.body.yaw + diff * k;
+      }
+    }
     this.body.forward.set(Math.sin(this.body.yaw), 0, Math.cos(this.body.yaw));
     // PlayerStats の位置と向き（腹パンの発注が「正面寄りの敵」を探す・被弾の向き・ノックバックが読む）。同期しないと原点・+Z のままになる。
     this.stats.position = { x: p.x, y: p.y, z: p.z };
