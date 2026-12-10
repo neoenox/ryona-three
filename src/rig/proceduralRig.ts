@@ -227,12 +227,19 @@ export class ProceduralRig {
     if (this.Hips) this.lastAppliedHips = this.Hips.position.clone();
   }
 
-  /** 控えた姿勢から、いまの姿勢へ寄せる。t = 0 で控えた姿勢、t = 1 で今の姿勢。 */
-  blendFromSnapshot(t: number): void {
+  /**
+   * 控えた姿勢から、いまの姿勢へ寄せる。t = 0 で控えた姿勢、t = 1 で今の姿勢。
+   * blendHips=false のときは腰の位置を寄せない（ダウンは 1 コマ目から腰が落ちるため）。
+   * skipHipsRotation=true のときは腰の向きも寄せない（IK で床に置いた足を、後からの回転で動かさないため）。
+   */
+  blendFromSnapshot(t: number, blendHips = true, skipHipsRotation = false): void {
     if (this.snapshot.size === 0) return;
     t = Mathf.clamp01(t);
-    for (const [b, q] of this.snapshot) b.localRotation = slerp(q, b.localRotation, t);
-    if (this.Hips) this.Hips.position = lerpV(this.snapshotHips, this.Hips.position, t);
+    for (const [b, q] of this.snapshot) {
+      if (skipHipsRotation && b === this.Hips) continue;
+      b.localRotation = slerp(q, b.localRotation, t);
+    }
+    if (blendHips && this.Hips) this.Hips.position = lerpV(this.snapshotHips, this.Hips.position, t);
   }
 
   // ---------------------------------------------------------------- 向き・IK
