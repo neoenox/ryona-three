@@ -1543,10 +1543,12 @@ export class CharacterAnimator implements GrabbedHost {
       // 崩れる瞬間に胸が落ちる（背中を反らしたまま倒れない）。
       pose.TorsoPitch += 6 * Math.sin(Math.PI * p) * (1 - settle);
 
-      // 脚: 腰が前へ出るぶん足を少し後ろへ残す。足首が腰へ寄りすぎると膝が折り上がる。
-      const slide = 0.05 * Math.sin(Math.PI * fall);
-      pose.FootL.z -= slide;
-      pose.FootR.z -= slide;
+      // 脚: 腰が前へ出るぶん、足も同じ側へ少し滑らせる。足を残すと脚が届かず、IK が足首を
+      // 1.5cm 吊り上げて足が床から浮く（実測 2026-12-10）。滑らせれば股関節から足首までの
+      // 距離が保たれ、足は床に着いたまま膝と股関節が折れる。
+      const slide = 0.06 * fall;
+      pose.FootL.z += slide;
+      pose.FootR.z += slide;
       pose.LegTuck = 0;
 
       // 頭: 落ちる間は床を見て、着地してから頬を床へ向ける。
