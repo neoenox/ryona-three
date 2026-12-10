@@ -1537,8 +1537,9 @@ export class CharacterAnimator implements GrabbedHost {
       pose.HeadYaw = (Math.abs(faceYaw) < 45 ? 92 : faceYaw) * settle;
       pose.HeadRoll = 0;
 
-      // 腕: 崩れの間は拳を腹に寄せたまま（受け身を取らない）。着地してから床へ広がる。
-      const armRelax = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.50, 0.70, u));
+      // 腕: 支えが消えた瞬間から力が抜ける。以前は着地まで構えの拳が顔の横に残り、
+      // 「倒れながら構えている」画になっていた（2026-12-10 目視）。受け身は取らないが、腕はすぐ垂れる。
+      const armRelax = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.02, 0.38, u));
       pose.ArmLUpper = lerpV(Stance.ArmLUpper, this.DownArmLUpper, armRelax);
       pose.ArmLFore = lerpV(Stance.ArmLFore, this.DownArmLFore, armRelax);
       pose.ArmRUpper = lerpV(Stance.ArmRUpper, this.DownArmRUpper, armRelax);
@@ -1607,9 +1608,10 @@ export class CharacterAnimator implements GrabbedHost {
     );
     pose.HeadYaw = Mathf.lerp(pose.HeadYaw, this.DownLieHeadYaw + lieYaw, settle);
 
-    // 腕: 倒れている間は体のそばに残り、着地してから力が抜けて床へ広がる。
+    // 腕: 支えが消えた瞬間から力が抜けて体のそばへ垂れ、着地して床へ広がる。
     // 前へ突っ張って支える形は「自分でゆっくり下ろす」画になるので使わない。
-    const armDrop = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.20, 0.60, u));
+    // 以前は 0.20 秒まで構えの拳が顔の横に残り「倒れながら構えている」画になっていた（2026-12-10 目視）。
+    const armDrop = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.02, 0.42, u));
     pose.ArmLUpper = lerpV(Stance.ArmLUpper, this.SupineArmLUpper, armDrop);
     pose.ArmLFore = lerpV(Stance.ArmLFore, this.SupineArmLFore, armDrop);
     pose.ArmRUpper = lerpV(Stance.ArmRUpper, this.SupineArmRUpper, armDrop);
