@@ -1321,6 +1321,14 @@ export class CharacterAnimator implements GrabbedHost {
   /** 仰向けで倒れきったときの手首のひねり（度）。0 だと掌が空を向く（掌の向きの上下 +0.73、実測）。 */
   SupineHandRollL = -90;
   SupineHandRollR = 90;
+  /**
+   * 崩れている間の腕。力が抜けて体の横へ垂れる（構えの前腕は上を向いたままだと「構えながら倒れる」）。
+   * 床へ広がるのは着地してから（SupineArm*）。0.13 秒でここへ落ち、着地で外へ開く。
+   */
+  DownFallArmLUpper = v3(0.14, -0.98, 0.02);
+  DownFallArmLFore = v3(0.06, -0.97, 0.16);
+  DownFallArmRUpper = v3(-0.14, -0.98, 0.02);
+  DownFallArmRFore = v3(-0.06, -0.97, 0.16);
 
   private tierPick<T>(small: T, medium: T, large: T, guardBreak: T = large, none: T = small): T {
     switch (this._tier) {
@@ -1505,10 +1513,11 @@ export class CharacterAnimator implements GrabbedHost {
     const settle = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.58, 0.86, u));
     const breath = this.downBreathIn();
 
-    // 支えが抜けて膝が折れる分の腰の沈み。足首は床に残したまま腰だけを下げるので、
-    // 脚 IK が膝を曲げる。倒れ始めの 30% で抜けきり、そのまま着地まで戻さない
-    //（戻すと腰が上がって「倒れながら立ち直る」動きになる）。
-    const buckle = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0, 0.30, p));
+    // 支えが抜けて膝が折れる分の腰の沈み（仰向け 5.5cm、前へ 3.0cm）。足首は床に残したまま
+    // 腰だけを下げるので、脚 IK が膝を曲げる。傾きが付いてから（p 0.10〜0.60）沈める。
+    // 倒れ始めに沈めると上体が立ったまま膝だけ曲がる「椅子に座る」形になり、着地まで
+    // 沈みを戻すと「倒れながら立ち直る」動きになる。
+    const buckle = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.10, 0.60, p));
 
     // 倒れるときの支点。両足首の中点。
     const pivot = mul(add(R.RestFootL, R.RestFootR), 0.5);
@@ -1517,7 +1526,9 @@ export class CharacterAnimator implements GrabbedHost {
       // ---- うつ伏せ: 足元を支点に、上体から前へ落ちる ----
       // 傾きは腰の落下より先に進める。腰だけ先に落ちると、膝を深く曲げたまま上体が立った
       // 「座り込み」になり、遅らせると今度は体が水平のまま宙を降りる。脚が届く範囲で先行させる。
-      const lay = 92 * this.downTilt(p, fall);
+      // 前へは傾きを強く先行させると、腰が脚の届く高さより上に残って足首が宙へ吊られる
+      //（実測 2026-12-10）。前へは旧来の先行量（0.55/0.45）を使う。
+      const lay = 92 * Mathf.clamp01(0.55 * fall + 0.45 * Math.pow(p, 0.8));
       pose.LayAngle = lay;
       pose.LaySide = 0;
 
@@ -1530,7 +1541,7 @@ export class CharacterAnimator implements GrabbedHost {
       // 胴は腹から折れる。一枚の板のように倒すと「倒れた板」に見える。
       pose.TorsoPitch = 15 * Math.sin(Math.PI * fall) * (1 - settle);
       // 崩れる瞬間に胸が落ちる（背中を反らしたまま倒れない）。
-      pose.TorsoPitch += 5 * Math.sin(Math.PI * p) * (1 - settle);
+      pose.TorsoPitch += 6 * Math.sin(Math.PI * p) * (1 - settle);
 
       // 脚: 腰が前へ出るぶん足を少し後ろへ残す。足首が腰へ寄りすぎると膝が折り上がる。
       const slide = 0.05 * Math.sin(Math.PI * fall);
@@ -1544,9 +1555,9 @@ export class CharacterAnimator implements GrabbedHost {
       pose.HeadYaw = (Math.abs(faceYaw) < 45 ? 92 : faceYaw) * settle;
       pose.HeadRoll = 0;
 
-      // 腕: 支えが消えた瞬間から力が抜ける。以前は着地まで構えの拳が顔の横に残り、
-      // 「倒れながら構えている」画になっていた（2026-12-10 目視）。受け身は取らないが、腕はすぐ垂れる。
-      const armRelax = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.02, 0.38, u));
+      // 腕: 支えが消えた瞬間から力が抜ける。0.25 秒で構えから外れる。以前は着地まで
+      // 拳が顔の横に残り「倒れながら構えている」画になっていた（2026-12-10 目視）。
+      const armRelax = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.0, 0.14, u));
       pose.ArmLUpper = lerpV(Stance.ArmLUpper, this.DownArmLUpper, armRelax);
       pose.ArmLFore = lerpV(Stance.ArmLFore, this.DownArmLFore, armRelax);
       pose.ArmRUpper = lerpV(Stance.ArmRUpper, this.DownArmRUpper, armRelax);
@@ -1590,24 +1601,28 @@ export class CharacterAnimator implements GrabbedHost {
     // 腰は支点まわりの弧に沿って後ろへ流れ、高さだけは落下に合わせて直線に下げる。
     const arc = add(pivot, rotate(angleAxis(lay, fallAxis), sub(R.RestHips, pivot)));
     pose.HipsOffset.z = arc.z - R.RestHips.z + this._downStartHipsZ * (1 - fall);
-    // 支えが抜けて膝が折れる分、腰は落ちの弧より少し低いところを通る（足首は床に残す）。
-    pose.HipsOffset.y = Mathf.lerp(this._downStartHipsY, 0.155 - R.RestHips.y, fall) - 0.035 * buckle;
+    // 支えが抜けて膝が折れる分、腰は落ちの弧より低いところを通る（足首は床に残す）。
+    pose.HipsOffset.y = Mathf.lerp(this._downStartHipsY, 0.155 - R.RestHips.y, fall) - 0.055 * buckle;
 
-    // 脚: 支えない。膝は脱力でわずかに緩むだけ。
+    // 脚: 支えない。膝は脱力でわずかに緩む。足首を少し後ろへ滑らせると、尻が落ちるぶん膝が
+    // 深く折れる（腰だけ下げると膝が伸びたまま「棒」に見えた）。
     pose.LegTuck = 0.10 * fall;
-    pose.FootL.add(v3(-0.02 * fall, 0, 0));
-    pose.FootR.add(v3(0.02 * fall, 0, 0));
+    pose.FootL.add(v3(-0.02 * fall, 0, -0.05 * buckle));
+    pose.FootR.add(v3(0.02 * fall, 0, -0.05 * buckle));
 
-    // 胴: 腹筋が抜けて背中が反る。ただし崩れ始めは一度だけ前へ折れて、板のように倒れない
-    //（2026-12-10 の目視で「膝を伸ばして棒のように倒れる」と指摘）。
-    pose.TorsoPitch = -7 * Math.sin(Math.PI * fall) * (1 - settle) + 3 * fall
-      + 12 * Math.sin(Math.PI * p) * (1 - settle);
+    // 胴: 腹筋が抜けて背中が反る。ただし崩れる間は上体が前へ折れたまま（C の字）で、
+    // 上体を立てたまま膝だけ曲がる「椅子に座る」形にしない（2026-12-10 の目視）。
+    // 折れは膝の抜けと同じ位相（p 0.05〜0.45）で深くなり、着地で抜ける。
+    const torsoFold = 22 * Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.05, 0.45, p)) * (1 - settle);
+    pose.TorsoPitch = -7 * Math.sin(Math.PI * fall) * (1 - settle) + 3 * fall + torsoFold;
     pose.TorsoRoll = 4 * fall;
     pose.TorsoYaw = 4 * Math.sin(Math.PI * fall) * (1 - settle);
 
     // 頭: 当たった瞬間に首が後ろへ跳ね（上体より先）、倒れる間は体より遅れて残る。
     const shock = Math.sin(Mathf.clamp01(u / 0.12) * Math.PI);
-    pose.HeadPitch = 22 * shock - 10 * fall + 7 * Math.sin(Math.PI * fall) * (1 - settle);
+    // 首も支えを失って、崩れの間は顎が前に落ちる（頭だけ体の向きに固定しない）。
+    pose.HeadPitch = 22 * shock - 10 * fall + 7 * Math.sin(Math.PI * fall) * (1 - settle)
+      + 8 * Math.sin(Math.PI * p) * (1 - settle);
     pose.HeadYaw = 6 * shock;
     pose.HeadRoll = 8 * fall;
     // 寝てから顔を少しだけカメラへ向ける（真上だと前髪で目が隠れる）。
@@ -1618,17 +1633,21 @@ export class CharacterAnimator implements GrabbedHost {
     );
     pose.HeadYaw = Mathf.lerp(pose.HeadYaw, this.DownLieHeadYaw + lieYaw, settle);
 
-    // 腕: 支えが消えた瞬間から力が抜けて体のそばへ垂れ、着地して床へ広がる。
+    // 腕: 支えが消えた瞬間から力が抜けて体の横へ垂れ、着地して床へ広がる。
     // 前へ突っ張って支える形は「自分でゆっくり下ろす」画になるので使わない。
-    // 以前は 0.20 秒まで構えの拳が顔の横に残り「倒れながら構えている」画になっていた（2026-12-10 目視）。
-    const armDrop = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.02, 0.42, u));
-    pose.ArmLUpper = lerpV(Stance.ArmLUpper, this.SupineArmLUpper, armDrop);
-    pose.ArmLFore = lerpV(Stance.ArmLFore, this.SupineArmLFore, armDrop);
-    pose.ArmRUpper = lerpV(Stance.ArmRUpper, this.SupineArmRUpper, armDrop);
-    pose.ArmRFore = lerpV(Stance.ArmRFore, this.SupineArmRFore, armDrop);
-    pose.HandRollL = Mathf.lerp(Stance.HandRollL, this.SupineHandRollL, armDrop);
-    pose.HandRollR = Mathf.lerp(Stance.HandRollR, this.SupineHandRollR, armDrop);
-    pose.Grip = Mathf.lerp(0.55, 0.10, Math.max(armDrop, settle));
+    // 構え→垂れ（0.13 秒）→床へ（着地後）の 2 段にする。構えから直接 SupineArm へ混ぜると、
+    // 途中で腕が横へ開いた「翼」の形を通る（2026-12-10 目視）。
+    const armHang = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.0, 0.13, u));
+    const armSpread = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.52, 0.74, u));
+    const hang = (from: THREE.Vector3, falling: THREE.Vector3, resting: THREE.Vector3) =>
+      lerpV(lerpV(from, falling, armHang), resting, armSpread);
+    pose.ArmLUpper = hang(Stance.ArmLUpper, this.DownFallArmLUpper, this.SupineArmLUpper);
+    pose.ArmLFore = hang(Stance.ArmLFore, this.DownFallArmLFore, this.SupineArmLFore);
+    pose.ArmRUpper = hang(Stance.ArmRUpper, this.DownFallArmRUpper, this.SupineArmRUpper);
+    pose.ArmRFore = hang(Stance.ArmRFore, this.DownFallArmRFore, this.SupineArmRFore);
+    pose.HandRollL = Mathf.lerp(Mathf.lerp(Stance.HandRollL, 0, armHang), this.SupineHandRollL, armSpread);
+    pose.HandRollR = Mathf.lerp(Mathf.lerp(Stance.HandRollR, 0, armHang), this.SupineHandRollR, armSpread);
+    pose.Grip = Mathf.lerp(0.55, 0.10, Math.max(armHang, settle));
 
     // 吹き飛ばされたときは、空中で腕が上へ投げ出され、脚が前へ残る。
     if (this._downLaunched) {
@@ -1680,7 +1699,9 @@ export class CharacterAnimator implements GrabbedHost {
    * 「座り込み」のまま上体が立つ。傾きを少し先行させ、脚が伸びたまま倒れる形にする。
    */
   private downTilt(p: number, fall: number): number {
-    return Mathf.clamp01(0.55 * fall + 0.45 * Math.pow(p, 0.8));
+    // 仰向けは傾きを腰の落下より強く先行させる（0.55/0.45 だと、腰が膝の高さまで落ちた時点で
+    // 上体がまだ 45° しか傾かず「椅子に座る」形に見えた）。
+    return Mathf.clamp01(0.35 * fall + 0.65 * Math.pow(p, 0.65));
   }
 
   /** 倒れている間、手の骨を床から最低これだけ上に保つ（m）。 */
