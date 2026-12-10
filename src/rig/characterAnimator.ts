@@ -5,7 +5,7 @@
 //   立ち・ガード・歩き・攻撃・怯み・倒れ・起き上がり・掴みの各ポーズ、
 //   ApplyPoseToRig（脚の IK・かかと・倒れ・うつ伏せの腕・押し返し）、ArmDirection、
 //   顔の弾き（ApplyFaceFlick）、向き直り・オートエイム、被弾・怯み・復帰・振りほどきへの反応。
-//   倒れは 4 段（衝撃 → 守る形 → 着地 → 脱力）。守る形の拳は頭から約 0.31m、左右 0.45m（tests/rig/poseDown.test.ts）。
+//   倒れは 4 拍（支えが消える → 落下 → 着地 → 脱力）。腰・傾き・手足は 1 つの落下変数から作る（tests/rig/poseDown.test.ts）。
 // 同じディレクトリの別モジュールに分離済み: HeldPunch / Hauled / MountRoll / poseGrabbed。
 // 未対応: UpdateDreadLook（拘束中の視線）。`usedFallbackPose` が残る状態は HUD に表示される。
 //
@@ -277,6 +277,9 @@ export class CharacterAnimator implements GrabbedHost {
   /** 前フレームがロール段だったか（段境界で姿勢ブレンドを始めるため）。 */
   private _wasMountRoll = false;
   private _downEndLay = -92;
+  /** 倒れ始める瞬間の腰の位置（構え・被弾姿勢から取る）。倒れはここから下がり続ける。 */
+  private _downStartHipsY = Stance.HipsY;
+  private _downStartHipsZ = Stance.HipsZ;
   private _proneToeBlend = 0;
   /** 膝が床を割らないようにする足首の持ち上げ量（レート制限つき）。 */
   private _kneeLiftL = 0;
@@ -293,6 +296,8 @@ export class CharacterAnimator implements GrabbedHost {
   private _deathRelax = 0;
   private _downLandedAt = -1;
   private _downLandRaised = false;
+  /** 倒れに入った直後のブレンドか（この間は姿勢を寄せない）。 */
+  private _downEntryBlend = false;
   /** 体が床に着いた瞬間。引数は着地の強さ（0..1）。 */
   readonly bodyLanded = new Signal<number>();
 
@@ -507,6 +512,13 @@ export class CharacterAnimator implements GrabbedHost {
       this._airBlend = this._downLaunched ? 1 : 0;
       this.log?.(`[Anim] Down launched=${this._downLaunched} forward=${this._downForward} fall=${this._downFallSeconds.toFixed(2)}s airborne=${!!this.motor?.isAirborne}`);
       this._downEndLay = this._downForward ? 92 : -92;
+      // 倒れの開始高さは「今の腰」から取る。構えの定数（Stance.HipsY）は idle の腰と 2cm 違うので、
+      // そのまま使うと 1 コマ目で腰が 2.2cm 落ち、次のコマで 0.6mm 戻る（実測）。
+      if (this.rig.Hips) {
+        const local = this.model.inverseTransformPoint(this.rig.Hips.position).sub(this.rig.RestHips);
+        this._downStartHipsY = local.y;
+        this._downStartHipsZ = local.z;
+      }
       // 新しい倒れでは前回のブレンドを捨てる。残っていると体が傾く前から足が滑り出す。
       this._proneFoldBlend = 0;
       this._proneToeBlend = 0;
@@ -784,6 +796,8 @@ export class CharacterAnimator implements GrabbedHost {
       this.rig.snapshotPose();
       this._blend = 0;
       this._blendSeconds = this.blendSecondsFor(before, quickGetUp);
+      // 倒れに入った最初のブレンドだけ、姿勢を寄せない（後述の applyPoseToRig）。
+      this._downEntryBlend = this._state === AnimState.Down;
     }
 
     // 引き渡しで拘束の種類（Back / Pin / BearHug）が変わると、姿勢が一瞬で切り替わって見える。0.14 秒かけて寄せる。
@@ -1294,8 +1308,10 @@ export class CharacterAnimator implements GrabbedHost {
   /** 仰向けで倒れきったとき、首をカメラの側へ向ける割合（カメラの方角 × この値、度）と上限（度）。 */
   DownLieFaceCamera = 0.25;
   DownLieFaceCameraMax = 22;
-  DownSitHipsY = 0.30;
-  DownSitHipsZ = -0.28;
+  // 膝が抜けた瞬間の腰の高さ。低くしすぎる（0.30）と、しゃがみ込んでから倒れる「よっこらせ」に見えた。
+  // 膝は崩れるだけで、腰はそこから倒れの回転にのって床へ落ちる（2026-12-09）。
+  DownSitHipsY = 0.60;
+  DownSitHipsZ = -0.10;
   // 仰向けで倒れきった腕。真横へ伸ばすと T ポーズに見えるので、肘を曲げて手を脇腹の横へ落とす。
   // マウントパンチのガード（肘を外へ開き拳を顔の横）から、この形へ自然に戻る。
   SupineArmLUpper = v3(0.55, -0.55, -0.05);
@@ -1305,14 +1321,6 @@ export class CharacterAnimator implements GrabbedHost {
   /** 仰向けで倒れきったときの手首のひねり（度）。0 だと掌が空を向く（掌の向きの上下 +0.73、実測）。 */
   SupineHandRollL = -90;
   SupineHandRollR = 90;
-  /**
-   * 倒れる途中、バランスを取ろうと前へ出す腕（2026-12-09 の作り直し）。
-   * 上腕を前へ下げ、前腕を前へ上げて、手を体の前へ出す。
-   */
-  BraceArmLUpper = v3(0.30, -0.45, 0.62);
-  BraceArmLFore = v3(-0.12, 0.42, 0.80);
-  BraceArmRUpper = v3(-0.30, -0.45, 0.62);
-  BraceArmRFore = v3(0.12, 0.42, 0.80);
 
   private tierPick<T>(small: T, medium: T, large: T, guardBreak: T = large, none: T = small): T {
     switch (this._tier) {
@@ -1467,86 +1475,88 @@ export class CharacterAnimator implements GrabbedHost {
     return pose;
   }
 
-  /** ダウン（仰向け / うつ伏せ / 死亡）。 */
+  /**
+   * ダウン（仰向け / うつ伏せ / 死亡）。
+   *
+   * 2026-12-10 に一から作り直した。支えを失った体は、自分でしゃがまず、重力のまま床へ落ちる。
+   *
+   *   1. 支えが消える (0.00–0.10)  膝が抜けて腰が落ち始める。頭は慣性で残る（首が遅れる）。
+   *   2. 落下        (0.10–0.49)  下向きの加速度は一定。腰は初速から落ち、速度は着地まで増える。
+   *   3. 着地        (0.49–0.53)  背中（うつ伏せは胸）で受け、1 回だけ小さく跳ねる。
+   *   4. 脱力        (0.53–1.00)  手足が床へ広がり、顔が横を向く。生きていれば浅い息。
+   *
+   * 腰・傾き・手足はすべて 1 つの落下変数 fall から作る。途中で体を支える区間は作らない。
+   */
   poseDown(): PoseValues {
     const pose = this.poseDefaults();
     const R = this.rig;
-    const rise = Mathf.clamp01(this._stateTime / Math.max(0.05, this._downFallSeconds));
+    const seconds = Math.max(0.05, this._downFallSeconds);
+    const u = Mathf.clamp01(this._stateTime / seconds);
 
-    // 振り付けを作り直した（2026-12-09）。意識を失って崩れる流れを 5 拍で作る。
-    //   impact (0.00-0.10) 当たった瞬間。首が遅れて振れ、膝が少し緩む。
-    //   buckle (0.06-0.34) 膝が抜けて腰が落ちる。上体は前へ折れてバランスを取る。
-    //   topple (0.30-0.72) 支えを失って倒れる。仰向けは背中へ、うつ伏せは前へ。
-    //   land   (0.66-0.90) 床に着く。仰向けは背中で小さく跳ね、うつ伏せは胸で受ける。
-    //   settle (0.86-1.00) 脱力。顔を横へ、手足を床へ広げる。
-    const buckle = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.06, 0.34, rise));
-    const topple = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.30, 0.72, rise));
-    const land = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.66, 0.90, rise));
-    const settle = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.86, 1.00, rise));
+    // 落下の進み。着地は倒れ時間の 52%（0.95 秒なら 0.49 秒）。
+    const p = Mathf.clamp01(u / 0.52);
+    // 落ちた量。1 コマ目から動き（一次 0.10）、速度は着地まで増え続ける（三次 0.90）。減速しない。
+    // 一次項を大きくすると序盤に腰だけ沈み、脚を深く曲げた「座り込み」になってしまう。
+    const fall = 0.10 * p + 0.90 * p * p * p;
+    // 床に着いてからの秒数。
     const since = this.downSinceLanding();
+    // 着地の跳ね返り（1 回だけ減衰）と、そのあとの脱力・浅い息。
+    const bounce = since > 0 ? Math.max(0, Math.sin(since * 15)) * Math.exp(-since * 9) : 0;
+    const settle = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.58, 0.86, u));
+    const breath = this.downBreathIn();
+
+    // 倒れるときの支点。両足首の中点。
+    const pivot = mul(add(R.RestFootL, R.RestFootR), 0.5);
 
     if (this._downForward) {
-      // ---- うつ伏せ: 膝が抜けて前へ崩れ、両手が床に出て胸で受ける ----
-      const kneelY = 0.44 - R.RestHips.y; // 膝が抜けて沈んだ腰の高さ
-      const lieY = 0.135 - R.RestHips.y;  // 伏せたときの腰（体の厚みの半分）
-      pose.HipsOffset.y = Mathf.lerp(Mathf.lerp(0, kneelY, buckle), lieY, land);
-      pose.HipsOffset.z = 0.08 * buckle + 0.10 * topple + 0.52 * land;
-      pose.LayAngle = 55 * topple + 37 * land;
+      // ---- うつ伏せ: 足元を支点に、上体から前へ落ちる ----
+      // 傾きは腰の落下より先に進める。腰だけ先に落ちると、膝を深く曲げたまま上体が立った
+      // 「座り込み」になり、遅らせると今度は体が水平のまま宙を降りる。脚が届く範囲で先行させる。
+      const lay = 92 * this.downTilt(p, fall);
+      pose.LayAngle = lay;
       pose.LaySide = 0;
 
-      // 胴: 崩れで腹を庇って折れ、伏せるにつれ平らに戻る。
-      pose.TorsoPitch = 26 * buckle * (1 - land) + 4 * (1 - settle);
-      pose.TorsoRoll = 0;
+      // 腰は支点まわりの弧に沿って前へ流れる。高さだけは落下に合わせて直線に下げる
+      //（弧のままだと着地間際に縦の速度が落ちる）。
+      const arc = add(pivot, rotate(angleAxis(lay, Vec.right()), sub(R.RestHips, pivot)));
+      pose.HipsOffset.z = arc.z - R.RestHips.z + this._downStartHipsZ * (1 - fall);
+      pose.HipsOffset.y = Mathf.lerp(this._downStartHipsY, 0.160 - R.RestHips.y, fall);
 
-      // 頭: 倒れる間は床を見て、着地してから横を向く（頬を床へ）。
-      pose.HeadPitch = Mathf.lerp(10 * (1 - land), -6, settle);
+      // 胴は腹から折れる。一枚の板のように倒すと「倒れた板」に見える。
+      pose.TorsoPitch = 15 * Math.sin(Math.PI * fall) * (1 - settle);
+
+      // 脚: 腰が前へ出るぶん足を少し後ろへ残す。足首が腰へ寄りすぎると膝が折り上がる。
+      const slide = 0.05 * Math.sin(Math.PI * fall);
+      pose.FootL.z -= slide;
+      pose.FootR.z -= slide;
+      pose.LegTuck = 0;
+
+      // 頭: 落ちる間は床を見て、着地してから頬を床へ向ける。
+      pose.HeadPitch = Mathf.lerp(10 * (1 - fall), -8, settle) + 10 * Math.sin(Math.PI * fall) * (1 - settle);
       const faceYaw = this.cameraYawToMe(92);
       pose.HeadYaw = (Math.abs(faceYaw) < 45 ? 92 : faceYaw) * settle;
       pose.HeadRoll = 0;
 
-      // 脚: 崩れでは足を床に残し、着地で腰の後ろへ伸ばす。
-      pose.FootL.x -= 0.06 * land;
-      pose.FootR.x += 0.10 * land;
-      // 腰と足首の距離が脚の長さに近づかないと、脚が畳まれて膝が床を突き抜ける。
-      // 脚の長さはリグの実測（腰-足首の静止距離）から出す。
-      const legLen = R.RestHips.distanceTo(R.RestFootL);
-      const hipY = R.RestHips.y + pose.HipsOffset.y;
-      const drop = Math.max(0, hipY - 0.03);
-      const straight = Math.sqrt(Math.max(0.09, legLen * legLen - drop * drop));
-      const hipZ = R.RestHips.z + pose.HipsOffset.z;
-      // 脚を伸ばすのは land より早く済ませる。land の始まりは遅く、腰が落ちた瞬間に
-      // 脚が畳まれて膝が床を割る。
-      const extend = Mathf.clamp01((rise - 0.30) / 0.18);
-      pose.FootL.z = Mathf.lerp(pose.FootL.z, hipZ - straight, extend);
-      pose.FootR.z = Mathf.lerp(pose.FootR.z, hipZ - straight + 0.04, extend);
-      // 着地の途中で膝が床を割らないよう、落ちる瞬間だけ足首を少し上げる。
-      const kneeGuard = Math.sin(Mathf.clamp01((land - 0.10) / 0.80) * Math.PI) * 0.075;
-      pose.FootL.y += kneeGuard - 0.085 * land;
-      pose.FootR.y += kneeGuard - 0.085 * land;
-      pose.LegTuck = 0;
+      // 腕: 崩れの間は拳を腹に寄せたまま（受け身を取らない）。着地してから床へ広がる。
+      const armRelax = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.50, 0.70, u));
+      pose.ArmLUpper = lerpV(Stance.ArmLUpper, this.DownArmLUpper, armRelax);
+      pose.ArmLFore = lerpV(Stance.ArmLFore, this.DownArmLFore, armRelax);
+      pose.ArmRUpper = lerpV(Stance.ArmRUpper, this.DownArmRUpper, armRelax);
+      pose.ArmRFore = lerpV(Stance.ArmRFore, this.DownArmRFore, armRelax);
+      pose.Grip = Mathf.lerp(0.45, 0.10, settle);
 
-      // 腕: 崩れでは腹へ寄る（腹パンの直後）。詳細は applyPoseToRig の placeProneArms が
-      // 体を回した後に世界の向きで置き直す。
-      pose.ArmLUpper = lerpV(Stance.ArmLUpper, this.DownArmLUpper, buckle);
-      pose.ArmLFore = lerpV(Stance.ArmLFore, this.DownArmLFore, buckle);
-      pose.ArmRUpper = lerpV(Stance.ArmRUpper, this.DownArmRUpper, buckle);
-      pose.ArmRFore = lerpV(Stance.ArmRFore, this.DownArmRFore, buckle);
-      pose.Grip = Mathf.lerp(0.45, 0.12, settle);
-
-      // 着地の「ドサッ」。
+      // 着地の「ドサッ」。腰が 1 回沈んで戻る。
       if (since >= 0) {
-        const b = Math.max(0, Math.sin(since * 15)) * Math.exp(-since * 8);
-        pose.HipsOffset.y += 0.018 * b;
+        pose.HipsOffset.y += 0.016 * bounce;
         pose.HeadPitch += 6 * Math.sin(since * 19) * Math.exp(-since * 7);
       }
 
-      // 伏せたあとの浅い息。死んでいるあいだは息をしない。
-      if (rise > 0.97) {
-        const alive = 1 - this._deathLimp;
-        const fade = this.downBreathIn();
-        const breath = Math.sin(this._stateTime * 2.4);
-        pose.HipsOffset.y += (breath * 0.006 + 0.006) * alive * fade;
-        pose.HeadYaw += breath * 2 * alive * fade;
+      // 伏せたあとの浅い息。死んでいる間は息をしない。
+      if (settle > 0) {
+        const alive = (1 - this._deathLimp) * breath;
+        const wave = Math.sin(this._stateTime * 2.4);
+        pose.HipsOffset.y += (wave * 0.006 + 0.006) * alive;
+        pose.HeadYaw += wave * 2 * alive;
       }
 
       this._downEndHipsY = pose.HipsOffset.y;
@@ -1555,73 +1565,58 @@ export class CharacterAnimator implements GrabbedHost {
       return pose;
     }
 
-    // ---- 仰向け ----
-    // 尻もちの位置と、倒れきった位置（足首を支点に腰を -92° 回した先）。
-    const pivot = mul(add(R.RestFootL, R.RestFootR), 0.5);
-    const lieHips = add(pivot, rotate(angleAxis(-92, Vec.right()), sub(R.RestHips, pivot)));
-    const lieOffset = sub(lieHips, R.RestHips);
-    const sitOffset = v3(0, this.DownSitHipsY - R.RestHips.y, this.DownSitHipsZ);
-
-    // 腰: まず真下〜少し後ろへ落ちて尻もちをつき、そこから寝た位置へ滑る。
-    pose.HipsOffset = lerpV(mul(sitOffset, buckle), lieOffset, topple);
-
-    // 体の回転。吹き飛ばされて空中にいる間は倒しきらない（着地してから水平になる）。
-    pose.LayAngle = -92 * topple;
-    pose.LaySide = -8 * topple;
+    // ---- 仰向け: 両足首の中点を支点に、体が後ろへ倒れる ----
+    // 少しだけ横へ倒す（真後ろに倒すと棒のように見える）。
+    const side = -8 * fall;
+    const fallAxis = rotate(angleAxis(side, Vec.up()), Vec.right());
+    // 体の傾きは腰の落下より先に進める（脚が届く範囲）。
+    let lay = -92 * this.downTilt(p, fall);
     if (this._downLaunched) {
-      const air = this.motor?.isAirborne ? 1 : 0;
-      this._airBlend = Mathf.moveTowards(this._airBlend, air, this.deltaTime * 4);
-      const tilt = Mathf.lerp(0.40, 1, this._airBlend);
-      pose.LayAngle *= tilt;
-      pose.LaySide *= tilt;
+      // 吹き飛ばされて空中にいる間は倒しきらない。着地してから水平になる。
+      this._airBlend = Mathf.moveTowards(this._airBlend, this.motor?.isAirborne ? 1 : 0, this.deltaTime * 4);
+      lay *= Mathf.lerp(1, 0.40, this._airBlend);
     }
+    pose.LayAngle = lay;
+    pose.LaySide = side;
 
-    // 脚: 崩れで膝が前に折れ、倒れるにつれて床へ滑り出す。
-    pose.LegTuck = 0.30 * topple;
-    // 足が浮くのは倒れ始めてから。尻もちの間は足を床に残す（宙に座った画になる）。
-    const liftL = Math.sin(Mathf.clamp01((rise - 0.40) / 0.36) * Math.PI);
-    const liftR = Math.sin(Mathf.clamp01((rise - 0.46) / 0.34) * Math.PI);
-    pose.FootL.add(v3(-0.03 * topple, 0.040 * liftL, 0.05 * liftL));
-    pose.FootR.add(v3(0.03 * topple, 0.065 * liftR, 0.06 * liftR));
+    // 腰は支点まわりの弧に沿って後ろへ流れ、高さだけは落下に合わせて直線に下げる。
+    const arc = add(pivot, rotate(angleAxis(lay, fallAxis), sub(R.RestHips, pivot)));
+    pose.HipsOffset.z = arc.z - R.RestHips.z + this._downStartHipsZ * (1 - fall);
+    pose.HipsOffset.y = Mathf.lerp(this._downStartHipsY, 0.155 - R.RestHips.y, fall);
 
-    // 上体: 膝が抜ける間は前へ折れ、倒れると背中を反らせてから脱力する。
-    pose.TorsoPitch = 22 * buckle * (1 - topple) + 3 * topple;
-    pose.TorsoPitch -= 14 * Math.sin(topple * Math.PI);
-    pose.TorsoRoll = 5 * buckle + 7 * topple;
-    pose.TorsoYaw = 6 * Math.sin(topple * Math.PI);
+    // 脚: 支えない。膝は脱力でわずかに緩むだけ。
+    pose.LegTuck = 0.10 * fall;
+    pose.FootL.add(v3(-0.02 * fall, 0, 0));
+    pose.FootR.add(v3(0.02 * fall, 0, 0));
 
-    // 頭: 当たった瞬間に首が後ろへ跳ね（上体より先）、倒れる間は遅れて残る。
-    const shock = Math.sin(Mathf.clamp01(rise / 0.18) * Math.PI);
-    pose.HeadPitch = 24 * shock + 8 * buckle * (1 - topple) - 14 * topple;
-    pose.HeadPitch += 12 * Math.sin(topple * Math.PI);
+    // 胴: 腹筋が抜けて背中が反る。
+    pose.TorsoPitch = -7 * Math.sin(Math.PI * fall) * (1 - settle) + 3 * fall;
+    pose.TorsoRoll = 4 * fall;
+    pose.TorsoYaw = 4 * Math.sin(Math.PI * fall) * (1 - settle);
+
+    // 頭: 当たった瞬間に首が後ろへ跳ね（上体より先）、倒れる間は体より遅れて残る。
+    const shock = Math.sin(Mathf.clamp01(u / 0.12) * Math.PI);
+    pose.HeadPitch = 22 * shock - 10 * fall + 7 * Math.sin(Math.PI * fall) * (1 - settle);
     pose.HeadYaw = 6 * shock;
-    pose.HeadRoll = 8 * topple;
-
-    // 倒れきったら顔を少しだけカメラへ向ける（真上だと前髪で目が隠れる）。
+    pose.HeadRoll = 8 * fall;
+    // 寝てから顔を少しだけカメラへ向ける（真上だと前髪で目が隠れる）。
     const lieYaw = Mathf.clamp(
       this.DownLieFaceCamera * this.cameraYawToMe(90),
       -this.DownLieFaceCameraMax,
       this.DownLieFaceCameraMax,
     );
-    pose.HeadYaw = Mathf.lerp(pose.HeadYaw, this.DownLieHeadYaw + lieYaw, topple);
+    pose.HeadYaw = Mathf.lerp(pose.HeadYaw, this.DownLieHeadYaw + lieYaw, settle);
 
-    // 腕: バランスを取ろうと前へ出し、着地で床の横へ落ちる。
-    const brace = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.04, 0.26, rise));
-    // 腕の落下は上体が倒れる動きと同じ間に進める。着地を待ってから落とすと、
-    // 背中が床についた後も腕が胸の上に残り、手を上げているように見える（実測）。
-    const drop = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.28, 0.66, rise));
-    const braceWeight = brace * (1 - 0.60 * topple);
-    pose.ArmLUpper = lerpV(Stance.ArmLUpper, this.BraceArmLUpper, braceWeight);
-    pose.ArmLFore = lerpV(Stance.ArmLFore, this.BraceArmLFore, braceWeight);
-    pose.ArmRUpper = lerpV(Stance.ArmRUpper, this.BraceArmRUpper, braceWeight);
-    pose.ArmRFore = lerpV(Stance.ArmRFore, this.BraceArmRFore, braceWeight);
-    pose.ArmLUpper = lerpV(pose.ArmLUpper, this.SupineArmLUpper, drop);
-    pose.ArmLFore = lerpV(pose.ArmLFore, this.SupineArmLFore, drop);
-    pose.ArmRUpper = lerpV(pose.ArmRUpper, this.SupineArmRUpper, drop);
-    pose.ArmRFore = lerpV(pose.ArmRFore, this.SupineArmRFore, drop);
-    pose.HandRollL = Mathf.lerp(Stance.HandRollL, this.SupineHandRollL, drop);
-    pose.HandRollR = Mathf.lerp(Stance.HandRollR, this.SupineHandRollR, drop);
-    pose.Grip = Mathf.lerp(0.55, 0.10, Math.max(drop, settle));
+    // 腕: 倒れている間は体のそばに残り、着地してから力が抜けて床へ広がる。
+    // 前へ突っ張って支える形は「自分でゆっくり下ろす」画になるので使わない。
+    const armDrop = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.20, 0.60, u));
+    pose.ArmLUpper = lerpV(Stance.ArmLUpper, this.SupineArmLUpper, armDrop);
+    pose.ArmLFore = lerpV(Stance.ArmLFore, this.SupineArmLFore, armDrop);
+    pose.ArmRUpper = lerpV(Stance.ArmRUpper, this.SupineArmRUpper, armDrop);
+    pose.ArmRFore = lerpV(Stance.ArmRFore, this.SupineArmRFore, armDrop);
+    pose.HandRollL = Mathf.lerp(Stance.HandRollL, this.SupineHandRollL, armDrop);
+    pose.HandRollR = Mathf.lerp(Stance.HandRollR, this.SupineHandRollR, armDrop);
+    pose.Grip = Mathf.lerp(0.55, 0.10, Math.max(armDrop, settle));
 
     // 吹き飛ばされたときは、空中で腕が上へ投げ出され、脚が前へ残る。
     if (this._downLaunched) {
@@ -1639,26 +1634,23 @@ export class CharacterAnimator implements GrabbedHost {
 
     // 着地: 背中で受けて腰が小さく跳ね、頭が遅れて揺れる。
     if (since >= 0) {
-      const bounce = Math.max(0, Math.sin(since * 15)) * Math.exp(-since * 6.8);
-      const nod = Math.sin(since * 19) * Math.exp(-since * 6.5);
-      const scale = this._downLaunched ? 1 : 0.6;
-      pose.HipsOffset.y += 0.050 * bounce * scale;
+      const scale = this._downLaunched ? 1 : 0.5;
+      pose.HipsOffset.y += 0.055 * bounce * scale;
       pose.TorsoPitch -= 8 * bounce * scale;
-      pose.HeadPitch += 15 * nod * scale;
+      pose.HeadPitch += 15 * Math.sin(since * 19) * Math.exp(-since * 6.5) * scale;
     }
 
-    // 寝きったら片膝を立て、体を少し横へ流す（置かれた人形に見せない）。
-    const restT = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.72, 1, topple));
-    pose.FootR.add(mul(v3(-0.04, 0.02, -0.10), restT));
+    // 寝きったら右膝を少し立て、体を少し横へ流す（置かれた人形に見せない）。
+    const restT = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.80, 1, p));
+    pose.FootR.add(mul(v3(-0.025, 0, 0), restT));
 
     // 倒れきったあとの浅い息。完全に止めると止め絵に見える。死んでいる間は息をしない。
-    if (rise > 0.97) {
-      const alive = 1 - this._deathLimp;
-      const fade = this.downBreathIn();
-      const breath = Math.sin(this._stateTime * 2.6);
-      pose.HipsOffset.y += (breath * 0.008 + 0.008) * alive * fade;
-      pose.HeadYaw += breath * 3 * alive * fade;
-      pose.HeadPitch += breath * 2 * alive * fade;
+    if (settle > 0) {
+      const alive = (1 - this._deathLimp) * breath;
+      const wave = Math.sin(this._stateTime * 2.6);
+      pose.HipsOffset.y += (wave * 0.008 + 0.008) * alive;
+      pose.HeadYaw += wave * 3 * alive;
+      pose.HeadPitch += wave * 2 * alive;
     }
 
     // 腰が床を突き抜けないよう、最後に 1 回だけクランプする。
@@ -1669,6 +1661,14 @@ export class CharacterAnimator implements GrabbedHost {
     this._downEndHipsZ = pose.HipsOffset.z;
     this._downEndLay = -92; // 起き上がりの開始角度
     return pose;
+  }
+
+  /**
+   * 倒れるときの体の傾き（0〜1、1 で水平）。腰の落下（fall）だけだと、脚を深く曲げた
+   * 「座り込み」のまま上体が立つ。傾きを少し先行させ、脚が伸びたまま倒れる形にする。
+   */
+  private downTilt(p: number, fall: number): number {
+    return Mathf.clamp01(0.55 * fall + 0.45 * Math.pow(p, 0.8));
   }
 
   /** 倒れている間、手の骨を床から最低これだけ上に保つ（m）。 */
@@ -2251,7 +2251,8 @@ export class CharacterAnimator implements GrabbedHost {
       if (this._downLandedAt < 0 && this._stateTime > 0.05 && (!this.motor || !this.motor.isAirborne)) this._downLandedAt = this._stateTime;
       landAt = this._downLandedAt;
     } else {
-      landAt = this._downFallSeconds * (this._downForward ? 0.80 : 0.84);
+      // 着地は倒れの 0.50 の時点（0.95 秒なら 0.475 秒）。
+      landAt = this._downFallSeconds * 0.50;
     }
     if (landAt < 0) return -1;
 
@@ -2285,16 +2286,18 @@ export class CharacterAnimator implements GrabbedHost {
       // 戻しきると脚がまっすぐ伸びる位置（−2.3cm）。それ以上引き戻すと脚が届かず、膝が止まった後で
       // 足首だけが浮いてくる（実測 +1.2cm）ので、伸びきる位置で止める。
       const limp = this._deathRelax;
-      const footL = v3(-0.035 - 0.045 * limp, -0.025, -0.105 + 0.082 * limp);
+      const footL = v3(-0.035 - 0.045 * limp, -0.025, -0.070 + 0.047 * limp);
       const extendedL = add(add(hipsLocal, rotate(fallRotation, sub(R.RestFootL, R.RestHips))), footL);
-      const extendedR = add(add(hipsLocal, rotate(fallRotation, sub(R.RestFootR, R.RestHips))), v3(0.020, -0.025, -0.032));
+      // 右脚は伸ばしたまま床に残す（両膝が上がると「体育座り」を寝かせた形に見える）。
+      const extendedR = add(add(hipsLocal, rotate(fallRotation, sub(R.RestFootR, R.RestHips))), v3(0.020, -0.025, 0));
       pose.FootL = lerpV(pose.FootL, extendedL, follow);
       pose.FootR = lerpV(pose.FootR, extendedR, follow);
 
       // 倒れきる直前（LayAngle −80〜−90°）は体がまだ数度傾いているので、脚を体の向きへ伸ばすと足首が床の下へ潜る。
       // 実測: 着地の 4 コマで足首が 0.026（立っているとき 0.132）まで沈み、そのあと 10cm 跳ね戻っていた。
       // 手と同じく、足首も床（立ち姿勢の足首の高さ）より下げない。
-      const floorAnkleY = R.RestFootL.y;
+      // 靴底のぶん 1.5mm の余裕を持たせる（右足首が 0.2mm だけ潜っていた）。
+      const floorAnkleY = R.RestFootL.y + 0.0015;
       pose.FootL.y = Math.max(pose.FootL.y, floorAnkleY);
       pose.FootR.y = Math.max(pose.FootR.y, floorAnkleY);
 
@@ -2398,9 +2401,9 @@ export class CharacterAnimator implements GrabbedHost {
     } else if (pose.LegTuck > 0.001) {
       // 倒れるときは脚を伸ばす（曲がったまま倒れると体育座りになる）
       R.blendLegsToCrouch(pose.LegTuck);
-    } else if (pose.LayAngle < -1) {
-      R.blendLegsToRest(Mathf.clamp01(-pose.LayAngle / 88) * 0.96);
     }
+    // 仰向けの倒れで脚を「まっすぐ」に戻さない。構えの曲げを戻すと脚が伸びて腰が数 cm 浮き、
+    // 倒れる前の「踏ん張り・溜め」に見える（実測 0.08 秒で +3.9cm）。脚は構えのまま体と一緒に倒す。
 
     // 倒れるのは最後。立った姿勢を丸ごと倒すので、IK の結果も一緒に倒れる。
     if (Math.abs(pose.LayAngle) > 0.01) R.layBody(pose.LayAngle, pose.LaySide);
@@ -2470,6 +2473,7 @@ export class CharacterAnimator implements GrabbedHost {
           this.rig.snapshotPose();
           this._blend = 0;
           this._blendSeconds = 0.18;
+          this._downEntryBlend = false;
         }
         this._wasMountRoll = rolling;
         this._mountGuardBlend = Mathf.moveTowards(this._mountGuardBlend, rawMount.fear, blendDt / 0.18);
@@ -2506,7 +2510,14 @@ export class CharacterAnimator implements GrabbedHost {
       const t = this._state === AnimState.Attack || this._state === AnimState.Grabbed || this._state === AnimState.Down
         ? this._blend
         : Mathf.smoothStep(0, 1, this._blend);
-      R.blendFromSnapshot(t);
+      // ダウンはブレンドしない。ブレンドは IK で床に置いた後に骨を回すので、脚ごと足首が
+      // 床へ潜る（実測: 1 コマ目に足首が 0.1318→0.1117 へ 2cm 沈み、0.1 秒かけて戻った）。
+      // また腰の位置を寄せると、弧から外れて 0.12 秒で 1.8mm 上がった。
+      // 倒れ始めの姿勢は idle とほぼ同じ高さなので、ブレンドを外しても見た目は飛ばない。
+      // 倒れの間（入りのブレンド）だけ外す。馬乗りの段境界など、倒れた後の姿勢替えは
+      // 従来どおり寄せる（ここまで外すと腕が 1 コマ 0.77m 飛んだ）。
+      const fallingIn = this._state === AnimState.Down && this._downEntryBlend;
+      if (!fallingIn) R.blendFromSnapshot(t);
     }
 
     // かかと上げは最後。つま先を床に残したまま足首を回す（IK の解き直しを含む）。
@@ -2522,7 +2533,7 @@ export class CharacterAnimator implements GrabbedHost {
     // GetUp で切ると、起き上がりの最初に爪先が床下 7cm へ刺さる（実測）。
     const toeTarget = this._downForward && inDown && pose.LayAngle > 1
       ? (this._state === AnimState.Down
-        ? Mathf.clamp01((downRise - 0.58) / 0.28)
+        ? Mathf.clamp01((downRise - 0.22) / 0.30)
         : Mathf.clamp01(pose.LayAngle / 40))
       : 0;
     // 時間で平滑化する。直接 LayAngle に追随すると起き上がりの切り替わりで足先が跳ね上がる。

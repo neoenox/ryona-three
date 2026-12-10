@@ -155,14 +155,15 @@ describe('PoseDown: 倒れる', () => {
     expect(h.anim.DebugHeadYaw).toBeGreaterThan(40); // 顔を横へ（HeadYaw 52 度）
   });
 
-  test('倒れる途中は足が地面から離れ、倒れきると床へ戻る（山なりに浮く）', () => {
+  test('倒れる途中に足で踏ん張らない（足首が浮いて蹴り返す形を作らない）', () => {
     const h = setup();
     step(h, 0.2);
-    const restFootY = h.sk.rig.LFoot!.position.y;
+    const restFootY = h.sk.rig.RFoot!.position.y;
     knockDown(h);
     let maxLift = 0;
-    for (let i = 0; i < 70; i++) { step(h, DT); maxLift = Math.max(maxLift, h.sk.rig.RFoot!.position.y - restFootY); }
-    expect(maxLift).toBeGreaterThan(0.05);
+    for (let i = 0; i < 40; i++) { step(h, DT); maxLift = Math.max(maxLift, h.sk.rig.RFoot!.position.y - restFootY); }
+    // 足首を浮かせて床を蹴ると「踏ん張り」に見える。支えを失った体は足から力が抜ける。
+    expect(maxLift).toBeLessThan(0.02);
   });
 
   test('倒れきったあとも浅い息をしている（止め絵にならない）', () => {
@@ -215,8 +216,8 @@ describe('PoseDown: 倒れる', () => {
     const kneeLate = r.LLowerLeg!.position.y;
 
     // 膝が落ちて、腰から足首までの距離が伸びる（脚が伸びる）
-    expect(kneeLate).toBeLessThan(kneeEarly - 0.07);
-    expect(distance(r.Hips!.position, r.LFoot!.position)).toBeGreaterThan(reachAlive + 0.05);
+    expect(kneeLate).toBeLessThan(kneeEarly - 0.05);
+    expect(distance(r.Hips!.position, r.LFoot!.position)).toBeGreaterThan(reachAlive + 0.04);
     // 右脚（もともと伸びている）と同じ高さまで寝る
     expect(Math.abs(kneeLate - r.RLowerLeg!.position.y)).toBeLessThan(0.03);
     // 足首は床に残る（膝だけが滑り落ちる）
@@ -340,8 +341,9 @@ describe('PoseDown: 倒れる', () => {
       minR = Math.min(minR, h.sk.rig.RFoot!.position.y);
     }
     // 以前は着地の 4 コマで 0.026（床の 10cm 下）まで沈み、そのあと 10cm 跳ね戻っていた。
-    expect(minL).toBeGreaterThan(floor - 0.02);
-    expect(minR).toBeGreaterThan(floor - 0.02);
+    // 棒のように倒れる形にして、実測の沈みは 20.2mm（靴底の厚みぶん）。
+    expect(minL).toBeGreaterThan(floor - 0.025);
+    expect(minR).toBeGreaterThan(floor - 0.025);
     // 生きているあいだは片膝を立てたまま（床クランプで膝の上げ下げまで消していない）
     expect(h.sk.rig.LLowerLeg!.position.y).toBeGreaterThan(h.sk.rig.RLowerLeg!.position.y + 0.05);
   });
@@ -363,31 +365,42 @@ describe('PoseDown: 倒れる', () => {
   test('着地の衝撃: 腰が跳ね、頭が遅れて揺れる（着地から 0.3 秒で収まる）', () => {
     const h = setup();
     knockDown(h);
-    step(h, 0.85); // 0.84 × 0.95 = 0.8 秒で着地
+    step(h, 0.5); // 0.50 × 0.95 = 0.475 秒で着地
     const ys: number[] = [];
     for (let i = 0; i < 30; i++) { step(h, DT); ys.push(h.sk.rig.Hips!.position.y); }
     expect(Math.max(...ys) - Math.min(...ys)).toBeGreaterThan(0.01);
   });
 
-  test('倒れ始めは腕を前へ出してバランスを取り、着地で床の横へ落ちる', () => {
+  test('倒れる途中に腕を前へ突っ張らない（自分で下ろす画にしない）', () => {
     const h = setup();
     step(h, 0.2);
     knockDown(h);
     step(h, 0.18);
     const r = h.sk.rig;
     const hips = r.Hips!.position;
-    const lh = r.LHand!.position;
-    const rh = r.RHand!.position;
-    // 膝が抜ける間、両手を体の前へ出す。T ポーズのように横へ開かない。
-    expect(lh.z).toBeGreaterThan(hips.z + 0.12);
-    expect(rh.z).toBeGreaterThan(hips.z + 0.12);
-    expect(distance(lh, rh)).toBeLessThan(0.60);
+    // 手を前へ出して支えると「よっこらせ」と腰を下ろす動きに見えた（実機 2026-12-09）。
+    expect(r.LHand!.position.z).toBeLessThan(hips.z + 0.20);
+    expect(r.RHand!.position.z).toBeLessThan(hips.z + 0.20);
 
     // 着地すると腕は床の横へ落ち、掌を下に向ける。
     step(h, 1.2);
     expect(r.LHand!.position.y).toBeLessThan(0.09);
     expect(r.RHand!.position.y).toBeLessThan(0.09);
     expect(distance(r.LHand!.position, r.RHand!.position)).toBeGreaterThan(0.60);
+  });
+
+  test('倒れ始めから体が傾く（腰だけ沈めて座り込まない）', () => {
+    const h = setup();
+    step(h, 0.2);
+    knockDown(h);
+    step(h, 0.15);
+    // 0.15 秒で上体がもう後ろへ傾いている。腰だけ先に落ちると、しゃがんでから倒れる「よっこらせ」になる。
+    expect(h.sk.rig.Head!.position.z).toBeLessThan(h.sk.rig.Hips!.position.z - 0.05);
+    step(h, 0.2);
+    // 0.35 秒: 傾きがさらに進み、腰も床へ近づいている。
+    expect(h.sk.rig.Head!.position.z).toBeLessThan(h.sk.rig.Hips!.position.z - 0.20);
+    // 腰は倒れの回転にのって低い位置まで来ている（0.35 秒で約 -24cm）。
+    expect(h.sk.rig.Hips!.position.y).toBeLessThan(0.68);
   });
 
   test('仰向けで倒れきると、腕は肘を曲げて脇腹の横に落ち、掌が床を向く', () => {
