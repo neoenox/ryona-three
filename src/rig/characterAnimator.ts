@@ -1505,6 +1505,11 @@ export class CharacterAnimator implements GrabbedHost {
     const settle = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0.58, 0.86, u));
     const breath = this.downBreathIn();
 
+    // 支えが抜けて膝が折れる分の腰の沈み。足首は床に残したまま腰だけを下げるので、
+    // 脚 IK が膝を曲げる。倒れ始めの 30% で抜けきり、そのまま着地まで戻さない
+    //（戻すと腰が上がって「倒れながら立ち直る」動きになる）。
+    const buckle = Mathf.smoothStep(0, 1, Mathf.inverseLerp(0, 0.30, p));
+
     // 倒れるときの支点。両足首の中点。
     const pivot = mul(add(R.RestFootL, R.RestFootR), 0.5);
 
@@ -1520,10 +1525,12 @@ export class CharacterAnimator implements GrabbedHost {
       //（弧のままだと着地間際に縦の速度が落ちる）。
       const arc = add(pivot, rotate(angleAxis(lay, Vec.right()), sub(R.RestHips, pivot)));
       pose.HipsOffset.z = arc.z - R.RestHips.z + this._downStartHipsZ * (1 - fall);
-      pose.HipsOffset.y = Mathf.lerp(this._downStartHipsY, 0.160 - R.RestHips.y, fall);
+      pose.HipsOffset.y = Mathf.lerp(this._downStartHipsY, 0.160 - R.RestHips.y, fall) - 0.030 * buckle;
 
       // 胴は腹から折れる。一枚の板のように倒すと「倒れた板」に見える。
       pose.TorsoPitch = 15 * Math.sin(Math.PI * fall) * (1 - settle);
+      // 崩れる瞬間に胸が落ちる（背中を反らしたまま倒れない）。
+      pose.TorsoPitch += 5 * Math.sin(Math.PI * p) * (1 - settle);
 
       // 脚: 腰が前へ出るぶん足を少し後ろへ残す。足首が腰へ寄りすぎると膝が折り上がる。
       const slide = 0.05 * Math.sin(Math.PI * fall);
@@ -1583,15 +1590,18 @@ export class CharacterAnimator implements GrabbedHost {
     // 腰は支点まわりの弧に沿って後ろへ流れ、高さだけは落下に合わせて直線に下げる。
     const arc = add(pivot, rotate(angleAxis(lay, fallAxis), sub(R.RestHips, pivot)));
     pose.HipsOffset.z = arc.z - R.RestHips.z + this._downStartHipsZ * (1 - fall);
-    pose.HipsOffset.y = Mathf.lerp(this._downStartHipsY, 0.155 - R.RestHips.y, fall);
+    // 支えが抜けて膝が折れる分、腰は落ちの弧より少し低いところを通る（足首は床に残す）。
+    pose.HipsOffset.y = Mathf.lerp(this._downStartHipsY, 0.155 - R.RestHips.y, fall) - 0.035 * buckle;
 
     // 脚: 支えない。膝は脱力でわずかに緩むだけ。
     pose.LegTuck = 0.10 * fall;
     pose.FootL.add(v3(-0.02 * fall, 0, 0));
     pose.FootR.add(v3(0.02 * fall, 0, 0));
 
-    // 胴: 腹筋が抜けて背中が反る。
-    pose.TorsoPitch = -7 * Math.sin(Math.PI * fall) * (1 - settle) + 3 * fall;
+    // 胴: 腹筋が抜けて背中が反る。ただし崩れ始めは一度だけ前へ折れて、板のように倒れない
+    //（2026-12-10 の目視で「膝を伸ばして棒のように倒れる」と指摘）。
+    pose.TorsoPitch = -7 * Math.sin(Math.PI * fall) * (1 - settle) + 3 * fall
+      + 12 * Math.sin(Math.PI * p) * (1 - settle);
     pose.TorsoRoll = 4 * fall;
     pose.TorsoYaw = 4 * Math.sin(Math.PI * fall) * (1 - settle);
 
