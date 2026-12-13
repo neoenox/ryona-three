@@ -22,6 +22,8 @@ function scan() {
   const force = (state: AnimState, time: number, duration: number, tier: StaggerTier) => {
     a._state = state; a._stateTime = time; a._stateDuration = duration; a._tier = tier;
     a._walkPhase = time * Math.PI * 2; a._planarSpeed = 1.4; a._blend = 1;
+    // 1 姿勢だけを評価する走査なので、直前の姿勢から寄せる補間（PoseJump）は切る。
+    a._appliedPose = null; a._poseCatchUp = 0;
     a.applyPose();
   };
   const reverse: string[] = [];

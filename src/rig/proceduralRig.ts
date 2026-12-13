@@ -70,6 +70,9 @@ export class ProceduralRig {
   /** 足の初期位置（キャラクターのローカル座標）。 */
   RestFootL = v3();
   RestFootR = v3();
+  /** 足の指の付け根の初期位置。前へ崩れるときの「爪先を支点にした転がり」に使う。 */
+  RestToeL = v3();
+  RestToeR = v3();
   RestHips = v3();
   /** 初期姿勢（T ポーズ）の肩の位置（root のローカル）。腕の「外へ」の向きを、体のねじれに左右されずに決めるのに使う。 */
   RestLUpperArm = v3();
@@ -141,8 +144,14 @@ export class ProceduralRig {
     this.RUpperLeg = this.bone('RightUpperLeg'); this.RLowerLeg = this.bone('RightLowerLeg'); this.RFoot = this.bone('RightFoot');
     this.LToe = this.bone('LeftToes'); this.RToe = this.bone('RightToes');
 
-    this.Ready = !!(this.Hips && this.LUpperLeg && this.LLowerLeg && this.LFoot && this.RUpperLeg && this.RLowerLeg && this.RFoot);
-    if (!this.Ready) { this.log?.('[Ryona] ヒューマノイドボーンが見つかりません。'); return; }
+    // ここから下で使う骨を局所に取り、null チェックを 1 回だけにする（`!` を書かない）。
+    const hips = this.Hips, lUpper = this.LUpperLeg, lLower = this.LLowerLeg, lFoot = this.LFoot;
+    const rLower = this.RLowerLeg, rFoot = this.RFoot;
+    this.Ready = !!(hips && lUpper && lLower && lFoot && this.RUpperLeg && rLower && rFoot);
+    if (!this.Ready || !hips || !lUpper || !lLower || !lFoot || !rLower || !rFoot) {
+      this.log?.('[Ryona] ヒューマノイドボーンが見つかりません。');
+      return;
+    }
 
     this.rest.clear();
     this.restRelativeToRoot.clear();
@@ -151,13 +160,14 @@ export class ProceduralRig {
       this.restRelativeToRoot.set(t, this.relativeRotationToRoot(t));
     }
 
-    this.restHipHeight = this.Hips!.position.y - this.root.position.y;
-    this.legLength = distance(this.LUpperLeg!.position, this.LLowerLeg!.position)
-      + distance(this.LLowerLeg!.position, this.LFoot!.position);
+    this.restHipHeight = hips.position.y - this.root.position.y;
+    this.legLength = distance(lUpper.position, lLower.position) + distance(lLower.position, lFoot.position);
 
-    this.RestFootL = this.root.inverseTransformPoint(this.LFoot!.position);
-    this.RestFootR = this.root.inverseTransformPoint(this.RFoot!.position);
-    this.RestHips = this.root.inverseTransformPoint(this.Hips!.position);
+    this.RestFootL = this.root.inverseTransformPoint(lFoot.position);
+    this.RestFootR = this.root.inverseTransformPoint(rFoot.position);
+    if (this.LToe) this.RestToeL = this.root.inverseTransformPoint(this.LToe.position);
+    if (this.RToe) this.RestToeR = this.root.inverseTransformPoint(this.RToe.position);
+    this.RestHips = this.root.inverseTransformPoint(hips.position);
     if (this.LUpperArm) this.RestLUpperArm = this.root.inverseTransformPoint(this.LUpperArm.position);
     if (this.RUpperArm) this.RestRUpperArm = this.root.inverseTransformPoint(this.RUpperArm.position);
 
@@ -373,9 +383,13 @@ export class ProceduralRig {
     const lower = left ? this.LLowerArm : this.RLowerArm;
     const hand = left ? this.LHand : this.RHand;
 
+    // ひじの曲げを可動域（145°）に収める。腕は向きで指定するので、上腕と前腕のなす角がそのまま曲げ角になる。
+    // 実測 mount / mountprone で 155〜160° まで畳まれていた（可動域 145°）。10〜15° 戻すだけで画は変わらない。
+    // ここ（setArm）は彼女の腕を動かす唯一の出口なので、ポーズ側・拘束ポーズ側のどちらから来ても効く。
+    const fore = ProceduralRig.clampElbowFlexion(upperDirection, forearmDirection);
     ProceduralRig.aim(upper, lower, upperDirection);
-    this.alignElbowHinge(upper, upperDirection, forearmDirection, left);
-    ProceduralRig.aim(lower, hand, forearmDirection);
+    this.alignElbowHinge(upper, upperDirection, fore, left);
+    ProceduralRig.aim(lower, hand, fore);
 
     // 手のひらの向き（前腕の軸まわりのひねり）。Aim は最小回転なので、手のひらが上を向いたままになる。
     if (Math.abs(handRollDegrees) > 0.01 && hand && lower) {
@@ -388,6 +402,19 @@ export class ProceduralRig {
    * 上腕を自分の軸まわりにひねり、肘が「前腕の曲がる面」へ来るようにする。
    * Aim は最小回転なので上腕のひねりが不定になり、肘が逆側へ折れる姿勢が出る。骨の位置は変えずに、ひねりだけを合わせる。
    */
+  /** 上腕と前腕のなす角を可動域（145°）までに丸めた前腕の向きを返す。 */
+  private static clampElbowFlexion(upperDirection: THREE.Vector3, forearmDirection: THREE.Vector3): THREE.Vector3 {
+    const limit = 143;
+    const up = upperDirection.clone().normalize();
+    const fore = forearmDirection.clone().normalize();
+    const angle = Math.acos(Math.min(1, Math.max(-1, up.dot(fore)))) * 180 / Math.PI;
+    if (angle <= limit) return fore;
+    const axis = new THREE.Vector3().crossVectors(up, fore);
+    if (axis.lengthSq() < 1e-8) return fore;
+    axis.normalize();
+    return up.clone().applyAxisAngle(axis, (limit * Math.PI) / 180).normalize();
+  }
+
   private alignElbowHinge(upper: UTransform | null, upperDirection: THREE.Vector3, forearmDirection: THREE.Vector3, left: boolean): void {
     const hingeLocal = left ? this.elbowHingeLocalL : this.elbowHingeLocalR;
     if (!upper || hingeLocal.lengthSq() === 0) return;
