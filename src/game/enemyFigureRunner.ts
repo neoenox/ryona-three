@@ -179,7 +179,47 @@ export class EnemyFigureRunner {
     this.applyHoldPoses(brain, env, dt);
     // 馬乗りの ApplyGroundMount は手順 5 のあとで脚を組み直す。ここでも床を合わせないと
     // 跨った敵の足首が 0.14m 沈む（実測 mount / mountprone）。
+    this.dampUpperBodyJump(dt || 1 / 60);
+    // 飛びを抑えた後の姿勢で床へ合わせ直す（抑える前の姿勢で合わせると、寄せたぶん足が潜る）。
     this.joints.root.position.y += clampFeetAboveFloor(this.joints, 0.005);
+  }
+
+  /**
+   * 上半身が 1 コマで大きく動いたら、前のコマの向きから数コマで寄せる。
+   * 被弾・拘束ポーズの重みの切替で頭と腕が飛ぶのを消す。脚は solveLegIK 側の速度制限に任せる。
+   */
+  private dampUpperBodyJump(dt: number): void {
+    const j = this.joints;
+    const nodes = [
+      j.hips, j.chest, j.head,
+      j.shoulderR, j.elbowR, j.wristR, j.shoulderL, j.elbowL, j.wristL,
+      j.hipR, j.kneeR, j.ankleR, j.hipL, j.kneeL, j.ankleL,
+    ];
+    if (!this.upperBones) {
+      this.upperBones = nodes.map((node) => ({ node, q: node.quaternion.clone(), p: node.position.clone() }));
+      return;
+    }
+    let jump = false;
+    for (let i = 0; i < nodes.length; i++) {
+      const prev = this.upperBones[i];
+      if (nodes[i].quaternion.angleTo(prev.q) > EnemyFigureRunner.upperBoneAngleLimit
+        || nodes[i].position.distanceTo(prev.p) > EnemyFigureRunner.upperBoneMoveLimit) { jump = true; break; }
+    }
+    if (this.upperJumpBlend <= 0 && jump) this.upperJumpBlend = 1e-6;
+    if (this.upperJumpBlend > 0) {
+      this.upperJumpBlend = Math.min(1, this.upperJumpBlend + dt / EnemyFigureRunner.upperJumpSeconds);
+      const t = this.upperJumpBlend >= 1 ? 1 : Mathf.smoothStep(0, 1, this.upperJumpBlend);
+      for (let i = 0; i < nodes.length; i++) {
+        const prev = this.upperBones[i];
+        nodes[i].quaternion.slerpQuaternions(prev.q, nodes[i].quaternion, t);
+        nodes[i].position.lerpVectors(prev.p, nodes[i].position, t);
+      }
+      if (this.upperJumpBlend >= 1) this.upperJumpBlend = 0;
+    }
+    for (let i = 0; i < nodes.length; i++) {
+      this.upperBones[i].q.copy(nodes[i].quaternion);
+      this.upperBones[i].p.copy(nodes[i].position);
+    }
   }
 
   /** 彼女までの前後距離（踏み込みと拳のホーミングに使う）。 */
@@ -205,6 +245,17 @@ export class EnemyFigureRunner {
   }
 
   private backHold = newBackHoldState();
+
+  /**
+   * 骨の「1 コマ飛び」を抑えるための、前フレームに流した姿勢。
+   * 被弾・段の切替・拘束ポーズの重みの切替で、頭・腕・脚が 1 コマ 0.3〜0.66m 飛ぶ
+   * （実測 wallpin #205 で頭 0.32m・足首 0.66m）。腰から下も含めて見る。
+   */
+  private upperBones: { node: THREE.Object3D; q: THREE.Quaternion; p: THREE.Vector3 }[] | null = null;
+  private upperJumpBlend = 0;
+  private static readonly upperBoneAngleLimit = 30 * Math.PI / 180;
+  private static readonly upperBoneMoveLimit = 0.12;
+  private static readonly upperJumpSeconds = 0.07;
 
   /** 馬乗り・引き起こしの姿勢（EnemyFigure.Mount.cs の ApplyGroundMount / HaulUpPose）。この敵が当事者なら true。 */
   private applyGroundPoses(brain: EnemyBrain, env: FigureRunnerEnv, rig: NonNullable<FigureRunnerEnv['targetRig']>): boolean {

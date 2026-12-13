@@ -456,6 +456,14 @@ export interface EnemyPoseState {
   elbowRAngle: number; elbowLAngle: number;
   wristRBend: number; wristLBend: number; wristRTwist: number; wristLTwist: number;
   legRPitch: number; legLPitch: number; legRSpread: number; legLSpread: number; kneeRAngle: number; kneeLAngle: number;
+  /**
+   * 足 IK に実際へ渡した足の目標（腰から見たローカル）。脚は LegsExact のとき補間されないので、
+   * 歩行の遊脚や段の切り替わりで足首が 1 コマ 0.3〜0.46m 飛ぶ（実測 idle #69 / haul #73）。
+   * ここで速度を制限して、飛ばずに運ぶ。
+   */
+  legTargetR: THREE.Vector3 | null; legTargetL: THREE.Vector3 | null;
+  /** 足の目標を動かす速さの上限（m/秒）。 */
+  legTargetSpeed: number;
   fallAngle: number;
 }
 
@@ -468,8 +476,20 @@ export function newEnemyPoseState(height = 1.75): EnemyPoseState {
     elbowRAngle: 22, elbowLAngle: 22,
     wristRBend: 0, wristLBend: 0, wristRTwist: 0, wristLTwist: 0,
     legRPitch: 0, legLPitch: 0, legRSpread: 6, legLSpread: 6, kneeRAngle: 10, kneeLAngle: 10,
+    legTargetR: null, legTargetL: null, legTargetSpeed: 4.5,
     fallAngle: 0,
   };
+}
+
+/** 目標点へ最大 maxStep だけ近づける（足の目標の速度制限）。 */
+function approachPoint(cur: THREE.Vector3 | null | undefined, target: THREE.Vector3 | null | undefined, maxStep: number): THREE.Vector3 | null {
+  if (!target) return null;
+  if (!cur) return target.clone();
+  const dx = target.x - cur.x, dy = target.y - cur.y, dz = target.z - cur.z;
+  const d = Math.hypot(dx, dy, dz);
+  if (d <= maxStep || !Number.isFinite(maxStep)) return target.clone();
+  const k = maxStep / d;
+  return new THREE.Vector3(cur.x + dx * k, cur.y + dy * k, cur.z + dz * k);
 }
 
 const deg = (d: number) => d * Math.PI / 180;
@@ -511,6 +531,10 @@ export function applyPhasePose(joints: EnemyJoints, pose: PoseTarget, state: Ene
   state.legLPitch = lerp(state.legLPitch, pose.LegLPitch, legK);
   state.kneeRAngle = lerp(state.kneeRAngle, pose.KneeR, legK);
   state.kneeLAngle = lerp(state.kneeLAngle, pose.KneeL, legK);
+  // 足の目標は脚の IK に直接使われる（LegsExact のとき補間されない）。速さの上限を掛けて運ぶ。
+  const legStep = instant ? Infinity : Math.max(1e-6, state.legTargetSpeed * dt);
+  state.legTargetR = approachPoint(state.legTargetR, pose.legTargetR, legStep);
+  state.legTargetL = approachPoint(state.legTargetL, pose.legTargetL, legStep);
   const fallK = instant ? 1 : input.phase === EnemyPhase.Dead ? 1 - Math.exp(-4 * dt) : k2;
   state.fallAngle = lerp(state.fallAngle, pose.Fall, fallK);
 
