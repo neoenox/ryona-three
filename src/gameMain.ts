@@ -17,7 +17,7 @@ import { HeldPunchPhase } from './game/heldBellyPunchDirector';
 import { GameSession } from './game/gameSession';
 import { PunchZone } from './game/playerStats';
 import { braceBearHugArms } from './rig/bearHugBrace';
-import { StartX, bestTimeKeyFor } from './game/encounterDirector';
+import { bestTimeKeyFor } from './game/encounterDirector';
 import { LaunchOptions } from './game/launchOptions';
 import { PlayerFace, FaceAnimState, type FaceGrapple, type FaceMount, type PlayerFaceEnv } from './game/playerFace';
 import { VrmFaceSink } from './game/vrmFaceSink';
@@ -259,14 +259,15 @@ session.enemyFist = (brain, left) => {
   return fist.getWorldPosition(new THREE.Vector3());
 };
 
-const moveToward = (a: number, b: number, d: number) => (Math.abs(b - a) <= d ? b : a + Math.sign(b - a) * d);
 
 // ---------------------------------------------------------------- 彼女の姿勢が読む拘束の状態（GrappleView）
 // 姿勢側が読む受け止めの状態は PlayerGrapple ではなく拘束役（EnemyBrain）にあるので、ここで束ねる。
 const grappleView = new Proxy(session.grapple, {
   get(target, key, receiver) {
     if (key === 'captorCatch') {
-      const c = session.grapple.captor as unknown as { isCatching: boolean; catchImpact: number } | null;
+      // SAFETY: captor は EnemyBrain だが、ここで読むのは掴み判定の 2 つのフラグだけ。
+      // 型を needs に絞るためで、実行時の型は変わらない（EnemyBrain にこの 2 つは必ずある）。
+      const c = session.grapple.captor as { isCatching: boolean; catchImpact: number } | null;
       return c ? { isCatching: c.isCatching, catchImpact: c.catchImpact } : null;
     }
     // 膝は命中の瞬間に生のパルスが 1 へ飛ぶ。姿勢には平滑化した値を渡し、1 フレームの跳ねを防ぐ。
@@ -282,7 +283,8 @@ function mountView(): MountView | null {
   const c = session.mount;
   if (!c.active || c.s.stage === GMBeat.Idle) return null;
   const st = c.s;
-  const att = c.attacker as unknown as { position: THREE.Vector3; yaw: number } | null;
+  // SAFETY: 攻撃者は EnemyBrain。位置と向きだけを読むための最小の型。
+  const att = c.attacker as { position: THREE.Vector3; yaw: number } | null;
   const leftPunch = isLeftPunch(st);
   // 敵の右（ゲームの座標。前 = (sin, cos) なので右 = (cos, 0, −sin)）
   const right = att ? new THREE.Vector3(Math.cos(att.yaw), 0, -Math.sin(att.yaw)) : new THREE.Vector3(1, 0, 0);
@@ -296,7 +298,8 @@ function mountView(): MountView | null {
     return L.position.clone().sub(R.position).dot(side) > 0;
   })();
   return {
-    stage: st.stage as unknown as MountView['stage'],
+    // SAFETY: どちらも同じ数値の段（GroundMount の enum を MountView 側の型として渡す）。
+    stage: st.stage as MountView['stage'],
     strugglePulse: c.strugglePulse,
     headRecoil: headRecoil(st, c.impactWasLeftPunch), torsoRecoil: torsoRecoil(st), legRecoil: legRecoil(st), armRecoil: armRecoil(st),
     fear: mountFear(st), cock: mountCock(st), drive: mountDrive(st),
@@ -462,7 +465,9 @@ const jointWarnings = new JointWarningMonitor({
 const loadVoices = async () => {
   if (!sfx || voicesLoaded) return;
   voicesLoaded = true;
-  const ctx = sfx.ctx as unknown as { decodeAudioData(data: ArrayBuffer): Promise<AudioBuffer> };
+  const ctx = sfx.ctx;
+  const decodeAudioData = ctx.decodeAudioData?.bind(ctx);
+  if (!decodeAudioData) return;
   const files: [SfxId, string][] = [
     [SfxId.HurtSmall, `${import.meta.env.BASE_URL}voice/hurt_small.wav`],
     [SfxId.HurtLarge, `${import.meta.env.BASE_URL}voice/hurt_large.wav`],
@@ -472,7 +477,7 @@ const loadVoices = async () => {
     try {
       const res = await fetch(url);
       if (!res.ok) continue;
-      const clip = await ctx.decodeAudioData(await res.arrayBuffer());
+      const clip = await decodeAudioData(await res.arrayBuffer());
       sfx.loadVoice(id, clip as never);
     } catch { /* 素材が無い合成音だけで続ける */ }
   }
@@ -502,31 +507,99 @@ const hudEl = document.getElementById('hud')!;
 document.getElementById('panel')?.remove();
 hudEl.style.maxWidth = '420px';
 const css = (c: Rgba) => `rgba(${Math.round(c.r * 255)},${Math.round(c.g * 255)},${Math.round(c.b * 255)},${c.a})`;
-const bar = (v: number, color: string) =>
-  `<div style="width:300px;height:8px;background:rgba(255,255,255,.15);border-radius:4px;margin:2px 0"><div style="width:${Math.round(v * 100)}%;height:100%;background:${color};border-radius:4px"></div></div>`;
-// 同じ内容なら innerHTML を書き換えない（毎フレームの DOM 再構築を避ける）。
-let hudHtml = '';
+/** HUD の部品。起動時に 1 回だけ作り、あとは文字と幅を書き換える（innerHTML を毎フレーム組み立てない）。 */
+interface HudParts {
+  hp: HTMLDivElement;
+  enemyRow: HTMLDivElement; enemy: HTMLSpanElement; enemyBar: HTMLDivElement;
+  downText: HTMLSpanElement; downBar: HTMLDivElement;
+  bellyText: HTMLSpanElement; bellyBar: HTMLDivElement;
+  status: HTMLDivElement; encounter: HTMLDivElement; lock: HTMLDivElement;
+  wrist: HTMLDivElement;
+  grappleRow: HTMLDivElement; grappleText: HTMLDivElement; grappleBar: HTMLDivElement;
+  banner: HTMLDivElement; bannerTitle: HTMLDivElement; bannerDetail: HTMLSpanElement;
+  lastText: string;
+}
+const buildHud = (root: HTMLElement): HudParts => {
+  const add = <K extends keyof HTMLElementTagNameMap>(tag: K, parent: HTMLElement, cssText = ''): HTMLElementTagNameMap[K] => {
+    const el = document.createElement(tag);
+    if (cssText) el.style.cssText = cssText;
+    parent.appendChild(el);
+    return el;
+  };
+  const bar = (parent: HTMLElement, color: string): HTMLDivElement => {
+    const box = add('div', parent, 'width:300px;height:8px;background:rgba(255,255,255,.15);border-radius:4px;margin:2px 0');
+    const fill = add('div', box, 'height:100%;border-radius:4px');
+    fill.style.background = color;
+    return fill;
+  };
+  const label = (text: string) => add('b', root).textContent = text;
+  label('体力');
+  const hp = bar(root, '#c74747');
+  const enemyRow = add('div', root);
+  add('b', enemyRow).textContent = '敵';
+  const enemy = add('span', enemyRow, 'opacity:.7');
+  enemy.textContent = ' ';
+  const enemyBar = bar(enemyRow, '#e06666');
+  const downRow = add('div', root);
+  add('b', downRow).textContent = 'ダウン';
+  const downText = add('span', downRow, 'opacity:.7');
+  downText.textContent = ' ';
+  const downBar = bar(downRow, '#c2a6ff');
+  const bellyRow = add('div', root);
+  add('b', bellyRow).textContent = '腹';
+  const bellyText = add('span', bellyRow, 'opacity:.7');
+  bellyText.textContent = ' ';
+  const bellyBar = bar(bellyRow, '#ffa154');
+  const status = add('div', root);
+  const encounter = add('div', root);
+  const lock = add('div', root);
+  lock.textContent = '→ 画面ロック中（倒すと進める）';
+  lock.style.display = 'none';
+  const wrist = add('div', root, 'color:#ffdf99');
+  wrist.style.display = 'none';
+  const grappleRow = add('div', root, 'margin-top:6px;white-space:pre-line');
+  grappleRow.style.display = 'none';
+  const grappleText = add('div', grappleRow);
+  const grappleBar = bar(grappleRow, '#c74747');
+  const banner = add('div', root, 'font-size:26px;margin-top:10px');
+  banner.style.display = 'none';
+  const bannerTitle = add('div', banner);
+  const bannerDetail = add('span', banner, 'font-size:15px');
+  add('div', root, 'opacity:.55;margin-top:8px').textContent =
+    'A/D 移動　J パンチ　K キック　R 復帰　G GOD モード　Esc 一時停止';
+  return { hp, enemyRow, enemy, enemyBar, downText, downBar, bellyText, bellyBar,
+    status, encounter, lock, wrist, grappleRow, grappleText, grappleBar, banner, bannerTitle, bannerDetail, lastText: '' };
+};
+const hud = buildHud(hudEl);
+const show = (el: HTMLElement, on: boolean) => { el.style.display = on ? '' : 'none'; };
+const fillBar = (el: HTMLElement, v: number) => { el.style.width = `${Math.round(v * 100)}%`; };
 function renderHud(h: HudView) {
-  const grapple = h.grappleVisible
-    ? `<div style="margin-top:6px;color:${css(h.grappleColor)};white-space:pre-line">${h.grappleText}</div>${bar(h.grappleFill, css(h.grappleFillColor))}` : '';
-  const enemy = h.enemyHpFill > 0
-    ? `<b>敵</b> <span style="opacity:.7;color:${css(h.enemyColor)}">${h.enemyText}</span>${bar(h.enemyHpFill, '#e06666')}` : '';
-  const wrist = h.wristVisible ? `<div style="color:#ffdf99">${h.wristText}</div>` : '';
-  const html =
-    `<b>体力</b>${bar(h.hpFill, '#c74747')}` +
-    enemy +
-    `<b>ダウン</b> <span style="opacity:.7">${h.downHitsText}</span>${bar(h.downFill, '#c2a6ff')}` +
-    `<b>腹</b> <span style="opacity:.7">${h.bellyHitsText}</span>${bar(h.bellyFill, '#ffa154')}` +
-    `<div style="color:${css(h.statusColor)}">${h.statusText}</div>` +
-    `<div style="color:${css(h.encounterColor)}">${h.encounterText}</div>` +
-    (h.lockVisible ? `<div style="color:${css(h.lockColor)}">→ 画面ロック中（倒すと進める）</div>` : '') +
-    wrist +
-    grapple +
-    (h.bannerVisible ? `<div style="font-size:26px;color:${css(h.bannerColor)};margin-top:10px">${h.bannerTitle}<br><span style="font-size:15px">${h.bannerDetail}</span></div>` : '') +
-    `<div style="opacity:.55;margin-top:8px">A/D 移動　J パンチ　K キック　R 復帰　G GOD モード　Esc 一時停止</div>`;
-  if (html === hudHtml) return;
-  hudHtml = html;
-  hudEl.innerHTML = html;
+  fillBar(hud.hp, h.hpFill);
+  show(hud.enemyRow, h.enemyHpFill > 0);
+  hud.enemy.textContent = h.enemyText;
+  hud.enemy.style.color = css(h.enemyColor);
+  fillBar(hud.enemyBar, h.enemyHpFill);
+  hud.downText.textContent = h.downHitsText;
+  fillBar(hud.downBar, h.downFill);
+  hud.bellyText.textContent = h.bellyHitsText;
+  fillBar(hud.bellyBar, h.bellyFill);
+  hud.status.textContent = h.statusText;
+  hud.status.style.color = css(h.statusColor);
+  hud.encounter.textContent = h.encounterText;
+  hud.encounter.style.color = css(h.encounterColor);
+  show(hud.lock, h.lockVisible);
+  hud.lock.style.color = css(h.lockColor);
+  show(hud.wrist, h.wristVisible);
+  hud.wrist.textContent = h.wristText;
+  show(hud.grappleRow, h.grappleVisible);
+  hud.grappleText.textContent = h.grappleText;
+  hud.grappleRow.style.color = css(h.grappleColor);
+  hud.grappleBar.style.background = css(h.grappleFillColor);
+  fillBar(hud.grappleBar, h.grappleFill);
+  show(hud.banner, h.bannerVisible);
+  hud.banner.style.color = css(h.bannerColor);
+  hud.bannerTitle.textContent = h.bannerTitle;
+  hud.bannerDetail.textContent = h.bannerDetail;
 }
 
 // デバッグ用: ?motiondebug で現在のモーションを右上に出す。通常の画面・撮影には出さない。
@@ -554,7 +627,22 @@ function renderMotionDebug(): void {
 
 const titleEl = document.createElement('div');
 Object.assign(titleEl.style, { position: 'fixed', inset: '0', display: title ? 'grid' : 'none', placeItems: 'center', background: '#0e0f16', color: '#fff3dc', textAlign: 'center', zIndex: '10' });
-titleEl.innerHTML = `<div><div style="font-size:96px">MIO</div><div style="font-size:24px;opacity:.85">何かキーを押して開始</div><div style="font-size:15px;opacity:.7;margin-top:10px">A / D または ← / →：移動　J パンチ　K キック</div><div style="font-size:18px;color:#ffeb99;margin-top:8px">${bestTimeLabel(Number(localStorage.getItem(bestTimeKeyFor(figures.length)) ?? 0)) ?? ''}</div></div>`;
+{
+  const inner = document.createElement('div');
+  const add = <K extends keyof HTMLElementTagNameMap>(tag: K, cssText: string, text: string): HTMLElementTagNameMap[K] => {
+    const el = document.createElement(tag);
+    el.style.cssText = cssText;
+    el.textContent = text;
+    inner.appendChild(el);
+    return el;
+  };
+  add('div', 'font-size:96px', 'MIO');
+  add('div', 'font-size:24px;opacity:.85', '何かキーを押して開始');
+  add('div', 'font-size:15px;opacity:.7;margin-top:10px', 'A / D または ← / →：移動　J パンチ　K キック');
+  add('div', 'font-size:18px;color:#ffeb99;margin-top:8px',
+    bestTimeLabel(Number(localStorage.getItem(bestTimeKeyFor(figures.length)) ?? 0)) ?? '');
+  titleEl.appendChild(inner);
+}
 document.body.appendChild(titleEl);
 const pauseEl = document.createElement('div');
 Object.assign(pauseEl.style, { position: 'fixed', inset: '0', display: 'none', placeItems: 'center', background: 'rgba(8,9,13,.88)', color: '#fff3dc', fontSize: '56px', zIndex: '9' });
@@ -573,7 +661,8 @@ const faceLog: Array<{
 }> = [];
 function frame() {
   proxyVersion++;
-  if (!(window as unknown as { __manualFrames?: boolean }).__manualFrames) requestAnimationFrame(frame);
+  // SAFETY: 検証用にページ側から立てるフラグ（window に生やしている）。
+  if (!(window as { __manualFrames?: boolean }).__manualFrames) requestAnimationFrame(frame);
   const raw = manualDt ?? Math.min(clock.getDelta(), 1 / 20);
   const now = performance.now() / 1000;
   // 3D 音の基準を彼女の位置（Unity 空間）へ。リスナーを原点のままにすると後半のアリーナで音が距離減衰して消える。
@@ -736,7 +825,11 @@ function frame() {
     figures.forEach((f, i) => {
       const b = f.brain as unknown;
       const isCaptor = g.isGrappled && captor === b;
-      const isHeld = g.isGrappled && isCaptor;
+      // 引き起こし・馬乗りの相手も「その場面の相手」。透かすと彼女だけが宙に浮いて見える
+      // （実測: haul #105〜#140 で敵が全身ゴースト）。
+      const isHaul = session.haul.active && (session.haul.attacker as unknown) === b;
+      const isMount = session.mount.s.stage >= 2 && (session.mount.attacker as unknown) === b;
+      const isHeld = (g.isGrappled && isCaptor) || isHaul || isMount;
       fades[i].update(raw, {
         playerPosition: session.body.position, selfPosition: f.brain.pos, cameraPosition: cp, cameraForward: camFwd,
         project: w => { const d = w.clone().sub(cp).dot(camFwd); const n = w.clone().project(camera); return new THREE.Vector3((n.x + 1) / 2, (n.y + 1) / 2, d); },
@@ -772,5 +865,6 @@ function faceReading() {
   const probe = makeProbe(cp, cp.clone().add(new THREE.Vector3(0, 0, 1).applyQuaternion(cq)), camera.fov, 0.05);
   return { ...measureFace(probe, headPose(), blockers), size: screenFaceSize(probe, headPose()), lens: lensClearance(cp, blockers) };
 }
-(window as unknown as Record<string, unknown>).__game = { faceLog, step: (dt = 1 / 60) => { manualDt = dt; try { frame(); } finally { manualDt = null; } }, faceReading, blockers, session, camera, scene, figures, get rig() { return playerRig; }, get animator() { return animator; }, get sfx() { return sfx; }, hitStop, get vrm() { return vrm; }, timeHost };
+// ブラウザのコンソール／検証スクリプトから触るための公開口。window に生やしている。
+Object.assign(window, { __game: { faceLog, step: (dt = 1 / 60) => { manualDt = dt; try { frame(); } finally { manualDt = null; } }, faceReading, blockers, session, camera, scene, figures, get rig() { return playerRig; }, get animator() { return animator; }, get sfx() { return sfx; }, hitStop, get vrm() { return vrm; }, timeHost } });
 

@@ -173,8 +173,12 @@ export function clampFeetAboveFloor(joints: EnemyJoints, floorY = 0.005): number
  */
 export function solveLegIK(joints: EnemyJoints, pose: PoseTarget, state: EnemyPoseState,
   rootWorldYaw: number, upperLen: number, lowerLen: number): void {
-  if (!pose.legTargetR || !pose.legTargetL) return;
-  const solve = (hip: THREE.Group, knee: THREE.Group, ankle: THREE.Group, local: THREE.Vector3, hipOffsetX: number, right: boolean) => {
+  // 実際に使うのは速度制限を通した目標（歩行の遊脚・段の切替で足首が飛ばないように）。
+  const targetR = state.legTargetR ?? pose.legTargetR;
+  const targetL = state.legTargetL ?? pose.legTargetL;
+  if (!targetR || !targetL) return;
+  const solve = (hip: THREE.Group, knee: THREE.Group, ankle: THREE.Group, localIn: THREE.Vector3, hipOffsetX: number, right: boolean) => {
+    const local = localIn;
     const c = Math.cos(rootWorldYaw), s = Math.sin(rootWorldYaw);
     const world = new THREE.Vector3(
       local.x * c + local.z * s, local.y, -local.x * s + local.z * c);
@@ -246,6 +250,6 @@ export function solveLegIK(joints: EnemyJoints, pose: PoseTarget, state: EnemyPo
       ankle.rotation.set(0, 0, 0);
     }
   };
-  solve(joints.hipR, joints.kneeR, joints.ankleR, pose.legTargetR, state.hipsX, true);
-  solve(joints.hipL, joints.kneeL, joints.ankleL, pose.legTargetL, state.hipsX, false);
+  solve(joints.hipR, joints.kneeR, joints.ankleR, targetR, state.hipsX, true);
+  solve(joints.hipL, joints.kneeL, joints.ankleL, targetL, state.hipsX, false);
 }

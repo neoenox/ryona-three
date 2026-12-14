@@ -1,13 +1,14 @@
 // WebAudioSfx（ProceduralSfx の再生側）の移植のテスト。AudioContext は最小の偽物で受ける。期待値は ProceduralSfx.cs の式・定数から出した。
 import { describe, expect, test } from 'vitest';
 import { SfxId, SpatialVoices, Voices, gain } from '../../src/game/feel/proceduralSfx';
-import { SfxAudioBuffer, SfxAudioContext, SfxGain, SfxPanner, SfxSource, WebAudioSfx } from '../../src/game/feel/webAudioSfx';
+import { SfxAudioBuffer, SfxAudioContext, SfxGain, SfxNode, SfxPanner, SfxSource, WebAudioSfx } from '../../src/game/feel/webAudioSfx';
 
 interface Started { buffer: SfxAudioBuffer | null; rate: number; gain: number; panner: SfxPanner | null }
 
 function fakeContext() {
   const started: Started[] = [];
-  const destination = { name: 'destination' };
+  // 接続先は名前付きの型（SfxNode）なので、自分自身を返す connect を持たせる。
+  const destination: SfxNode = { name: 'destination', connect: () => destination };
   const listener = { positionX: { value: 0 }, positionY: { value: 0 }, positionZ: { value: 0 } };
   const ctx: SfxAudioContext = {
     listener,

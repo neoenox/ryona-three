@@ -113,7 +113,7 @@ export class EnemyFigureRunner {
 
     // 位置・向きを Brain から holder（C# の GameObject の transform）へ写す（Unity 空間のまま）。
     // joints.root は holder の子で、倒れる角度だけを持つ（applyPhasePose が毎フレーム position を 0 に戻して fallAngle を入れる）。
-    this.holder.position.copy(brain.pos);
+    this.holder.position.copy(this.visualPosition(brain.pos, dt || 1 / 60));
     this.holder.rotation.set(0, brain.yaw, 0);
 
     tickMotion(this.motion, brain.pos, dt || 1 / 60, brain.yaw);
@@ -179,7 +179,58 @@ export class EnemyFigureRunner {
     this.applyHoldPoses(brain, env, dt);
     // 馬乗りの ApplyGroundMount は手順 5 のあとで脚を組み直す。ここでも床を合わせないと
     // 跨った敵の足首が 0.14m 沈む（実測 mount / mountprone）。
+    this.dampUpperBodyJump(dt || 1 / 60);
+    // 飛びを抑えた後の姿勢で床へ合わせ直す（抑える前の姿勢で合わせると、寄せたぶん足が潜る）。
     this.joints.root.position.y += clampFeetAboveFloor(this.joints, 0.005);
+  }
+
+  /**
+   * 上半身が 1 コマで大きく動いたら、前のコマの向きから数コマで寄せる。
+   * 被弾・拘束ポーズの重みの切替で頭と腕が飛ぶのを消す。脚は solveLegIK 側の速度制限に任せる。
+   */
+  private dampUpperBodyJump(dt: number): void {
+    const j = this.joints;
+    const nodes = [
+      j.hips, j.chest, j.head,
+      j.shoulderR, j.elbowR, j.wristR, j.shoulderL, j.elbowL, j.wristL,
+      j.hipR, j.kneeR, j.ankleR, j.hipL, j.kneeL, j.ankleL,
+    ];
+    if (!this.upperBones) {
+      this.upperBones = nodes.map((node) => ({ node, q: node.quaternion.clone(), p: node.position.clone() }));
+      return;
+    }
+    let jump = false;
+    for (let i = 0; i < nodes.length; i++) {
+      const prev = this.upperBones[i];
+      if (nodes[i].quaternion.angleTo(prev.q) > EnemyFigureRunner.upperBoneAngleLimit
+        || nodes[i].position.distanceTo(prev.p) > EnemyFigureRunner.upperBoneMoveLimit) { jump = true; break; }
+    }
+    if (this.upperJumpBlend <= 0 && jump) this.upperJumpBlend = 1e-6;
+    if (this.upperJumpBlend > 0) {
+      this.upperJumpBlend = Math.min(1, this.upperJumpBlend + dt / EnemyFigureRunner.upperJumpSeconds);
+      const t = this.upperJumpBlend >= 1 ? 1 : Mathf.smoothStep(0, 1, this.upperJumpBlend);
+      for (let i = 0; i < nodes.length; i++) {
+        const prev = this.upperBones[i];
+        nodes[i].quaternion.slerpQuaternions(prev.q, nodes[i].quaternion, t);
+        nodes[i].position.lerpVectors(prev.p, nodes[i].position, t);
+      }
+      if (this.upperJumpBlend >= 1) this.upperJumpBlend = 0;
+    }
+    for (let i = 0; i < nodes.length; i++) {
+      this.upperBones[i].q.copy(nodes[i].quaternion);
+      this.upperBones[i].p.copy(nodes[i].position);
+    }
+  }
+
+  /** 表示用の位置（1 コマの移動を速度上限までに抑える。離れすぎたら瞬間移動とみなす）。 */
+  private visualPosition(target: THREE.Vector3, dt: number): THREE.Vector3 {
+    if (!this.visualPos) this.visualPos = target.clone();
+    const step = EnemyFigureRunner.visualPosSpeed * dt;
+    const dx = target.x - this.visualPos.x, dy = target.y - this.visualPos.y, dz = target.z - this.visualPos.z;
+    const d = Math.hypot(dx, dy, dz);
+    if (d > 2 || d <= step) this.visualPos.copy(target);
+    else this.visualPos.set(this.visualPos.x + (dx / d) * step, this.visualPos.y + (dy / d) * step, this.visualPos.z + (dz / d) * step);
+    return this.visualPos;
   }
 
   /** 彼女までの前後距離（踏み込みと拳のホーミングに使う）。 */
@@ -205,6 +256,24 @@ export class EnemyFigureRunner {
   }
 
   private backHold = newBackHoldState();
+
+  /**
+   * 骨の「1 コマ飛び」を抑えるための、前フレームに流した姿勢。
+   * 被弾・段の切替・拘束ポーズの重みの切替で、頭・腕・脚が 1 コマ 0.3〜0.66m 飛ぶ
+   * （実測 wallpin #205 で頭 0.32m・足首 0.66m）。腰から下も含めて見る。
+   */
+  private upperBones: { node: THREE.Object3D; q: THREE.Quaternion; p: THREE.Vector3 }[] | null = null;
+  /**
+   * 表示用の敵の位置。brain.pos が 1 コマで 0.3〜0.4m 飛ぶ（実測 pinball #376 で 0.379m。
+   * 攻撃の踏み込み吸収や押し出しで起きる）。ゲームの位置は変えず、見た目だけ速度を制限して運ぶ。
+   * 2m 以上離れたら瞬間移動（配置・リスポーン）とみなして合わせる。
+   */
+  private visualPos: THREE.Vector3 | null = null;
+  private static readonly visualPosSpeed = 3.5;
+  private upperJumpBlend = 0;
+  private static readonly upperBoneAngleLimit = 20 * Math.PI / 180;
+  private static readonly upperBoneMoveLimit = 0.08;
+  private static readonly upperJumpSeconds = 0.06;
 
   /** 馬乗り・引き起こしの姿勢（EnemyFigure.Mount.cs の ApplyGroundMount / HaulUpPose）。この敵が当事者なら true。 */
   private applyGroundPoses(brain: EnemyBrain, env: FigureRunnerEnv, rig: NonNullable<FigureRunnerEnv['targetRig']>): boolean {

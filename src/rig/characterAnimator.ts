@@ -15,7 +15,7 @@ import { AttackData, AttackKind, GrappleKind, HitResult, StaggerTier } from '../
 import { PlayerStats, PunchZone } from '../game/playerStats';
 import { Signal } from '../game/signal';
 import {
-  Mathf, add, angleAxis, angleBetween, cross, distance, euler as euler3, lerpV, lookRotation, mul, normalized, qInv, qMul, quatAngle,
+  Mathf, add, angleAxis, angleBetween, cross, euler as euler3, lerpV, lookRotation, mul, normalized, qInv, qMul, quatAngle,
   rotate, rotateTowards, slerpV, sub, v3, Vec,
 } from '../unity/math';
 import { UTransform } from '../unity/transform';
@@ -25,6 +25,8 @@ import { HeldPunchState, PunchDirectorView } from './heldPunch';
 import { GrabbedHost, poseFinisherBuckle, poseGrabbed } from './poseGrabbed';
 import { MountBeat, MountView, applyGroundMountReaction } from './mountRoll';
 import { HaulView, applyHaulDaze, poseHauled, proneHauledArmDirections } from './hauled';
+import { copyPoseInto, lerpPoseInto, poseJumpRatio } from './poseJump';
+
 
 export enum AnimState {
   Idle = 0,
@@ -230,6 +232,9 @@ export class CharacterAnimator implements GrabbedHost {
   private _lastYaw = 0;
   private _yawReady = false;
   private _blendSeconds = 0.16;
+  private _appliedPose: PoseValues | null = null;
+  private _poseCatchUp = 0;
+  private _poseCatchUpSeconds = 0.14;
   private _bound = false;
   private _pendingQuickGetUp = 0;
   private _hitStateNeedsBlend = false;
@@ -276,7 +281,6 @@ export class CharacterAnimator implements GrabbedHost {
   private _mountGuardBlend = 0;
   /** 前フレームがロール段だったか（段境界で姿勢ブレンドを始めるため）。 */
   private _wasMountRoll = false;
-  private _downEndLay = -92;
   /** 倒れ始める瞬間の腰の位置（構え・被弾姿勢から取る）。倒れはここから下がり続ける。 */
   private _downStartHipsY = Stance.HipsY;
   private _downStartHipsZ = Stance.HipsZ;
@@ -286,7 +290,6 @@ export class CharacterAnimator implements GrabbedHost {
   private _kneeLiftR = 0;
   /** 伏せているときの腕の向き（GetUp の開始を滑らかにつなぐ）。 */
   private _proneArms: { lU: THREE.Vector3; lF: THREE.Vector3; rU: THREE.Vector3; rF: THREE.Vector3 } | null = null;
-  private _proneFoldBlend = 0;
   private _airBlend = 0;
   /** 死んで脱力した度合い（0 = 生きている、1 = 死体）。倒れたままの呼吸を止めるのに使う。 */
   private _deathLimp = 0;
@@ -432,8 +435,10 @@ export class CharacterAnimator implements GrabbedHost {
    */
   playHeldRegularHit(result: HitResult, attacker?: { position: THREE.Vector3; forward: THREE.Vector3; right: THREE.Vector3; usesLeftPunch?: boolean } | null): void {
     const zone = this.currentHitZone ?? PunchZone.Body;
-    const [duration, impact] = result.stagger === StaggerTier.Large ? [0.62, 1.25]
-      : result.stagger === StaggerTier.Medium ? [0.54, 1.08] : [0.46, 0.92];
+    let duration = 0.46;
+    let impact = 0.92;
+    if (result.stagger === StaggerTier.Large) { duration = 0.62; impact = 1.25; }
+    else if (result.stagger === StaggerTier.Medium) { duration = 0.54; impact = 1.08; }
     const groggy = this.held.RearHoldGroggy > 0.2;
     if (zone === PunchZone.Face) {
       let push: THREE.Vector3;
@@ -472,6 +477,9 @@ export class CharacterAnimator implements GrabbedHost {
     this._stateTime = 0;
     this._blend = 0;
     this._hitStateNeedsBlend = false;
+    this._appliedPose = null;
+    this._poseCatchUp = 0;
+
     // ここで現在の姿勢を撮り直さないと、blendFromSnapshot が前の状態の古い
     // スナップショットを参照して、切り替えの 1 フレーム目で腕が飛ぶ。
     this.rig.snapshotPose();
@@ -505,13 +513,11 @@ export class CharacterAnimator implements GrabbedHost {
       // 着地 → 脱力）を 0.32 秒に潰すため、各段が 1〜3 コマになり、着地の前後で脚が跳ね、手が
       // 一瞬で上下する「置いていかれた」画になる（実測: 着地で LFoot が 1 コマ 26cm 跳び、膝が
       // 一度 0.50m まで跳ねた）。0.75（0.71 秒）なら各段が 8〜10 コマで読める。
-      this._downFallSeconds = this._downForward
-        ? DownFallSeconds
-        : (this._downLaunched ? DownFallSeconds * 0.75 : DownFallSeconds);
+      this._downFallSeconds = DownFallSeconds;
+      if (!this._downForward && this._downLaunched) this._downFallSeconds = DownFallSeconds * 0.75;
 
       this._airBlend = this._downLaunched ? 1 : 0;
       this.log?.(`[Anim] Down launched=${this._downLaunched} forward=${this._downForward} fall=${this._downFallSeconds.toFixed(2)}s airborne=${!!this.motor?.isAirborne}`);
-      this._downEndLay = this._downForward ? 92 : -92;
       // 倒れの開始高さは「今の腰」から取る。構えの定数（Stance.HipsY）は idle の腰と 2cm 違うので、
       // そのまま使うと 1 コマ目で腰が 2.2cm 落ち、次のコマで 0.6mm 戻る（実測）。
       if (this.rig.Hips) {
@@ -520,7 +526,6 @@ export class CharacterAnimator implements GrabbedHost {
         this._downStartHipsZ = local.z;
       }
       // 新しい倒れでは前回のブレンドを捨てる。残っていると体が傾く前から足が滑り出す。
-      this._proneFoldBlend = 0;
       this._proneToeBlend = 0;
     }
   }
@@ -535,15 +540,12 @@ export class CharacterAnimator implements GrabbedHost {
     this._groundRolled = true;
     this._downLaunched = false;
     this._airBlend = 0;
-    this._downEndLay = -92;
   }
 
   /** デバッグ用: 倒れた向きを差し替える（サンドボックスの F キー・プレビュー API）。再入りせず姿勢だけを切り替える。 */
   setDownForward(forward: boolean): void {
     this._downForward = forward;
-    this._downEndLay = forward ? 92 : -92;
     this._groundRolled = false;
-    this._proneFoldBlend = 0;
     this._proneToeBlend = 0;
   }
 
@@ -1042,9 +1044,8 @@ export class CharacterAnimator implements GrabbedHost {
   // ---------------------------------------------------------------- 姿勢の組み立て
   /** 今の状態の姿勢を組み立ててリグへ流し込む（毎フレーム）。 */
   applyPose(dt = -1): void {
-    if (dt < 0) dt = this.deltaTime;
+    const blendDt = dt < 0 ? this.deltaTime : dt;
     if (!this.rig.Ready) return;
-    const blendDt = dt;
 
     this.rig.resetPose();
 
@@ -1053,13 +1054,19 @@ export class CharacterAnimator implements GrabbedHost {
 
     this.usedFallbackPose = null;
     let pose: PoseValues;
+    let posesHerNow = false;
     switch (this._state) {
       case AnimState.Idle: pose = this.poseIdle(); break;
       case AnimState.Guard: pose = this.poseGuard(); break;
       case AnimState.Walk: pose = this.poseWalk(); break;
       case AnimState.Stagger: pose = this.poseStagger(); break;
       case AnimState.Grabbed: pose = poseGrabbed(this); break;
-      case AnimState.Down: { const haul = this.haul(); pose = this._state === AnimState.Down && haul?.posesHer ? poseHauled(this, haul) : this.poseDown(); break; }
+      case AnimState.Down: {
+        const haul = this.haul();
+        posesHerNow = !!haul?.posesHer;
+        pose = haul && posesHerNow ? poseHauled(this, haul) : this.poseDown();
+        break;
+      }
       case AnimState.GetUp: pose = this.poseGetUp(); break;
       case AnimState.Attack: pose = this.poseAttack(); break;
       default:
@@ -1073,8 +1080,48 @@ export class CharacterAnimator implements GrabbedHost {
     if (this._state === AnimState.Grabbed && !this.held.IsHeldBellyPunch && !this.held.IsHeldFacePunch
       && (this.time < this._haulDazeUntil || this.haulHandoffActive)) applyHaulDaze(pose);
 
-    this.applyPoseToRig(pose, blendDt);
+    const catchUp = this.poseCatchUpSeconds(posesHerNow);
+    if (catchUp <= 0) {
+      if (!this._appliedPose) this._appliedPose = zeroPose();
+      copyPoseInto(this._appliedPose, pose);
+      this._poseCatchUp = 0;
+      this.applyPoseToRig(pose, blendDt);
+      return;
+    }
+    this.applyPoseToRig(this.smoothPoseJump(pose, blendDt, catchUp), blendDt);
   }
+
+  /**
+   * 姿勢を寄せる秒数（0 = 寄せない）。状態で決める。
+   * 拘束中（被弾の折れ）は 3 コマ。倒れの入りと引き起こしの段の切れ目は長め。
+   * 起き上がり・寝返り・通常の倒れは寄せない（keepKneeAboveFloor などの床制約が 1 コマ遅れて膝が潜る）。
+   */
+  private poseCatchUpSeconds(posesHerNow: boolean): number {
+    if (this._state === AnimState.Grabbed) return 0.05;
+    if (this._state !== AnimState.Down) return 0;
+    return this._stateTime < 0.30 || posesHerNow ? 0.14 : 0;
+  }
+
+  private smoothPoseJump(target: PoseValues, dt: number, catchUpSeconds: number): PoseValues {
+    const prev = this._appliedPose;
+    if (!prev) {
+      this._appliedPose = copyPoseInto(zeroPose(), target);
+      return target;
+    }
+    if (this._poseCatchUp <= 0 && poseJumpRatio(prev, target) > 1) {
+      this._poseCatchUp = 1e-6;
+      this._poseCatchUpSeconds = catchUpSeconds;
+    }
+    if (this._poseCatchUp > 0) {
+      this._poseCatchUp = Math.min(1, this._poseCatchUp + Math.max(1e-4, dt) / this._poseCatchUpSeconds);
+      const t = this._poseCatchUp >= 1 ? 1 : Mathf.smoothStep(0, 1, this._poseCatchUp);
+      lerpPoseInto(target, prev, target, t);
+      if (this._poseCatchUp >= 1) this._poseCatchUp = 0;
+    }
+    copyPoseInto(prev, target);
+    return target;
+  }
+
 
   /** どの状態でも共通の初期値（立ち姿勢と構えの腕）。 */
   poseDefaults(): PoseValues {
@@ -1366,9 +1413,13 @@ export class CharacterAnimator implements GrabbedHost {
 
     // 横からならその側へ、背中からなら前に折れる（どちらも「押された方向」へ崩れる）。
     const fromBehind = this._hurtSide === 2;
-    const side = this._hurtSide === 0 ? 1 : (this._hurtSide === 2 ? 0 : -this._hurtSide);
+    let side = -this._hurtSide;
+    if (this._hurtSide === 0) side = 1;
+    else if (this._hurtSide === 2) side = 0;
     // 本当に横から殴られたときの符号（0 = 正面 / 背後）。side は正面ヒットでも 1 になる（揺れに方向を与えるため）。
-    const lateralSide = this._hurtSide === 1 ? -1 : (this._hurtSide === -1 ? 1 : 0);
+    let lateralSide = 0;
+    if (this._hurtSide === 1) lateralSide = -1;
+    else if (this._hurtSide === -1) lateralSide = 1;
 
     // 殴られた場所で崩れ方を変える。顔: 頭が弾かれて後ろへ振れる。腹: 上体が前へ折れて腹を抱える。場所が分からない（投げなど）ときは、どちらにも倒さない。
     const bodyBlow = !fromBehind && this.currentHitZone === PunchZone.Body;
@@ -1376,7 +1427,10 @@ export class CharacterAnimator implements GrabbedHost {
 
     // 顔ヒットは上体を大きく反らせない（のけぞりすぎると「吹き飛ばされた」画になる）。腹と背後は押された方向へ崩れるので深く倒す。
     const torsoBack = faceBlow ? 0.16 : 0.38;
-    pose.TorsoPitch = Stance.TorsoPitch + (fromBehind ? bend * 0.80 : (bodyBlow ? bend * 0.95 : -bend * torsoBack)) * kv;
+    let torsoBend = -bend * torsoBack;
+    if (fromBehind) torsoBend = bend * 0.80;
+    else if (bodyBlow) torsoBend = bend * 0.95;
+    pose.TorsoPitch = Stance.TorsoPitch + torsoBend * kv;
     // 上体は真後ろへ反るだけでなく、殴られた方向へ少しねじれる（ねじれが無いと「自分で反った」ようにしか見えない）。
     pose.TorsoYaw = Stance.TorsoYaw + 20 * kv * side;
     // 揺れは当たった直後だけ。長く続けると震えているように見える。
@@ -1582,7 +1636,6 @@ export class CharacterAnimator implements GrabbedHost {
 
       this._downEndHipsY = pose.HipsOffset.y;
       this._downEndHipsZ = pose.HipsOffset.z;
-      this._downEndLay = 92; // 起き上がりの開始角度
       return pose;
     }
 
@@ -1692,7 +1745,6 @@ export class CharacterAnimator implements GrabbedHost {
     // 立ち上がりはこの位置から始める（固定値だと倒れた位置と合わない）。
     this._downEndHipsY = pose.HipsOffset.y;
     this._downEndHipsZ = pose.HipsOffset.z;
-    this._downEndLay = -92; // 起き上がりの開始角度
     return pose;
   }
 
@@ -1753,6 +1805,41 @@ export class CharacterAnimator implements GrabbedHost {
    * 同じ値でも片手だけ床へ潜った（実 VRM では 0.03m なのに、テスト用の骨格では右手が −0.09m）。
    * 値の合わせ込みに頼らず、潜った分だけ上腕を回して置き直す。回す向きは手が実際に上がった方を採る。
    */
+  /**
+   * 自分の拳が自分の顔へ入らないようにする（実測 mount #293 で手−頭中心 0.11m、頭の半径 ≒0.11m）。
+   * 馬乗りで守る腕は顔のすぐ横に置くので、肩を少し回して手首を外へ逃がす。
+   */
+  private keepHandOffFace(left: boolean): void {
+    const R = this.rig;
+    const hand = left ? R.LHand : R.RHand;
+    const upper = left ? R.LUpperArm : R.RUpperArm;
+    const head = R.Head;
+    if (!hand || !upper || !head) return;
+    const clearance = 0.15;
+    for (let i = 0; i < 3; i++) {
+      const toHand = sub(hand.position, head.position);
+      const dist = toHand.length();
+      if (dist >= clearance - 0.001) break;
+      const arm = sub(hand.position, upper.position);
+      const reach = Math.max(0.2, arm.length());
+      // 手首を頭から遠ざける向きへ肩を回す: 軸 = 腕 × (頭→手)。
+      const axis = cross(arm, toHand);
+      if (axis.lengthSq() < 1e-8) {
+        const fallback = cross(Vec.up(), this.model.forward);
+        if (fallback.lengthSq() < 1e-8) axis.set(1, 0, 0);
+        else axis.copy(fallback);
+      }
+      axis.normalize();
+      const need = clearance - dist;
+      const degrees = Math.asin(Mathf.clamp01(need / reach)) * 180 / Math.PI;
+      const before = upper.rotation;
+      upper.rotation = qMul(angleAxis(degrees, axis), before);
+      if (sub(hand.position, head.position).length() < dist) {
+        upper.rotation = qMul(angleAxis(-degrees, axis), before);
+      }
+    }
+  }
+
   private keepHandAboveFloor(left: boolean): void {
     const R = this.rig;
     const hand = left ? R.LHand : R.RHand;
@@ -1845,8 +1932,10 @@ export class CharacterAnimator implements GrabbedHost {
     const pose = this.poseDefaults();
     const R = this.rig;
     // 倒れた姿勢から、横に転がって上体を起こし、立ち上がる。
-    const u = uOverride >= 0 ? Mathf.clamp01(uOverride)
-      : (this._stateDuration > 100 ? 1 : Mathf.clamp01(this._stateTime / Math.max(0.01, this._stateDuration)));
+    let u: number;
+    if (uOverride >= 0) u = Mathf.clamp01(uOverride);
+    else if (this._stateDuration > 100) u = 1;
+    else u = Mathf.clamp01(this._stateTime / Math.max(0.01, this._stateDuration));
 
     // うつ伏せからの起き上がりは別物: 1) 両手を頭の横について上体を押し上げる 2) 片膝をつく 3) 立ち上がる。
     if (this._downForward) {
@@ -2023,7 +2112,9 @@ export class CharacterAnimator implements GrabbedHost {
       startup = Math.max(0.01, attack.startupSeconds);
       total = Math.max(startup + 0.02, attack.totalSeconds);
       kind = attack.kind;
-      power = kind === AttackKind.Heavy ? 1.25 : kind === AttackKind.Break ? 1.45 : 1;
+      power = 1;
+      if (kind === AttackKind.Heavy) power = 1.25;
+      else if (kind === AttackKind.Break) power = 1.45;
     }
 
     // 弱攻撃の startup は 100ms。振りかぶりに 40ms 使うと打ち込みが 60ms（3.6 コマ）しか残らず、
@@ -2389,7 +2480,9 @@ export class CharacterAnimator implements GrabbedHost {
     R.offsetHips(M.transformDirection(pose.HipsOffset));
     R.bendTorso(pose.TorsoPitch, pose.TorsoRoll, pose.TorsoYaw);
     this.applyFaceFlick(pose);
-    R.turnHead(pose.HeadPitch, pose.HeadYaw, pose.HeadRoll);
+    // 首のひねりは ±80° まで（可動域）。実測 mount #186/#286 で −101°/−109° まで振れており、
+    // 「首が折れている」画になっていた。振り先（カメラ側）は残したまま上限だけ丸める。
+    R.turnHead(pose.HeadPitch, Mathf.clamp(pose.HeadYaw, -80, 80), pose.HeadRoll);
     // 姿勢を組んだ後の頭の位置。次のフレームで「敵の顔を見る」角度を測るのに使う。
     this._posedHeadPosition = R.Head!.position;
     this._hasPosedHead = true;
@@ -2527,6 +2620,8 @@ export class CharacterAnimator implements GrabbedHost {
     if (inDown) {
       this.keepHandAboveFloor(true);
       this.keepHandAboveFloor(false);
+      this.keepHandOffFace(true);
+      this.keepHandOffFace(false);
       this.keepElbowAboveFloor(true);
       this.keepElbowAboveFloor(false);
       this.keepHandAboveFloor(true);
@@ -2566,11 +2661,12 @@ export class CharacterAnimator implements GrabbedHost {
     const downRise = this._stateTime / Math.max(0.05, this._downFallSeconds);
     // 伏せている間と、起き上がりの前半（体がまだ伏せている間）は足の甲を床へ寝かす。
     // GetUp で切ると、起き上がりの最初に爪先が床下 7cm へ刺さる（実測）。
-    const toeTarget = this._downForward && inDown && pose.LayAngle > 1
-      ? (this._state === AnimState.Down
+    let toeTarget = 0;
+    if (this._downForward && inDown && pose.LayAngle > 1) {
+      toeTarget = this._state === AnimState.Down
         ? Mathf.clamp01((downRise - 0.22) / 0.30)
-        : Mathf.clamp01(pose.LayAngle / 40))
-      : 0;
+        : Mathf.clamp01(pose.LayAngle / 40);
+    }
     // 時間で平滑化する。直接 LayAngle に追随すると起き上がりの切り替わりで足先が跳ね上がる。
     this._proneToeBlend = Mathf.moveTowards(this._proneToeBlend, toeTarget, this.deltaTime * 2.5);
     // 崩れ〜膝立ちの間は、しゃがみで脛が前に倒れるぶん足首を起こして足裏を床に保つ。

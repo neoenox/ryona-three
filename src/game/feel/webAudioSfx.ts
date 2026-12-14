@@ -8,7 +8,11 @@ import { buildAllWaveforms } from './sfxWaveforms';
 /** 使う Web Audio の部分だけの口（AudioContext がこの形を満たす）。 */
 export interface SfxAudioBuffer { readonly length: number; readonly duration: number; getChannelData(channel: number): Float32Array }
 export interface SfxParam { value: number }
-export interface SfxNode { connect(destination: unknown): unknown }
+/**
+ * 接続先（Web Audio のノード）。ここでは中身を使わないが、`unknown` を返す口は
+ * 「何でも返し得る」型として検査に引っかかるので、名前のある型にしておく。
+ */
+export interface SfxNode { /** 目印（テストの偽物が名前を持つ）。 */ readonly name?: string; connect(destination: SfxNode): SfxNode }
 export interface SfxSource extends SfxNode { buffer: SfxAudioBuffer | null; playbackRate: SfxParam; start(when?: number): void }
 export interface SfxGain extends SfxNode { gain: SfxParam }
 export interface SfxPanner extends SfxNode {
@@ -26,8 +30,10 @@ export interface SfxAudioContext {
   readonly resume?: () => Promise<void>;
   /** 3D 再生の基準位置。省略可（テストの偽物では不要）。 */
   readonly listener?: SfxAudioListener;
+  /** 声（wav）のデコード。テストの偽物では省略可。 */
+  decodeAudioData?(data: ArrayBuffer): Promise<AudioBuffer>;
   readonly sampleRate: number;
-  readonly destination: unknown;
+  readonly destination: SfxNode;
   createBuffer(channels: number, length: number, sampleRate: number): SfxAudioBuffer;
   createBufferSource(): SfxSource;
   createGain(): SfxGain;
