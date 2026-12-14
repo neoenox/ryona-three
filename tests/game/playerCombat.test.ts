@@ -1,7 +1,7 @@
 // PlayerCombat（攻撃の受付・先行入力・3 段コンボ・踏み込み・当たり）と PlayerMotor.lunge の移植のテスト。期待値は PlayerCombat.cs / PlayerMotor.cs の式・定数から出した。
 import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
-import { AttackData, AttackLibrary, CombatState, GrappleKind, HitResult, StaggerTier } from '../../src/core';
+import { AttackData, AttackKind, AttackLibrary, CombatState, GrappleKind, HitResult, StaggerTier } from '../../src/core';
 import { LaunchOptions } from '../../src/game/launchOptions';
 import { CombatAnimator, CombatEnemy, CombatInput, PlayerCombat } from '../../src/game/playerCombat';
 import { GrappleBody, GrappleCaptor, PlayerGrapple } from '../../src/game/playerGrapple';
@@ -12,13 +12,12 @@ import { v3 } from '../../src/unity/math';
 const DT = 1 / 60;
 
 class Input implements CombatInput {
-  light = false; heavy = false; brk = false; forceLeftPunch = false;
+  light = false; heavy = false; forceLeftPunch = false;
   lightPressed() { return this.light; }
   heavyPressed() { return this.heavy; }
-  breakPressed() { return this.brk; }
   /** 1 フレームだけ押す。 */
-  tap(kind: 'light' | 'heavy' | 'brk') { this[kind] = true; }
-  clear() { this.light = this.heavy = this.brk = false; }
+  tap(kind: 'light' | 'heavy') { this[kind] = true; }
+  clear() { this.light = this.heavy = false; }
 }
 
 class Enemy implements CombatEnemy {
@@ -58,33 +57,32 @@ function setup(opts: { enemies?: Enemy[]; withMotor?: boolean } = {}) {
     }
   };
   /** 弱を 1 回押して 1 フレーム進める。 */
-  const press = (kind: 'light' | 'heavy' | 'brk' = 'light') => { input.tap(kind); step(); };
+  const press = (kind: 'light' | 'heavy' = 'light') => { input.tap(kind); step(); };
   return { stats, motor, input, anim, body, enemies, combat, step, press, lines, getNow: () => now };
 }
 
 describe('攻撃の開始', () => {
-  test('弱を押すと攻撃が始まり、段数 0・コンボの受付期限が決まる。攻撃開始の通知が飛ぶ', () => {
+  test('パンチ（J）を押すと攻撃が始まり、段数 0・コンボの受付期限が決まる。攻撃開始の通知が飛ぶ', () => {
     const h = setup();
     const started: string[] = [];
     h.combat.attackStarted.on(a => started.push(a.id));
     h.press('light');
     expect(h.combat.isAttacking).toBe(true);
-    expect(h.combat.currentAttack!.id).toBe(AttackLibrary.light().id);
-    expect(started).toEqual([AttackLibrary.light().id]);
+    expect(h.combat.currentAttack!.id).toBe(AttackLibrary.punch().id);
+    expect(started).toEqual([AttackLibrary.punch().id]);
     expect(h.combat.comboStep).toBe(0);
     expect(h.anim.ComboStep).toBe(0);
   });
 
-  test('強・崩しも押せる（必ず 1 段目扱い）。入力が無ければ何も起きない', () => {
+  test('キック（K）も押せる（必ず右足・段数 0）。入力が無ければ何も起きない', () => {
     const h = setup();
     h.step();
     expect(h.combat.isAttacking).toBe(false);
     h.press('heavy');
-    expect(h.combat.currentAttack!.id).toBe(AttackLibrary.heavy().id);
-    const b = setup();
-    b.press('brk');
-    expect(b.combat.currentAttack!.id).toBe(AttackLibrary.breakAttack().id);
-    expect(b.combat.comboStep).toBe(0);
+    expect(h.combat.currentAttack!.id).toBe(AttackLibrary.kick().id);
+    expect(h.combat.currentAttack!.kind).toBe(AttackKind.Kick);
+    expect(h.combat.comboStep).toBe(0);
+    expect(h.combat.currentAttack!.targetPart).toBe(AttackLibrary.kick().targetPart);
   });
 
   test('攻撃の出始めに、ベルトの向きを揃えて構え直す（オートエイムはベルトでは使わない）', () => {
@@ -180,13 +178,13 @@ describe('踏み込み（Lunge）', () => {
   });
 });
 
-describe('3 段コンボ（右 → 左 → 強）', () => {
-  test('受付期限（攻撃秒 + 0.45）内に弱を押すと 右 → 左 → 強（Heavy）と進み、4 発目で 1 段目へ戻る', () => {
+describe('パンチの打ち分け（右 → 左）', () => {
+  test('受付期限（攻撃秒 + 0.45）内に J を押すと 右 → 左と入れ替わり、キックは必ず右足', () => {
     const h = setup();
     const steps: number[] = [];
     const ids: string[] = [];
     h.combat.attackStarted.on(a => { steps.push(h.combat.comboStep); ids.push(a.id); });
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 3; i++) {
       h.input.tap('light');
       // 前の攻撃が終わるまで先行入力で待つ
       let guard = 0;
@@ -198,12 +196,15 @@ describe('3 段コンボ（右 → 左 → 強）', () => {
       }
       h.step(Math.round(0.05 / DT));
     }
-    expect(steps.slice(0, 3)).toEqual([0, 1, 2]);
-    expect(ids[2]).toBe(AttackLibrary.heavy().id); // 3 段目は強
+    expect(steps.slice(0, 3)).toEqual([0, 1, 0]);
+    expect(new Set(ids)).toEqual(new Set([AttackLibrary.punch().id]));
   });
 
-  test('時間が空くと 1 段目に戻る。検証用の forceLeftPunch は常に左（1 段目）', () => {
+  test('キックの後はパンチが右腕に戻る。時間が空いても右腕。forceLeftPunch は常に左', () => {
     const h = setup();
+    h.press('heavy');
+    expect(h.combat.comboStep).toBe(0);
+    h.step(Math.round(0.6 / DT));
     h.press('light');
     expect(h.combat.comboStep).toBe(0);
     h.step(Math.round(2 / DT)); // 受付期限を過ぎる
@@ -224,13 +225,13 @@ describe('先行入力（バッファ）', () => {
     const first = h.combat.currentAttack!;
     // 先行入力は押してから 0.15 秒だけ覚える（攻撃の終わり際に押した分が、空いた最初のフレームで出る）
     h.step(Math.round((first.totalSeconds - 0.08) / DT));
-    h.input.tap('brk');
+    h.input.tap('light');
     h.step();
-    expect(h.combat.bufferedAttack!.id).toBe(AttackLibrary.breakAttack().id);
+    expect(h.combat.bufferedAttack!.id).toBe(AttackLibrary.punch().id);
     const fired: string[] = [];
     h.combat.attackStarted.on(a => fired.push(a.id));
     h.step(Math.round(0.3 / DT));
-    expect(fired[0]).toBe(AttackLibrary.breakAttack().id);
+    expect(fired[0]).toBe(AttackLibrary.punch().id);
 
     const old = setup();
     old.press('heavy');

@@ -1,5 +1,5 @@
 // ?game: 移植したゲームの本体を動かす入口。GameSession（移植済みの各部を繋いだ世界）を毎フレーム進め、結果を three.js の見た目へ写す。
-//   A / D または ← / →: 移動　J: 弱　K: 強　L: 崩し　（掴まれたら J / K / L を連打）　R: 倒れたら復帰　Esc: 一時停止
+//   A / D または ← / →: 移動　J: パンチ　K: キック　（掴まれたら J / K を連打）　R: 倒れたら復帰　Esc: 一時停止
 // 描画: 彼女 = VRM（CharacterAnimator が姿勢を作る）、敵 = プリミティブの骨格（EnemyFigureRunner が姿勢を作る）。
 import * as THREE from 'three';
 import { type VRM, type VRMHumanBoneName } from '@pixiv/three-vrm';
@@ -523,7 +523,7 @@ function renderHud(h: HudView) {
     wrist +
     grapple +
     (h.bannerVisible ? `<div style="font-size:26px;color:${css(h.bannerColor)};margin-top:10px">${h.bannerTitle}<br><span style="font-size:15px">${h.bannerDetail}</span></div>` : '') +
-    `<div style="opacity:.55;margin-top:8px">A/D 移動　J 弱　K 強　L 崩し　R 復帰　G GOD モード　Esc 一時停止</div>`;
+    `<div style="opacity:.55;margin-top:8px">A/D 移動　J パンチ　K キック　R 復帰　G GOD モード　Esc 一時停止</div>`;
   if (html === hudHtml) return;
   hudHtml = html;
   hudEl.innerHTML = html;
@@ -554,7 +554,7 @@ function renderMotionDebug(): void {
 
 const titleEl = document.createElement('div');
 Object.assign(titleEl.style, { position: 'fixed', inset: '0', display: title ? 'grid' : 'none', placeItems: 'center', background: '#0e0f16', color: '#fff3dc', textAlign: 'center', zIndex: '10' });
-titleEl.innerHTML = `<div><div style="font-size:96px">MIO</div><div style="font-size:24px;opacity:.85">何かキーを押して開始</div><div style="font-size:15px;opacity:.7;margin-top:10px">A / D または ← / →：移動　J 弱　K 強　L 崩し</div><div style="font-size:18px;color:#ffeb99;margin-top:8px">${bestTimeLabel(Number(localStorage.getItem(bestTimeKeyFor(figures.length)) ?? 0)) ?? ''}</div></div>`;
+titleEl.innerHTML = `<div><div style="font-size:96px">MIO</div><div style="font-size:24px;opacity:.85">何かキーを押して開始</div><div style="font-size:15px;opacity:.7;margin-top:10px">A / D または ← / →：移動　J パンチ　K キック</div><div style="font-size:18px;color:#ffeb99;margin-top:8px">${bestTimeLabel(Number(localStorage.getItem(bestTimeKeyFor(figures.length)) ?? 0)) ?? ''}</div></div>`;
 document.body.appendChild(titleEl);
 const pauseEl = document.createElement('div');
 Object.assign(pauseEl.style, { position: 'fixed', inset: '0', display: 'none', placeItems: 'center', background: 'rgba(8,9,13,.88)', color: '#fff3dc', fontSize: '56px', zIndex: '9' });
@@ -599,12 +599,12 @@ function frame() {
   flashEl.style.opacity = String(flash.alpha);
   const dt = raw * timeHost.timeScale;
   if (dt > 0) {
-    // もがきは J / K / L と Space。Unity の InputReader.StrugglePressed と同じ組み合わせ。
+    // もがきは J / K と Space。Unity の InputReader.StrugglePressed と同じ組み合わせ。
     // Space を入れ忘れると、掴まれても inputCount が 0 のままで絶対に抜けられない。
-    const strike = tapped('KeyJ', 'KeyK', 'KeyL', 'Space');
+    const strike = tapped('KeyJ', 'KeyK', 'Space');
     const hud = session.update(dt, {
       moveX: (down('KeyD', 'ArrowRight') ? 1 : 0) - (down('KeyA', 'ArrowLeft') ? 1 : 0),
-      light: tapped('KeyJ'), heavy: tapped('KeyK'), brk: tapped('KeyL'),
+      light: tapped('KeyJ'), heavy: tapped('KeyK'),
       struggle: strike, restart: tapped('KeyR'), god: tapped('KeyG'),
       scroll: wheel, unscaledDeltaTime: raw,
     });

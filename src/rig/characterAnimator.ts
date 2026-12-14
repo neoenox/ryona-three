@@ -1976,6 +1976,8 @@ export class CharacterAnimator implements GrabbedHost {
     const st = this._stateTime;
     // 攻撃データの発生 / 持続 / 硬直に合わせて、「振りかぶり → 打ち込み → 戻し」の 3 段で動かす。
     const attack = this.combat?.currentAttack ?? this.AttackOverride;
+    // 蹴りは腕を振らず、脚だけで動く。別の組み立てに分ける。
+    if (attack && attack.kind === AttackKind.Kick) return this.poseKick(attack);
 
     let startup = 0.05;
     let total = 0.30;
@@ -2158,6 +2160,63 @@ export class CharacterAnimator implements GrabbedHost {
 
     // 前足が体重を受ける分だけ腰を沈める（前膝が伸びきって見えないように）。打ち終わりに少しだけ深く沈んでから戻る＝前足で踏ん張った感触。
     pose.HipsOffset.y = Stance.HipsY - 0.050 * pBody - 0.022 * pBody * power - followThrough * 0.006;
+    return pose;
+  }
+
+  /**
+   * キック。右足を膝から前へ蹴り上げ、足で当てる。振りかぶり（腰の高さへ引き上げ）→ 蹴り出し → 戻しの 3 段。
+   * 軸足（左）は構えに固定し、腰を少し後ろへ残して上体でバランスを取る。
+   */
+  poseKick(attack: AttackData): PoseValues {
+    const pose = this.poseDefaults();
+    const st = this._stateTime;
+    const startup = Math.max(0.01, attack.startupSeconds);
+    const total = Math.max(startup + 0.02, attack.totalSeconds);
+    // 引き上げに発生時間の 6 割を使い、殘りで蹴り出す（引き上げが速すぎると膝が飛んで見える）。
+    const cockEnd = Math.max(0.02, startup * 0.60);
+    const strikeEnd = Math.max(startup, cockEnd + 0.05);
+    const recover = Math.max(0.02, total - strikeEnd);
+
+    let c: number; // 膝の引き上げ（0 = 構え, 1 = 膝を腰の高さへ）
+    let p: number; // 蹴り出し（0 = 膝を抱えたまま, 1 = 足を前へ伸ばし切る）
+    const strikeSpan = Math.max(0.001, strikeEnd - cockEnd);
+    if (st < cockEnd) {
+      c = Mathf.smoothStep(0, 1, Mathf.clamp01(st / cockEnd));
+      p = 0;
+    } else if (st < strikeEnd) {
+      c = 1;
+      p = Mathf.clamp01((st - cockEnd) / strikeSpan);
+    } else {
+      const u = Mathf.clamp01((st - strikeEnd) / recover);
+      c = 1 - Mathf.smoothStep(0.2, 1, u);
+      p = 1 - Mathf.smoothStep(0, 0.7, u);
+    }
+
+    // 軸足（左）は構えのまま。蹴り足（右）は膝を前へ上げ、打撃で前へ伸ばす。
+    pose.FootL.add(Stance.FootL);
+    pose.FootR.add(Stance.FootR);
+    pose.FootR.add(v3(0.02 * c, 0.40 * c * (1 - 0.18 * p) + 0.05 * p, -0.10 * c + 0.78 * p));
+    // 足首は伸ばす（つま先を下へ）。
+    pose.FootPitchR = 26 * c + 30 * p;
+
+    // 軸足の膝を曲げるため腰を沈め、蹴り足と反対へ少し残す。
+    pose.HipsOffset.y = Stance.HipsY - 0.025 * Math.max(c, p);
+    pose.HipsOffset.z = Stance.HipsZ - 0.025 * p;
+    pose.HipsOffset.x = -0.015 * c;
+
+    // 上体は蹴りと反対へ開いてバランスを取る。顔は相手へ残す。
+    pose.TorsoPitch = Stance.TorsoPitch + 2 * c - 3 * p;
+    pose.TorsoYaw = Stance.TorsoYaw + 6 * c + 14 * p;
+    pose.HeadYaw = Stance.HeadYaw - 6 * p;
+    pose.HeadPitch = Stance.HeadPitch + 2 * p;
+
+    // 腕は構えを基本に、左腕を前へ出してバランスを取る（右腕は引いて蹴りの反動を受ける）。
+    const swing = Math.max(c, p);
+    pose.ArmLUpper = lerpV(Stance.ArmLUpper, v3(0.22, -0.50, 0.62), swing * 0.70);
+    pose.ArmLFore = lerpV(Stance.ArmLFore, v3(0.02, 0.55, 0.62), swing * 0.70);
+    pose.ArmRUpper = lerpV(Stance.ArmRUpper, v3(-0.34, -0.62, 0.30), swing * 0.60);
+    pose.ArmRFore = lerpV(Stance.ArmRFore, v3(-0.06, 0.45, 0.55), swing * 0.60);
+    pose.Grip = 0.85;
     return pose;
   }
 

@@ -46,7 +46,6 @@ export interface SessionInput {
   moveX?: number;
   light?: boolean;
   heavy?: boolean;
-  brk?: boolean;
   /** もがき（J / K / L の連打）。 */
   struggle?: boolean;
   /** 倒れているときの R（全回復）。 */
@@ -104,10 +103,9 @@ function defaultStorage(): GameSessionOptions['storage'] {
 }
 
 class SessionInputAdapter implements CombatInput {
-  light = false; heavy = false; brk = false; forceLeftPunch = false;
+  light = false; heavy = false; forceLeftPunch = false;
   lightPressed() { return this.light; }
   heavyPressed() { return this.heavy; }
-  breakPressed() { return this.brk; }
 }
 
 export class GameSession {
@@ -491,7 +489,7 @@ export class GameSession {
       herPos: () => this.body.position,
       herForward: () => this.body.forward,
       time: () => this.time,
-      attackPressed: () => this.input.light || this.input.heavy || this.input.brk,
+      attackPressed: () => this.input.light || this.input.heavy,
       log,
     });
     this.wristPull.test = launch.has('wristpulltest');
@@ -581,7 +579,6 @@ export class GameSession {
     this.driveBearHugShot();
     this.input.light = !!input.light;
     this.input.heavy = !!input.heavy;
-    this.input.brk = !!input.brk;
     // 手首ロック・挟み撃ち・引き寄せ（C# の Update 順: PlayerWristLock / PinballDirector / WristPullDirector）。
     this.wristLock.update(dt, this.enemies);
     this.updatePinball(dt);
@@ -708,7 +705,7 @@ export class GameSession {
       }
       this.pinballCameraActive = true;
       // 受け止めの入力（逃げる）。挟み撃ちの最中は効かない（逃げ場がない）。
-      if (!p.isInSandwich && (this.input.light || this.input.heavy || this.input.brk)) p.brace(this.time);
+      if (!p.isInSandwich && (this.input.light || this.input.heavy)) p.brace(this.time);
     } else if (this.pinballCameraActive) {
       // Unity の Cancel（PinballDirector.cs:619）: 挟み撃ちが終わったら寄りをその場で戻す（残り時間の減衰を待たない）。
       this.pinballCameraActive = false;

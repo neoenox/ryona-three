@@ -32,7 +32,7 @@ export interface InputReaderOptions {
   log?: (message: string) => void;
 }
 
-const AutoAttackNames = ['light', 'heavy', 'break'] as const;
+const AutoAttackNames = ['punch', 'kick'] as const;
 const PadSouth = 0, PadWest = 2, PadNorth = 3, PadStart = 9;
 
 export class InputReader implements CombatInput {
@@ -41,11 +41,11 @@ export class InputReader implements CombatInput {
   forceMove = false;
   /** ベルト（横スクロール）の確認用に、右（+X）へ歩き続ける（-holdright）。 */
   forceRight = false;
-  /** 弱 → 強 → 崩し を順番に自動で振る（-holdattack）。 */
+  /** パンチ → キック を順番に自動で振る（-holdattack）。 */
   forceAttack = false;
-  /** 弱だけを押し続ける（-holdlight。3 段コンボの確認用）。 */
+  /** パンチだけを押し続ける（-holdlight）。 */
   forceLightOnly = false;
-  /** 弱を必ず左で打つ（-leftpunch。2 段目の姿勢確認用）。 */
+  /** パンチを必ず左で打つ（-leftpunch。左腕の姿勢確認用）。 */
   forceLeftPunch = false;
   /** 自動のレバガチャ（-holdmash）。掴まれたときの振りほどきを再現する。 */
   forceMash = false;
@@ -193,19 +193,20 @@ export class InputReader implements CombatInput {
     return v;
   }
 
+  /** J = パンチ。 */
   lightPressed(): boolean { return this.autoPressed(0) || this.keyPressed('KeyJ') || this.padDown(PadSouth); }
+  /** K = キック。 */
   heavyPressed(): boolean { return this.autoPressed(1) || this.keyPressed('KeyK') || this.padDown(PadWest); }
-  breakPressed(): boolean { return this.autoPressed(2) || this.keyPressed('KeyL') || this.padDown(PadNorth); }
   restartPressed(): boolean { return this.keyPressed('KeyR') || this.padDown(PadStart); }
   /** ゴッドモードの切り替え（G）。 */
   godPressed(): boolean { return this.keyPressed('KeyG'); }
   /** 押さえつけの確認用（P キー）。 */
   pinTestPressed(): boolean { return this.keyPressed('KeyP'); }
 
-  /** 掴まれた状態でのレバガチャ。攻撃キー（J/K/L）とスペースのどれでも 1 回と数える。左右移動キーは移動とぶつかるので数えない。 */
+  /** 掴まれた状態でのレバガチャ。攻撃キー（J/K）とスペースのどれでも 1 回と数える。左右移動キーは移動とぶつかるので数えない。 */
   strugglePressed(): boolean {
     if (this.autoMash()) return true;
-    return this.lightPressed() || this.heavyPressed() || this.breakPressed() || this.keyPressed('Space');
+    return this.lightPressed() || this.heavyPressed() || this.keyPressed('Space');
   }
 
   private autoMash(): boolean {

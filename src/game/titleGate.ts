@@ -26,7 +26,7 @@ export function bestTimeLabel(bestSeconds: number): string | null {
 export const TitleLines = {
   logo: 'MIO',
   prompt: '何かキーを押して開始',
-  controls: 'A / D または ← / →：移動　J 弱　K 強　L 崩し',
+  controls: 'A / D または ← / →：移動　J パンチ　K キック',
 } as const;
 
 /** 時間（timeScale）の持ち主。タイトルとポーズが交代で握る。 */

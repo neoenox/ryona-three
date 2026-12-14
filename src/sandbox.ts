@@ -35,7 +35,7 @@ import { ProceduralRig } from './rig/proceduralRig';
 import { UTransform } from './unity/transform';
 import { sourceFromVrmNodes } from './rig/humanBones';
 import { VrmCharacterSlot } from './game/vrmCharacterSlot';
-import { ATTACK_BREAK, ATTACK_HEAVY, ATTACK_LIGHT, SandboxPuppet } from './sandboxPuppet';
+import { ATTACK_KICK, ATTACK_PUNCH, SandboxPuppet } from './sandboxPuppet';
 
 const params = new URLSearchParams(window.location.search);
 const hudEl = document.getElementById('hud');
@@ -86,7 +86,7 @@ scene.add(grid);
 const stateNames: Record<number, string> = {
   0: 'Idle', 1: 'Walk', 2: 'Stagger', 3: 'Down', 4: 'Attack', 5: 'Guard', 6: 'GetUp', 7: 'Grabbed',
 };
-const attackNames: Record<number, string> = { [ATTACK_LIGHT]: '弱', [ATTACK_HEAVY]: '強', [ATTACK_BREAK]: '崩し' };
+const attackNames: Record<number, string> = { [ATTACK_PUNCH]: 'パンチ', [ATTACK_KICK]: 'キック' };
 const tierNames: Record<number, string> = {
   [StaggerTier.Small]: '小', [StaggerTier.Medium]: '中', [StaggerTier.Large]: '大', [StaggerTier.GuardBreak]: 'ガード崩し',
 };
@@ -151,7 +151,7 @@ function applyZoomPreset(i: number): void {
   st.dist = zoomPresets[st.zoomIndex]!.dist;
 }
 let initialState = AnimState.Idle;
-let initialAttack = ATTACK_LIGHT;
+let initialAttack = ATTACK_PUNCH;
 
 if (params.get('state')) {
   const found = Object.entries(stateNames).find(([, v]) => v.toLowerCase() === params.get('state')!.toLowerCase());
@@ -304,7 +304,7 @@ function updateHud(): void {
     `実際の状態 : ${actual}\n` +
     `速度 ${st.speed.toFixed(2)}x${st.paused ? '  【停止】' : ''}   カメラ 向き ${Math.round(THREE.MathUtils.radToDeg(st.yaw))}° / 見下ろし ${Math.round(THREE.MathUtils.radToDeg(st.pitch))}° / 距離 ${st.dist.toFixed(2)}m / 注視 ${focusTargets[st.focusIndex]!.name}\n` +
     (notes.length ? notes.join('\n') + '\n' : '') +
-    `\n1-8 状態  J/K/L 攻撃  T 怯み段階  F ダウン向き  G 掴み  S もがき  R やり直し\n` +
+    `\n1-8 状態  J パンチ K キック  T 怯み段階  F ダウン向き  G 掴み  S もがき  R やり直し\n` +
     `Space 停止  [/] 速度  . コマ送り  C カメラ  Z ズーム  V 注視点  H HUD
 ` +
     `ホイール ズーム  ドラッグ 回転</div>`;
@@ -334,8 +334,8 @@ window.addEventListener('keydown', (e) => {
     case 'Digit5': case 'Digit6': case 'Digit7': case 'Digit8':
       setMotion((Number(e.code.slice(-1)) - 1) as AnimState);
       break;
-    case 'KeyJ': case 'KeyK': case 'KeyL':
-      if (puppet) puppet.attackKind = e.code === 'KeyJ' ? ATTACK_LIGHT : e.code === 'KeyK' ? ATTACK_HEAVY : ATTACK_BREAK;
+    case 'KeyJ': case 'KeyK':
+      if (puppet) puppet.attackKind = e.code === 'KeyK' ? ATTACK_KICK : ATTACK_PUNCH;
       setMotion(AnimState.Attack);
       break;
     case 'KeyT':

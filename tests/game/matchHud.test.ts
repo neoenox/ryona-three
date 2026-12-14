@@ -58,7 +58,7 @@ describe('MatchHud 基本', () => {
 });
 
 describe('MatchHud ダウン・腹ダメージ', () => {
-  it('弱あと / 強あと は上限までの残りを攻撃のひるみ量で割って切り上げる', () => {
+  it('パンチあと / キックあと は上限までの残りを攻撃のひるみ量で割って切り上げる', () => {
     const light = AttackLibrary.light().flinchValue;
     const heavy = AttackLibrary.heavy().flinchValue;
     const v = new MatchHud().update(snap({ player: player({ flinch: 30 }) }), 0.016);
@@ -66,7 +66,7 @@ describe('MatchHud ダウン・腹ダメージ', () => {
     expect(heavy).toBeGreaterThan(0);
     const left = CombatConstants.MaxFlinch - 30;
     expect(v.downFill).toBeCloseTo(0.3, 6);
-    expect(v.downHitsText).toBe(`弱あと${Math.ceil(left / light)}発 / 強あと${Math.ceil(left / heavy)}発`);
+    expect(v.downHitsText).toBe(`パンチあと${Math.ceil(left / light)}発 / キックあと${Math.ceil(left / heavy)}発`);
   });
 
   it('上限到達・ダウン中', () => {
@@ -93,7 +93,7 @@ describe('MatchHud 拘束の案内', () => {
     const v = new MatchHud().update(snap({ grapple: grapple({ progress: 0.25 }) }), 0.016);
     expect(v.grappleVisible).toBe(true);
     expect(v.grappleFill).toBeCloseTo(0.25, 6);
-    expect(v.grappleText).toBe('拘束中（後ろから）　連打で逃げる\nJ / K / L を連打して脱出　3/13');
+    expect(v.grappleText).toBe('拘束中（後ろから）　連打で逃げる\nJ / K を連打して脱出　3/13');
   });
 
   it('掴み方ごとの括弧書き', () => {
@@ -216,7 +216,7 @@ describe('MatchHud 波・ロック・手首', () => {
   it('手首ロックの案内', () => {
     const v = new MatchHud().update(snap({ wrist: { isLocked: true, inputs: 3, inputsToBreak: 8, remaining: 2.46 } }), 0.016);
     expect(v.wristVisible).toBe(true);
-    expect(v.wristText).toBe('手首ロック — J/K/L で割る 3/8　2.5s');
+    expect(v.wristText).toBe('手首ロック — J/K で割る 3/8　2.5s');
     expect(new MatchHud().update(snap({ wrist: { isLocked: false, inputs: 0, inputsToBreak: 8, remaining: 0 } }), 0.016).wristVisible).toBe(false);
   });
 });

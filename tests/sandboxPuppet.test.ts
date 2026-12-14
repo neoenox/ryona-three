@@ -5,7 +5,7 @@ import { AttackKind, GrappleKind } from '../src/core';
 import { LaunchOptions } from '../src/game/launchOptions';
 import { PlayerStats } from '../src/game/playerStats';
 import { AnimState, CharacterAnimator } from '../src/rig/characterAnimator';
-import { ATTACK_BREAK, ATTACK_HEAVY, SandboxPuppet } from '../src/sandboxPuppet';
+import { ATTACK_KICK, ATTACK_PUNCH, SandboxPuppet } from '../src/sandboxPuppet';
 import { UTransform } from '../src/unity/transform';
 import { buildSkeleton } from './rig/skeleton';
 
@@ -53,14 +53,14 @@ describe('SandboxPuppet: 指定の状態に留める', () => {
     expect((share.get(AnimState.Attack) ?? 0) + (share.get(AnimState.Idle) ?? 0)).toBeGreaterThan(0.99);
   });
 
-  test('攻撃の種類（J / K / L）が本物の攻撃データとしてアニメータへ渡る', () => {
+  test('攻撃の種類（J パンチ / K キック）が本物の攻撃データとしてアニメータへ渡る', () => {
     const h = setup();
-    h.puppet.attackKind = ATTACK_HEAVY;
+    h.puppet.attackKind = ATTACK_KICK;
     h.puppet.set(AnimState.Attack);
-    expect(h.puppet.combat.currentAttack?.kind).toBe(AttackKind.Heavy);
-    h.puppet.attackKind = ATTACK_BREAK;
+    expect(h.puppet.combat.currentAttack?.kind).toBe(AttackKind.Kick);
+    h.puppet.attackKind = ATTACK_PUNCH;
     h.puppet.restart();
-    expect(h.puppet.combat.currentAttack?.kind).toBe(AttackKind.Break);
+    expect(h.puppet.combat.currentAttack?.kind).toBe(AttackKind.Light);
   });
 
   test('Stagger は怯みが解けるたびに次の被弾を受ける', () => {
