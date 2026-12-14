@@ -270,9 +270,9 @@ describe('CharacterAnimator: 状態機械', () => {
     const landed: number[] = [];
     h.anim.bodyLanded.on(v => landed.push(v));
     for (let i = 0; i < 9; i++) h.stats.receiveHit(new CombatState(), AttackLibrary.light(), { position: { x: 0, y: 0, z: 1 } });
-    step(h, 0.5);
+    step(h, 0.45);
     expect(landed).toEqual([]);
-    step(h, 0.6); // 倒れきる 0.95 × 0.84 = 0.8 秒を超える
+    step(h, 0.2); // 着地は倒れの 0.50（0.95 × 0.50 = 0.475 秒）
     expect(landed).toEqual([0.7]);
     step(h, 1.0);
     expect(landed).toHaveLength(1);
