@@ -113,7 +113,7 @@ export class EnemyFigureRunner {
 
     // 位置・向きを Brain から holder（C# の GameObject の transform）へ写す（Unity 空間のまま）。
     // joints.root は holder の子で、倒れる角度だけを持つ（applyPhasePose が毎フレーム position を 0 に戻して fallAngle を入れる）。
-    this.holder.position.copy(brain.pos);
+    this.holder.position.copy(this.visualPosition(brain.pos, dt || 1 / 60));
     this.holder.rotation.set(0, brain.yaw, 0);
 
     tickMotion(this.motion, brain.pos, dt || 1 / 60, brain.yaw);
@@ -222,6 +222,17 @@ export class EnemyFigureRunner {
     }
   }
 
+  /** 表示用の位置（1 コマの移動を速度上限までに抑える。離れすぎたら瞬間移動とみなす）。 */
+  private visualPosition(target: THREE.Vector3, dt: number): THREE.Vector3 {
+    if (!this.visualPos) this.visualPos = target.clone();
+    const step = EnemyFigureRunner.visualPosSpeed * dt;
+    const dx = target.x - this.visualPos.x, dy = target.y - this.visualPos.y, dz = target.z - this.visualPos.z;
+    const d = Math.hypot(dx, dy, dz);
+    if (d > 2 || d <= step) this.visualPos.copy(target);
+    else this.visualPos.set(this.visualPos.x + (dx / d) * step, this.visualPos.y + (dy / d) * step, this.visualPos.z + (dz / d) * step);
+    return this.visualPos;
+  }
+
   /** 彼女までの前後距離（踏み込みと拳のホーミングに使う）。 */
   private targetGap(brain: EnemyBrain, env: FigureRunnerEnv): number {
     const dx = env.herPos.x - brain.pos.x;
@@ -252,10 +263,17 @@ export class EnemyFigureRunner {
    * （実測 wallpin #205 で頭 0.32m・足首 0.66m）。腰から下も含めて見る。
    */
   private upperBones: { node: THREE.Object3D; q: THREE.Quaternion; p: THREE.Vector3 }[] | null = null;
+  /**
+   * 表示用の敵の位置。brain.pos が 1 コマで 0.3〜0.4m 飛ぶ（実測 pinball #376 で 0.379m。
+   * 攻撃の踏み込み吸収や押し出しで起きる）。ゲームの位置は変えず、見た目だけ速度を制限して運ぶ。
+   * 2m 以上離れたら瞬間移動（配置・リスポーン）とみなして合わせる。
+   */
+  private visualPos: THREE.Vector3 | null = null;
+  private static readonly visualPosSpeed = 3.5;
   private upperJumpBlend = 0;
-  private static readonly upperBoneAngleLimit = 30 * Math.PI / 180;
-  private static readonly upperBoneMoveLimit = 0.12;
-  private static readonly upperJumpSeconds = 0.07;
+  private static readonly upperBoneAngleLimit = 20 * Math.PI / 180;
+  private static readonly upperBoneMoveLimit = 0.08;
+  private static readonly upperJumpSeconds = 0.06;
 
   /** 馬乗り・引き起こしの姿勢（EnemyFigure.Mount.cs の ApplyGroundMount / HaulUpPose）。この敵が当事者なら true。 */
   private applyGroundPoses(brain: EnemyBrain, env: FigureRunnerEnv, rig: NonNullable<FigureRunnerEnv['targetRig']>): boolean {
