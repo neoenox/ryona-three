@@ -3,8 +3,8 @@ import * as THREE from 'three';
 import { describe, expect, test } from 'vitest';
 import {
   MountCamera, blendShotOffset, fallbackRank, leanBlocksFace, makeProbe,
-  FaceDistances, FaceHeights, MountMaxElevation, MountMinLens, MountFaceTarget, MountMinFov, HoldDodgeSharpness,
-  RollShotSharpness,
+  FaceDistances, FaceHeights, MountMaxElevation, MountMinLens, MountFaceTarget, MountMinFov, MountHoldMinDistance,
+  HoldDodgeSharpness, RollShotSharpness,
   type MountCameraDeps,
 } from '../../src/game/feel/mountCamera';
 import { MountBeat } from '../../src/game/feel/groundMount';
@@ -91,7 +91,7 @@ describe('測定用カメラ（FaceProbe）', () => {
 });
 
 describe('跨った最初の 1 回（候補の総当たり → カット → ズーム）', () => {
-  test('敵が居なければ、顔が読める脇の画（水平 1.35〜1.95m、見下ろし 60° 以下）へ cut: true で切り、固定に入る', () => {
+  test('敵が居なければ、顔が読める脇の画（水平 2.25m 以上、見下ろし 60° 以下）へ cut: true で切り、固定に入る', () => {
     const t = setup();
     t.frame();
     expect(t.cam.isHolding).toBe(true);
@@ -102,14 +102,15 @@ describe('跨った最初の 1 回（候補の総当たり → カット → ズ
     const offset = last.position.clone().sub(last.target);
     const horizontal = Math.hypot(offset.x, offset.z);
     const elevation = Math.atan2(offset.y, horizontal) * 180 / Math.PI;
-    expect(horizontal).toBeGreaterThanOrEqual(FaceDistances[0] - 0.4);
-    expect(horizontal).toBeLessThanOrEqual(FaceDistances[FaceDistances.length - 1] + 0.4);
+    // 固定ショットは顔のアップだけでなく、体の脇から引いた画（水平 2.25m 以上）にする。
+    expect(horizontal).toBeGreaterThanOrEqual(MountHoldMinDistance - 0.2);
+    expect(horizontal).toBeLessThanOrEqual(MountHoldMinDistance + FaceDistances[FaceDistances.length - 1]);
     expect(elevation).toBeLessThanOrEqual(MountMaxElevation + 1);
     expect(t.cam.mountFaceVisible).toBeGreaterThanOrEqual(0.6);
     expect(t.cam.mountFallback).toBe(false);
   });
 
-  test('顔を画面の高さの 16% へ寄せる画角に絞る（下限 20°、通常より狭い）', () => {
+  test('顔を画面の高さの 9% へ寄せる画角に絞る（下限 20°、通常より狭い）', () => {
     const t = setup();
     t.frame();
     expect(t.cam.holdFovValue).toBeGreaterThanOrEqual(MountMinFov);
@@ -121,7 +122,7 @@ describe('跨った最初の 1 回（候補の総当たり → カット → ズ
     const size = (v3: THREE.Vector3) => v3.length();
     void size;
     expect(probe.fieldOfView).toBeLessThan(BASE_FOV);
-    expect(MountFaceTarget).toBe(0.16);
+    expect(MountFaceTarget).toBe(0.09);
   });
 
   test('候補のうち顔が読めない画は採点で不採用（score = 最小値）。レンズが 0.62m 未満も不採用', () => {

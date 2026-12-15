@@ -11,6 +11,9 @@ import {
   type HaulState,
 } from './groundHaul';
 
+/** 引き起こし・ダウンの画を引く倍率（近すぎて敵が画面を覆うのを避ける）。 */
+export const DownShotPullback = 1.18;
+
 /** 引き起こす敵（EnemyBrain の必要な部分だけ）。 */
 export interface HaulAttacker {
   readonly position: { x: number; y: number; z: number };
@@ -338,6 +341,7 @@ export class GroundHaulController {
     const a = this.attacker;
     const cam = this.env.camera;
     if (!a || !cam || this.s.stage < HaulBeat.Grab) return;
+    // 引き起こしの画は近すぎて敵の上半身が画面を覆うため、少し引く（2026-12-15 フィードバック）。
     const up = new THREE.Vector3(0, 1, 0);
     const headPos = this.env.head(), hipsPos = this.env.hips();
     const face = new THREE.Vector3(headPos.x, headPos.y, headPos.z);
@@ -364,7 +368,10 @@ export class GroundHaulController {
         .addScaledVector(front, Mathf.lerp(1.45, 1.95, lift)).addScaledVector(up, Mathf.lerp(1.50, 1.10, lift));
     }
     // 掴む瞬間にぐっと寄る（出だしだけ少し遠く、掴んだら本来の距離）。
+    // 引き起こし全体は水平方向だけ 1.18 倍引く（高さは上げない。上げると見下ろしが強くなりすぎる）。
     offset.multiplyScalar(Mathf.lerp(1.12, 1.0, grabIn));
+    offset.x *= DownShotPullback;
+    offset.z *= DownShotPullback;
     cam.requestCinematicShot(target.clone().add(offset), target, this.firstShot);
     this.firstShot = false;
   }

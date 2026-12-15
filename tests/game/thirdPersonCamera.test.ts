@@ -246,7 +246,7 @@ describe('演出の倍率（PushDistance / PushPivot）', () => {
 });
 
 describe('倒れ・ベアハッグ', () => {
-  test('倒れているあいだは少し引いて（×1.12）、腰の高さ（0.62）を見る。起き上がると戻る', () => {
+  test('倒れているあいだは引いて（×1.30）、腰の高さを見下ろす。起き上がると戻る', () => {
     let down = false;
     const h = setup({ world: { isDown: () => down } });
     h.step(300);
