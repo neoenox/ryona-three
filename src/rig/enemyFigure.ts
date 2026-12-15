@@ -215,7 +215,8 @@ export function buildEnemyFigure(role: EnemyRole = EnemyRole.Striker, height = 1
     blob(knee, 'KneeJoint', vec(), vec(h * 0.078, h * 0.078, h * 0.078), joint);
     capsule(knee, 'Shin', vec(0, -d.shin * 0.5, 0), d.shin + h * 0.020, h * 0.036, armor);
     const ankle = child(knee, 'Ankle', vec(0, -d.shin, 0));
-    blob(ankle, 'Foot', vec(0, h * 0.012, h * 0.030), vec(h * 0.060, h * 0.036, h * 0.145), joint);
+    // 足は装甲色のブーツにする（黒い足に装甲の箱を載せると、箱だけ浮いて見えた）。
+    blob(ankle, 'Foot', vec(0, h * 0.012, h * 0.030), vec(h * 0.060, h * 0.036, h * 0.145), armor);
     return { hip, knee, ankle };
   };
   const rightLeg = buildLeg(true);
@@ -329,12 +330,12 @@ function addMechaDetails(h: number, d: ReturnType<typeof figureDimensions>,
       box(j.chest, 'Vent' + side + i, vec(s * h * 0.100, h * (0.092 + i * 0.013), h * 0.028),
         vec(h * 0.012, h * 0.006, h * 0.044), visor, new THREE.Euler(0, -s * 0.30, 0));
     }
-    cyl(j.chest, 'Tank' + side, vec(s * h * 0.034, h * 0.122, -h * 0.112), h * 0.0155, h * 0.105, armor);
-    cyl(j.chest, 'TankRing' + side, vec(s * h * 0.034, h * 0.165, -h * 0.112), h * 0.0165, h * 0.010, glow);
+    cyl(j.chest, 'Tank' + side, vec(s * h * 0.034, h * 0.122, -h * 0.100), h * 0.0155, h * 0.105, armor);
+    cyl(j.chest, 'TankRing' + side, vec(s * h * 0.034, h * 0.165, -h * 0.100), h * 0.0165, h * 0.010, glow);
     box(j.chest, 'BladePlate' + side, vec(s * h * 0.068, h * 0.172, -h * 0.052),
       vec(h * 0.068, h * 0.085, h * 0.016), armor, new THREE.Euler(-0.18, s * 0.38, 0));
   }
-  box(j.chest, 'BackPack', vec(0, h * 0.118, -h * 0.082), vec(h * 0.115, h * 0.145, h * 0.042), joint);
+  box(j.chest, 'BackPack', vec(0, h * 0.118, -h * 0.076), vec(h * 0.115, h * 0.145, h * 0.036), joint);
   const neckRing = new THREE.Mesh(new THREE.TorusGeometry(h * 0.052, h * 0.009, 8, 20), joint);
   neckRing.name = 'NeckRing';
   neckRing.position.set(0, h * 0.208, h * 0.006);
@@ -381,7 +382,8 @@ function addMechaDetails(h: number, d: ReturnType<typeof figureDimensions>,
     cyl(l.knee, 'KneePin' + side, vec(), h * 0.017, h * 0.102, joint, pinRot);
     cyl(l.knee, 'KneeCapGlow' + side, vec(s * h * 0.052, 0, 0), h * 0.010, h * 0.007, glow, pinRot);
     cyl(l.ankle, 'AnklePin' + side, vec(), h * 0.011, h * 0.068, joint, pinRot);
-    box(l.ankle, 'ToePlate' + side, vec(0, h * 0.012, h * 0.088), vec(h * 0.056, h * 0.028, h * 0.048), armor);
-    box(l.ankle, 'HeelSpur' + side, vec(0, h * 0.010, -h * 0.048), vec(h * 0.038, h * 0.022, h * 0.028), joint);
+    // 箱ではなく、足の楕円に重なる装甲の盛りにする（箱だと足から分離したブロックに見えた）。
+    blob(l.ankle, 'ToePlate' + side, vec(0, h * 0.008, h * 0.080), vec(h * 0.062, h * 0.030, h * 0.075), armor);
+    blob(l.ankle, 'HeelSpur' + side, vec(0, h * 0.006, -h * 0.055), vec(h * 0.042, h * 0.026, h * 0.040), joint);
   }
 }

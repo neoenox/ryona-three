@@ -39,6 +39,11 @@ export interface CameraFrame {
   look?: { x: number; y: number };
 }
 
+/** ダウン中にカメラを引く倍率（近すぎて敵が画面を覆うのを避ける）。 */
+export const DownDistancePullback = 1.25;
+/** ダウン中にカメラを少し下げる角度（度）。引くと高さが上がるため、見下ろしを緩める。 */
+export const DownPitchBiasAdjust = -6;
+
 /**
  * 画角の上端に見切れないために必要な距離。
  *
@@ -296,11 +301,11 @@ export class ThirdPersonCamera {
     const pivot = this.pivot();
     this.smoothPivot.lerp(pivot, Mathf.clamp01(1 - Math.exp(-this.followSharpness * frame.deltaTime)));
 
-    const rotation = euler(this.pitch + this.downPitchBias * this.downBlend, this.yaw + this.downYawBias * this.downBlend, 0);
+    const rotation = euler(this.pitch + (this.downPitchBias + DownPitchBiasAdjust) * this.downBlend, this.yaw + this.downYawBias * this.downBlend, 0);
     const direction = Vec.back().applyQuaternion(rotation);
 
     // ユーザーが決めた distance は書き換えず、演出倍率だけを掛ける。寄りで体にめり込まないよう下限だけ守る（引きは一時的に上限を超えてよい）。
-    const scaledDistance = Math.max(this.minDistance, this.distance * this._distanceScale * Mathf.lerp(1, this.downDistanceScale, this.downBlend));
+    const scaledDistance = Math.max(this.minDistance, this.distance * this._distanceScale * Mathf.lerp(1, this.downDistanceScale * DownDistancePullback, this.downBlend));
 
     let desired = scaledDistance;
     // 拘束中は拘束役の頭頂が画角の上端に掛かることがある（高い敵 1.85m ＋ Unity の寄り値）。
@@ -453,7 +458,7 @@ export class ThirdPersonCamera {
     const focusWeight = focusing && this.focusDuration > 0 ? this.envelope(this.focusRemaining, this.focusDuration) : (focusing ? 1 : 0);
 
     // 腹パン中は見下ろしを弱め、折れて下を向いた顔を画面に入れる。
-    const pitch = this.beltPitch + (focusing ? this.focusPitch * focusWeight : 0);
+    const pitch = this.beltPitch + (focusing ? this.focusPitch * focusWeight : 0) + DownPitchBiasAdjust * this.downBlend;
     // 通常時の最大ズームでも、演出で寄った画から顔や拳が大きく切れないようにする。
     const baseDistance = focusing && this._distanceScale < 1 ? Math.max(this.distance, this.initialDistance * ClosestShotZoom) : this.distance;
     let distance = Math.max(this.beltCloseUpMinDistance, baseDistance * this._distanceScale);
@@ -464,9 +469,9 @@ export class ThirdPersonCamera {
     distance *= Mathf.lerp(1, this.bearHugDistanceScale, this.bearHugBlend);
     let height = this.beltPivotHeight + this._pivotOffsetY;
 
-    // 倒れているあいだは少し引いて、体全体が入るようにする
+    // 倒れているあいだは引いて、体全体が入るようにする（近すぎて敵が画面を覆うため倍率を上げた）。
     if (this.downBlend > 0.001) {
-      distance *= Mathf.lerp(1, 1.12, this.downBlend);
+      distance *= Mathf.lerp(1, 1.30, this.downBlend);
       height = Mathf.lerp(height, 0.62, this.downBlend);
     }
 

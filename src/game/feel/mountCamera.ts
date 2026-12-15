@@ -4,7 +4,7 @@
 //   1. 跨った最初の 1 回で、彼女の体の脇から「顔が読める距離（水平 1.35〜1.95m）」の候補を総当たりで採点し、最良の画へカットする。
 //   2. 以降は画を完全に固定する。パンチ中も腕がレンズの前に来て避けたり、顔が隠れて選び直したりせず、
 //      最初に選んだ位置・注視点・画角をそのまま要求し続ける（ユーザー指示 2026-12-15）。
-//   3. 選んだ画は、顔が画面の高さの 16% になるまで画角を絞ってズームする（下限 20°）。
+//   3. 固定画は水平 2.25m 以上に引き、顔が画面の高さの 9% になるまで画角を絞る（下限 20°）。
 // 顔が映っているかは FaceVisibility（faceVisibility.ts）で測る。カメラ本体は ThirdPersonCamera.requestCinematicShot へ要求する。
 // 値は Unity 版の最新（2026-11-23）に合わせてある。
 import * as THREE from 'three';
@@ -31,7 +31,9 @@ export const MountSearchInterval = 0.2;
 /** 1 フレームで測る候補の数。 */
 export const MountCandidatesPerFrame = 12;
 /** 寄せたときに顔が占める、画面の高さに対する割合の目標。 */
-export const MountFaceTarget = 0.16;
+export const MountFaceTarget = 0.09;
+/** 固定ショットの水平距離の下限。顔のアップだけだと敵の脚が画面を覆うので、体の脇から引いた画にする。 */
+export const MountHoldMinDistance = 2.25;
 /** 寄せるときの画角の下限（度）。 */
 export const MountMinFov = 20;
 /** 固定中の画を要求する追従の速さ（1 秒あたり）。 */
@@ -296,8 +298,18 @@ export class MountCamera {
     this.reportShot(head, target, figures, firstFrame);
 
     if (firstFrame) {
+      // 顔だけのアップにすると、パンチ中の敵の脚・腕が画面を覆い、何が起きているか読めない。
+      // 水平距離を MountHoldMinDistance 以上に広げ、体の脇から引いた固定画にする。
+      const heldOffset = this.backOffFromLens(target, this.shotOffset, figures);
+      const horizontal = Math.hypot(heldOffset.x, heldOffset.z);
+      if (horizontal > 1e-4 && horizontal < MountHoldMinDistance) {
+        const k = MountHoldMinDistance / horizontal;
+        heldOffset.x *= k;
+        heldOffset.z *= k;
+      }
+      this.shotOffset.copy(heldOffset);
       this.holdTarget.copy(target);
-      this.holdPos.copy(target).add(this.backOffFromLens(target, this.shotOffset, figures));
+      this.holdPos.copy(target).add(heldOffset);
       this.zoomOnFace(head, hips, figures);
       this.holdValid = true;
       // 跨った瞬間のカットは寄せた画へ直接切る（遠い画から寄っていく動きは出さない）。

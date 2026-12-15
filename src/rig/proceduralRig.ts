@@ -386,9 +386,10 @@ export class ProceduralRig {
     // ひじの曲げを可動域（145°）に収める。腕は向きで指定するので、上腕と前腕のなす角がそのまま曲げ角になる。
     // 実測 mount / mountprone で 155〜160° まで畳まれていた（可動域 145°）。10〜15° 戻すだけで画は変わらない。
     // ここ（setArm）は彼女の腕を動かす唯一の出口なので、ポーズ側・拘束ポーズ側のどちらから来ても効く。
-    const fore = ProceduralRig.clampElbowFlexion(upperDirection, forearmDirection);
-    ProceduralRig.aim(upper, lower, upperDirection);
-    this.alignElbowHinge(upper, upperDirection, fore, left);
+    const direction = this.clampShoulderRom(upperDirection, left);
+    const fore = ProceduralRig.clampElbowFlexion(direction, forearmDirection);
+    ProceduralRig.aim(upper, lower, direction);
+    this.alignElbowHinge(upper, direction, fore, left);
     ProceduralRig.aim(lower, hand, fore);
 
     // 手のひらの向き（前腕の軸まわりのひねり）。Aim は最小回転なので、手のひらが上を向いたままになる。
@@ -396,6 +397,48 @@ export class ProceduralRig {
       const axis = sub(hand.position, lower.position);
       if (axis.lengthSq() > 1e-8) hand.rotation = qMul(angleAxis(handRollDegrees, axis.normalize()), hand.rotation);
     }
+  }
+
+  /**
+   * 上腕の向きが肩の可動域（前後 -70〜180°、開き -45〜180°）を超えないように丸める。
+   * 拘束・ダウンのポーズで、腕が体を越えて反対側へ回り込む（実測 haulprone -63°、ankle 196°）のを防ぐ。
+   * 可動域の測り方は jointProbe.measureShoulder と同じ（体の右・上・前の成分から角度を出す）。
+   */
+  private clampShoulderRom(direction: THREE.Vector3, left: boolean): THREE.Vector3 {
+    const chest = this.Chest;
+    const rest = chest ? this.restRelativeToRoot.get(chest) : null;
+    if (!chest || !rest) return direction;
+    const toLocal = qInv(rest);
+    const r = chest.rotation;
+    const axis = (v: THREE.Vector3) => v.clone().applyQuaternion(toLocal).applyQuaternion(r).normalize();
+    const up = axis(Vec.up()), right = axis(Vec.right()), forward = axis(Vec.forward());
+    const d = direction.clone().normalize();
+    const local = new THREE.Vector3(d.dot(right), d.dot(up), d.dot(forward));
+    const sagittal = Math.hypot(local.y, local.z);
+
+    let abduction = Math.asin(Mathf.clamp(local.x, -1, 1)) * 180 / Math.PI;
+    if (left) abduction = -abduction;
+    const abductionClamped = Mathf.clamp(abduction, -45, 180);
+    // 真横に近い腕は前後が定まらない（jointProbe と同じ）。開きだけ丸め、残りの成分は元の向きを保つ。
+    if (sagittal < 0.5) {
+      if (Math.abs(abductionClamped - abduction) < 0.01) return d;
+      const x = left ? -Math.sin(abductionClamped * Math.PI / 180) : Math.sin(abductionClamped * Math.PI / 180);
+      const restScale = Math.sqrt(Math.max(0, 1 - x * x)) / Math.max(sagittal, 1e-6);
+      return right.clone().multiplyScalar(x)
+        .addScaledVector(up, local.y * restScale)
+        .addScaledVector(forward, local.z * restScale).normalize();
+    }
+
+    let flexion = Math.atan2(local.z, -local.y) * 180 / Math.PI;
+    if (flexion < -110) flexion += 360;
+    const flexionClamped = Mathf.clamp(flexion, -70, 180);
+    if (Math.abs(flexionClamped - flexion) < 0.01 && Math.abs(abductionClamped - abduction) < 0.01) return d;
+
+    const x = left ? -Math.sin(abductionClamped * Math.PI / 180) : Math.sin(abductionClamped * Math.PI / 180);
+    const s = Math.sqrt(Math.max(0, 1 - x * x));
+    const y = -s * Math.cos(flexionClamped * Math.PI / 180);
+    const z = s * Math.sin(flexionClamped * Math.PI / 180);
+    return right.clone().multiplyScalar(x).addScaledVector(up, y).addScaledVector(forward, z).normalize();
   }
 
   /**
