@@ -89,8 +89,8 @@ export interface GameSessionOptions {
   log?: (message: string) => void;
 }
 
-/** localStorage を触れない環境（Node・プライベートモード）でも落ちない保存先。 */
-function defaultStorage(): GameSessionOptions['storage'] {
+/** localStorage を触れない環境（Node・プライベートモード）でも落ちない保存先。タイトル画面のベストタイム読み取りでも使う。 */
+export function defaultStorage(): GameSessionOptions['storage'] {
   try {
     if (typeof localStorage === 'undefined') return undefined;
     return {

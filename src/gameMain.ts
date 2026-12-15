@@ -14,7 +14,7 @@ import { JointWarningMonitor } from './rig/jointProbe';
 import { AttackId, EnemyPhase } from './game/enemyBrain';
 import { HaulBeat } from './game/feel/groundHaul';
 import { HeldPunchPhase } from './game/heldBellyPunchDirector';
-import { GameSession } from './game/gameSession';
+import { GameSession, defaultStorage } from './game/gameSession';
 import { PunchZone } from './game/playerStats';
 import { braceBearHugArms } from './rig/bearHugBrace';
 import { bestTimeKeyFor } from './game/encounterDirector';
@@ -640,7 +640,7 @@ Object.assign(titleEl.style, { position: 'fixed', inset: '0', display: title ? '
   add('div', 'font-size:24px;opacity:.85', '何かキーを押して開始');
   add('div', 'font-size:15px;opacity:.7;margin-top:10px', 'A / D または ← / →：移動　J パンチ　K キック');
   add('div', 'font-size:18px;color:#ffeb99;margin-top:8px',
-    bestTimeLabel(Number(localStorage.getItem(bestTimeKeyFor(figures.length)) ?? 0)) ?? '');
+    bestTimeLabel(Number(defaultStorage()?.getItem(bestTimeKeyFor(figures.length)) ?? 0)) ?? '');
   titleEl.appendChild(inner);
 }
 document.body.appendChild(titleEl);
