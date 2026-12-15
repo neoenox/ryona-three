@@ -199,49 +199,42 @@ export class EnemyFigureRunner {
   }
 
   /**
-   * 上半身が 1 コマで大きく動いたら、前のコマの向きから数コマで寄せる。
-   * 被弾・拘束ポーズの重みの切替で頭と腕が飛ぶのを消す。脚は solveLegIK 側の速度制限に任せる。
+   * 関節の向き・位置を前のコマから一定速度でしか動かさない。
+   * 被弾・拘束ポーズの重みの切替で頭・腕・脚が 1 コマで大きく飛ぶのを、数コマに均等に分散する。
+   * 以前は「飛んだときだけ前のコマからスラープ」する方式だったが、増分スラープは途中のコマが
+   * 最大 40% 動き、さらに補間先に自分自身のクォータニオンを渡していたため姿勢が固定されていた
+   * （歩き続けると直立不動のまま滑るように見えた）。
    */
   private dampUpperBodyJump(dt: number): void {
     const j = this.joints;
     const nodes = [
-      // root も見る。clampFeetAboveFloor が足の沈みを 1 コマで root.position.y へ足すので、
+      // root も見る。clampFeetAboveFloor が足の沈みを 1 コマでも root.position.y へ足すので、
       // ここを外すと全身が 0.4m 跳ね上がる（実測 pinball #448 で全身 0.400m）。
       j.root, j.hips, j.chest, j.head,
       j.shoulderR, j.elbowR, j.wristR, j.shoulderL, j.elbowL, j.wristL,
       j.hipR, j.kneeR, j.ankleR, j.hipL, j.kneeL, j.ankleL,
     ];
-    // 判定はワールド位置で行う。ローカルの回転は肩 10° ＋ 肘 10° のように分散すると閾値に届かないが、
-    // 手首は 0.5m 動く（実測 haulprone #8 で拳 0.508m、pinball #448 で頭 0.401m）。
-    this.holder.updateWorldMatrix(true, true);
-    const tmp = new THREE.Vector3();
     if (!this.upperBones) {
-      this.upperBones = nodes.map((node) => ({ node, q: node.quaternion.clone(), p: node.position.clone(),
-        w: node.getWorldPosition(new THREE.Vector3()).clone() }));
+      this.upperBones = nodes.map((node) => ({ node, q: node.quaternion.clone(), p: node.position.clone() }));
       return;
     }
-    let jump = false;
+    // 1/60 秒あたりの上限。時間に比例させるので 30/120fps でも同じ速さになる。
+    const maxAngle = EnemyFigureRunner.upperBoneAngleLimit * dt * 60;
+    const maxMove = EnemyFigureRunner.upperBoneMoveLimit * dt * 60;
+    const targetQ = new THREE.Quaternion();
     for (let i = 0; i < nodes.length; i++) {
-      nodes[i].getWorldPosition(tmp);
-      if (tmp.distanceTo(this.upperBones[i].w) > EnemyFigureRunner.upperBoneMoveLimit) { jump = true; break; }
-    }
-    if (this.upperJumpBlend <= 0 && jump) this.upperJumpBlend = 1e-6;
-    if (this.upperJumpBlend > 0) {
-      this.upperJumpBlend = Math.min(1, this.upperJumpBlend + dt / EnemyFigureRunner.upperJumpSeconds);
-      // 直線で寄せる。smoothStep は最初のコマがゆっくりで、0.39m の飛びだと 1 コマで 0.32m 残る（実測 haulprone #9）。
-      const t = this.upperJumpBlend;
-      for (let i = 0; i < nodes.length; i++) {
-        const prev = this.upperBones[i];
-        nodes[i].quaternion.slerpQuaternions(prev.q, nodes[i].quaternion, t);
-        nodes[i].position.lerpVectors(prev.p, nodes[i].position, t);
+      const prev = this.upperBones[i];
+      targetQ.copy(nodes[i].quaternion);
+      nodes[i].quaternion.copy(prev.q).rotateTowards(targetQ, maxAngle);
+      const p = nodes[i].position;
+      const dx = p.x - prev.p.x, dy = p.y - prev.p.y, dz = p.z - prev.p.z;
+      const d = Math.hypot(dx, dy, dz);
+      if (d > maxMove && d > 1e-9) {
+        const k = maxMove / d;
+        p.set(prev.p.x + dx * k, prev.p.y + dy * k, prev.p.z + dz * k);
       }
-      if (this.upperJumpBlend >= 1) this.upperJumpBlend = 0;
-    }
-    this.holder.updateWorldMatrix(true, true);
-    for (let i = 0; i < nodes.length; i++) {
-      this.upperBones[i].q.copy(nodes[i].quaternion);
-      this.upperBones[i].p.copy(nodes[i].position);
-      this.upperBones[i].w.copy(nodes[i].getWorldPosition(tmp));
+      prev.q.copy(nodes[i].quaternion);
+      prev.p.copy(p);
     }
   }
 
@@ -311,7 +304,7 @@ export class EnemyFigureRunner {
    * 被弾・段の切替・拘束ポーズの重みの切替で、頭・腕・脚が 1 コマ 0.3〜0.66m 飛ぶ
    * （実測 wallpin #205 で頭 0.32m・足首 0.66m）。腰から下も含めて見る。
    */
-  private upperBones: { node: THREE.Object3D; q: THREE.Quaternion; p: THREE.Vector3; w: THREE.Vector3 }[] | null = null;
+  private upperBones: { node: THREE.Object3D; q: THREE.Quaternion; p: THREE.Vector3 }[] | null = null;
   /**
    * 表示用の敵の位置。brain.pos が 1 コマで 0.3〜0.4m 飛ぶ（実測 pinball #376 で 0.379m。
    * 攻撃の踏み込み吸収や押し出しで起きる）。ゲームの位置は変えず、見た目だけ速度を制限して運ぶ。
@@ -327,10 +320,9 @@ export class EnemyFigureRunner {
   private static readonly lungeReturnSpeed = 4;
   private static readonly visualPosSpeed = 3.5;
   private static readonly visualYawSpeed = 12;
-  private upperJumpBlend = 0;
-  private static readonly upperBoneAngleLimit = 20 * Math.PI / 180;
+  /** 1/60 秒あたりの回転上限（10°）と移動上限（0.08m）。 */
+  private static readonly upperBoneAngleLimit = 10 * Math.PI / 180;
   private static readonly upperBoneMoveLimit = 0.08;
-  private static readonly upperJumpSeconds = 0.06;
 
   /** 馬乗り・引き起こしの姿勢（EnemyFigure.Mount.cs の ApplyGroundMount / HaulUpPose）。この敵が当事者なら true。 */
   private applyGroundPoses(brain: EnemyBrain, env: FigureRunnerEnv, rig: NonNullable<FigureRunnerEnv['targetRig']>): boolean {

@@ -70,6 +70,23 @@ describe('結線 runner', () => {
     expect(s.runner.walkPhase).toBeGreaterThanOrEqual(0);
   });
 
+  test('Chase で歩き続けると肩の振りが毎フレーム変わる（骨の寄せが姿勢を固定して直立不動になる回帰）', () => {
+    const s = setup();
+    s.brain.phase = EnemyPhase.Chase;
+    s.runner.holder.position.set(-1.5, 0, 0);
+    s.brain.place(v3(-1.5, 0, 0), -Math.PI / 2);
+    s.env.herPos = v3(-10, 0, 0);
+    const pitches: number[] = [];
+    for (let i = 0; i < 45; i++) {
+      s.brain.pos.x -= 2.6 / 60;
+      s.advance(1 / 60);
+      s.runner.update(s.brain, s.env, 1 / 60);
+      pitches.push(s.runner.joints.shoulderL.rotation.x);
+    }
+    const range = Math.max(...pitches) - Math.min(...pitches);
+    expect(range, `肩の振りの幅が ${range.toFixed(3)} rad（直立不動）`).toBeGreaterThan(0.15);
+  });
+
   test('Windup → Attack → Recover でも例外なく姿勢が変わる', () => {
     const s = setup();
     const phases = [EnemyPhase.Windup, EnemyPhase.Attack, EnemyPhase.Recover, EnemyPhase.Chase];
