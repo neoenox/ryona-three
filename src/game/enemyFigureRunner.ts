@@ -112,8 +112,13 @@ export class EnemyFigureRunner {
 
     // 位置・向きを Brain から holder（C# の GameObject の transform）へ写す（Unity 空間のまま）。
     // joints.root は holder の子で、倒れる角度だけを持つ（applyPhasePose が毎フレーム position を 0 に戻して fallAngle を入れる）。
+    // 向きの見た目も速度を制限して運ぶ。引き起こしの段切替では brain.yaw が数コマで約 180° 回り
+    // （実測 haulprone #7〜#9 で 1.1〜1.3 rad/コマ）、手足が半径分まとめて跳ぶ（0.271m）。
+    // 位置の瞬間移動（2m 超）とみなすときは向きも合わせる。
+    if (this.visualPos && brain.pos.distanceTo(this.visualPos) > 2) this.shownYaw = null;
+    const yawShown = this.visualYaw(brain.yaw, dt || 1 / 60);
     this.holder.position.copy(this.visualPosition(brain.pos, dt || 1 / 60));
-    this.holder.rotation.set(0, brain.yaw, 0);
+    this.holder.rotation.set(0, yawShown, 0);
 
     tickMotion(this.motion, brain.pos, dt || 1 / 60, brain.yaw);
 
@@ -155,7 +160,7 @@ export class EnemyFigureRunner {
     // 脚の FK→IK の切替（引き起こしの段 2 など）では、IK の目標がいきなり本題の姿勢へ飛ぶので、
     // 足首が 1 コマ 0.39m 動く（実測 haulprone #8）。切替のコマだけ、今の足の位置を目標の出発点にする
     // （そこから先は legTargetSpeed で運ばれる）。
-    if (pose.LegsExact === true && !this.legsExactBefore) this.seedLegTargetsFromFeet(brain.yaw);
+    if (pose.LegsExact === true && !this.legsExactBefore) this.seedLegTargetsFromFeet(yawShown);
     this.legsExactBefore = pose.LegsExact === true;
 
     // --- 4) 補間して関節へ流し込む（Step.cs の ApplyPoseTarget） ---
@@ -165,8 +170,8 @@ export class EnemyFigureRunner {
     // --- 5) 足 IK（接地）・床クランプ・踏み込み・発光 ---
     const d = figureDimensions(this.height);
     if (pose.LegsExact) {
-      // 既存の solveLegIK をposeの目標で呼ぶ（rootWorldYaw は brain.yaw）
-      solveLeg(this.joints, pose, this.poseState, brain.yaw, d.thigh, d.shin);
+      // 既存の solveLegIK をposeの目標で呼ぶ（rootWorldYaw は表示 yaw。holder と合わせないと足がずれる）
+      solveLeg(this.joints, pose, this.poseState, yawShown, d.thigh, d.shin);
     }
     const lift = floorLift(this.joints, this.poseState.fallAngle);
     this.joints.root.position.y += lift;
@@ -268,6 +273,15 @@ export class EnemyFigureRunner {
     return this.visualPos;
   }
 
+  /** 表示用の向き。1 コマの回転を速度上限までに抑える（瞬間移動時は呼び出し側で null に戻して合わせる）。 */
+  private visualYaw(target: number, dt: number): number {
+    if (this.shownYaw === null) { this.shownYaw = target; return target; }
+    const delta = Math.atan2(Math.sin(target - this.shownYaw), Math.cos(target - this.shownYaw));
+    const step = EnemyFigureRunner.visualYawSpeed * dt;
+    this.shownYaw += Math.abs(delta) <= step ? delta : Math.sign(delta) * step;
+    return this.shownYaw;
+  }
+
   /** 彼女までの前後距離（踏み込みと拳のホーミングに使う）。 */
   private targetGap(brain: EnemyBrain, env: FigureRunnerEnv): number {
     const dx = env.herPos.x - brain.pos.x;
@@ -304,12 +318,15 @@ export class EnemyFigureRunner {
    * 2m 以上離れたら瞬間移動（配置・リスポーン）とみなして合わせる。
    */
   private visualPos: THREE.Vector3 | null = null;
+  /** 表示用の向き（visualPos と対。brain.yaw の急な回転を見た目だけなだらかにする）。 */
+  private shownYaw: number | null = null;
   /** 前フレームに脚を IK で解いたか（FK→IK の切替で足が 1 コマで飛ぶのを防ぐ）。 */
   private legsExactBefore = false;
   /** 実際に root.position.z へ足している踏み込み量（戻りを滑らかにする）。 */
   private lungeShown = 0;
   private static readonly lungeReturnSpeed = 4;
   private static readonly visualPosSpeed = 3.5;
+  private static readonly visualYawSpeed = 12;
   private upperJumpBlend = 0;
   private static readonly upperBoneAngleLimit = 20 * Math.PI / 180;
   private static readonly upperBoneMoveLimit = 0.08;
