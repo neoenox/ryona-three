@@ -2,7 +2,7 @@
 // EnemyBrain の状態を読み、移植済みの各姿勢関数（Step.cs / HoldPose 群 / Mount.cs）へ流す。
 // Unity の MonoBehaviour 依存（EnemyFigure 自身）は持たず、buildEnemyFigure() の骨格と EnemyBrain を注入する。
 import * as THREE from 'three';
-import { AttackId, EnemyPhase, PunchZone, type EnemyBrain } from './enemyBrain';
+import { AttackId, EnemyPhase, type EnemyBrain } from './enemyBrain';
 import type { EnemyJoints } from '../rig/enemyFigure';
 import { step as stepBackHold, newBackHoldState, type BackHoldInput } from '../rig/backHoldPose';
 import { GrappleKind } from '../core';
@@ -17,8 +17,7 @@ import { Mathf } from '../unity/math';
 import { figureDimensions } from '../rig/enemyFigure';
 import {
   newFigureMotion, newEnemyPoseState, neutralPose, tickMotion,
-  buildPhasePose, applyPhasePose, sampleRise, RiseFall, RiseHip, RiseTorso, RiseYaw,
-  RiseHead, RiseArmR, RiseArmL, RiseElbowR, RiseElbowL, RiseKnee, RiseLeg,
+  buildPhasePose, applyPhasePose,
   type PoseInput, type EnemyPoseState,
 } from '../rig/enemyFigurePose';
 import {
@@ -167,8 +166,12 @@ export class EnemyFigureRunner {
     this.joints.root.position.y += lift;
     // 倒れていない段（歩き・拘束・馬乗り）の FK でも足首が床を割る（実測 -0.17m）。
     this.joints.root.position.y += clampFeetAboveFloor(this.joints, 0.005);
-    const lunge = applyLunge(pose, finishInput, hold, this.targetGap(brain, env));
-    this.joints.root.position.z += lunge;
+    // 踏み込みの見た目（root.position.z）。攻撃が終わった瞬間に phase が Attack から外れると
+    // drive が 0 になり、0.39m の踏み込みが 1 コマで消える（実測 pinball #448 で全身 0.400m 跳ぶ）。
+    // 表示だけ速度を制限して戻す。
+    const lungeTarget = applyLunge(pose, finishInput, hold, this.targetGap(brain, env));
+    this.lungeShown = Mathf.moveTowards(this.lungeShown, lungeTarget, (dt || 1 / 60) * EnemyFigureRunner.lungeReturnSpeed);
+    this.joints.root.position.z += this.lungeShown;
 
     const charge = brain.phase === EnemyPhase.Windup ? Math.max(0, Math.min(1, brain.windupProgress)) : 0;
     const blend = 1 - Math.exp(-16 * (dt || 1 / 60));
@@ -277,6 +280,9 @@ export class EnemyFigureRunner {
    * 2m 以上離れたら瞬間移動（配置・リスポーン）とみなして合わせる。
    */
   private visualPos: THREE.Vector3 | null = null;
+  /** 実際に root.position.z へ足している踏み込み量（戻りを滑らかにする）。 */
+  private lungeShown = 0;
+  private static readonly lungeReturnSpeed = 4;
   private static readonly visualPosSpeed = 3.5;
   private upperJumpBlend = 0;
   private static readonly upperBoneAngleLimit = 20 * Math.PI / 180;
@@ -375,6 +381,7 @@ export class EnemyFigureRunner {
     };
     // ベアハッグ（BearHugPose）: 両腕を彼女の上腕の外から背中へ回して抱える。
     if (mine && hold && hold.kind === GrappleKind.BearHug && brain.isBearHugging) {
+      // SAFETY: ベアハッグの IK は「位置だけ」を使う口なので、位置を持つ最小の形に合わせる。
       const at = (v: THREE.Vector3 | null | undefined) => (v ? ({ position: v } as unknown as THREE.Object3D) : null);
       const herUp = new THREE.Vector3(0, 1, 0);
       const herRight = input.herRight;
