@@ -653,6 +653,12 @@ document.body.appendChild(pauseEl);
 const clock = new THREE.Clock();
 // 検証用: __manualFrames を立てると自動の rAF を止め、__game.step(dt) で描画込みの 1 フレームずつ進められる（ペインの rAF が遅いとき用）。
 let manualDt: number | null = null;
+// 非前面・遮蔽されたウィンドウではブラウザが rAF を 1fps 前後に絞る。そのまま dt を 1/20 で切ると
+// ゲームが 20 分の 1 速になり、敵が止まったように見える（実測: 実時間 1 秒でゲーム内 0.05 秒）。
+// 溜まった実時間を 1/60 の固定ステップで追いつかせる（上限を超えた分は捨てる）。
+const catchUpStep = 1 / 60;
+const catchUpMaxSeconds = 1.0;
+let catchingUp = false;
 
 /** 直前フレームの顔の可視率（Unity の -facelog 相当）。撮影・QA が読む。 */
 const faceLog: Array<{
@@ -662,8 +668,23 @@ const faceLog: Array<{
 function frame() {
   proxyVersion++;
   // SAFETY: 検証用にページ側から立てるフラグ（window に生やしている）。
-  if (!(window as { __manualFrames?: boolean }).__manualFrames) requestAnimationFrame(frame);
-  const raw = manualDt ?? Math.min(clock.getDelta(), 1 / 20);
+  if (!(window as { __manualFrames?: boolean }).__manualFrames && !catchingUp) requestAnimationFrame(frame);
+  const elapsed = manualDt === null ? clock.getDelta() : null;
+  if (elapsed !== null && elapsed > 1 / 20) {
+    const steps = Math.floor(Math.min(elapsed, catchUpMaxSeconds) / catchUpStep);
+    catchingUp = true;
+    try {
+      for (let i = 0; i < steps; i++) {
+        manualDt = catchUpStep;
+        frame();
+      }
+    } finally {
+      manualDt = null;
+      catchingUp = false;
+    }
+    return;
+  }
+  const raw = manualDt ?? Math.min(elapsed ?? 0, 1 / 20);
   const now = performance.now() / 1000;
   // 3D 音の基準を彼女の位置（Unity 空間）へ。リスナーを原点のままにすると後半のアリーナで音が距離減衰して消える。
   sfx?.setListener({ x: -session.body.position.x, y: session.body.position.y + 1.2, z: session.body.position.z });
