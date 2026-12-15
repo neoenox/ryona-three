@@ -101,11 +101,23 @@ function capsule(parent: THREE.Object3D, name: string, pos: THREE.Vector3,
 
 /** 箱（C# の Box）。 */
 function box(parent: THREE.Object3D, name: string, pos: THREE.Vector3,
-  size: THREE.Vector3, mat: THREE.Material): THREE.Mesh {
+  size: THREE.Vector3, mat: THREE.Material, rot?: THREE.Euler): THREE.Mesh {
   const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), mat);
   m.name = name;
   m.position.copy(pos);
   m.scale.copy(size);
+  if (rot) m.rotation.copy(rot);
+  parent.add(m);
+  return m;
+}
+
+/** 円柱（関節ピン・アンテナ・タンク用）。軸は既定で Y。回転は呼び出し側で合わせる。 */
+function cyl(parent: THREE.Object3D, name: string, pos: THREE.Vector3, radius: number, length: number,
+  mat: THREE.Material, rot?: THREE.Euler): THREE.Mesh {
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, length, 10), mat);
+  m.name = name;
+  m.position.copy(pos);
+  if (rot) m.rotation.copy(rot);
   parent.add(m);
   return m;
 }
@@ -212,6 +224,11 @@ export function buildEnemyFigure(role: EnemyRole = EnemyRole.Striker, height = 1
   addAndroidPlates(h, d, { chest, head, hips, shoulderR: rightArm.shoulder, shoulderL: leftArm.shoulder,
     elbowR: rightArm.elbow, elbowL: leftArm.elbow, kneeR: rightLeg.knee, kneeL: leftLeg.knee },
     { armor, joint, visor, glow });
+  addMechaDetails(h, d, { chest, head, hips,
+    elbowR: rightArm.elbow, elbowL: leftArm.elbow, wristR: rightArm.wrist, wristL: leftArm.wrist,
+    hipR: rightLeg.hip, hipL: leftLeg.hip, kneeR: rightLeg.knee, kneeL: leftLeg.knee,
+    ankleR: rightLeg.ankle, ankleL: leftLeg.ankle },
+    { armor, joint, visor, glow });
 
   const joints: EnemyJoints = {
     root, hips, chest, head,
@@ -278,4 +295,93 @@ function addAndroidPlates(h: number, d: ReturnType<typeof figureDimensions>,
   // 口元の装甲
   blob(j.head, 'ChinPlate', vec(0, h * 0.034, h * 0.050), vec(h * 0.070, h * 0.036, h * 0.050), armor);
   void d;
+}
+/**
+ * メカ風ディテール（Issue #7）。関節ピン・硬質装甲・背部ユニット・通気口などを
+ * 既存関節への子メッシュとして足す。関節の位置・角度・寸法には手を入れないため、
+ * 計測（骨のワールド位置）や顔可視率は変わらない。
+ */
+function addMechaDetails(h: number, d: ReturnType<typeof figureDimensions>,
+  j: Pick<EnemyJoints, 'chest' | 'head' | 'hips' | 'elbowR' | 'elbowL' | 'wristR' | 'wristL'
+    | 'hipR' | 'hipL' | 'kneeR' | 'kneeL' | 'ankleR' | 'ankleL'>,
+  m: Pick<FigurePalette, 'armor' | 'joint' | 'visor' | 'glow'>): void {
+  const { armor, joint, visor, glow } = m;
+  const foreLen = d.lowerArm - d.handLen;
+  const pinRot = new THREE.Euler(0, 0, Math.PI / 2); // 円柱の軸（Y）を関節の回転軸（X）へ
+
+  // --- 頭: 耳ポッドのアンテナ ---
+  for (const right of [true, false]) {
+    const s = right ? 1 : -1;
+    const side = right ? 'R' : 'L';
+    cyl(j.head, 'Antenna' + side, vec(s * h * 0.062, h * 0.108, -h * 0.008),
+      h * 0.0035, h * 0.075, joint, new THREE.Euler(-0.35, 0, -s * 0.12));
+    blob(j.head, 'AntennaTip' + side, vec(s * h * 0.070, h * 0.145, -h * 0.021),
+      vec(h * 0.012, h * 0.012, h * 0.012), glow);
+  }
+
+  // --- 胴: 角張った胸装甲・通気口・背部ユニット・首輪 ---
+  for (const right of [true, false]) {
+    const s = right ? 1 : -1;
+    const side = right ? 'R' : 'L';
+    box(j.chest, 'PecPlate' + side, vec(s * h * 0.052, h * 0.142, h * 0.060),
+      vec(h * 0.082, h * 0.072, h * 0.016), armor, new THREE.Euler(-0.10, s * 0.20, 0));
+    for (let i = 0; i < 3; i++) {
+      box(j.chest, 'Vent' + side + i, vec(s * h * 0.100, h * (0.092 + i * 0.013), h * 0.028),
+        vec(h * 0.012, h * 0.006, h * 0.044), visor, new THREE.Euler(0, -s * 0.30, 0));
+    }
+    cyl(j.chest, 'Tank' + side, vec(s * h * 0.034, h * 0.122, -h * 0.112), h * 0.0155, h * 0.105, armor);
+    cyl(j.chest, 'TankRing' + side, vec(s * h * 0.034, h * 0.165, -h * 0.112), h * 0.0165, h * 0.010, glow);
+    box(j.chest, 'BladePlate' + side, vec(s * h * 0.068, h * 0.172, -h * 0.052),
+      vec(h * 0.068, h * 0.085, h * 0.016), armor, new THREE.Euler(-0.18, s * 0.38, 0));
+  }
+  box(j.chest, 'BackPack', vec(0, h * 0.118, -h * 0.082), vec(h * 0.115, h * 0.145, h * 0.042), joint);
+  const neckRing = new THREE.Mesh(new THREE.TorusGeometry(h * 0.052, h * 0.009, 8, 20), joint);
+  neckRing.name = 'NeckRing';
+  neckRing.position.set(0, h * 0.208, h * 0.006);
+  neckRing.rotation.x = Math.PI / 2;
+  j.chest.add(neckRing);
+
+  // --- 腰: ベルトバックルと前後のスカート装甲 ---
+  box(j.hips, 'BeltBuckle', vec(0, h * 0.024, h * 0.063), vec(h * 0.032, h * 0.020, h * 0.012), glow);
+  box(j.hips, 'SkirtPlateFront', vec(0, -h * 0.022, h * 0.062), vec(h * 0.092, h * 0.058, h * 0.014), armor, new THREE.Euler(-0.20, 0, 0));
+  box(j.hips, 'SkirtPlateBack', vec(0, -h * 0.022, -h * 0.062), vec(h * 0.092, h * 0.058, h * 0.014), armor, new THREE.Euler(0.20, 0, 0));
+
+  // --- 腕: 関節ピン・前腕ガード・ナックルガード ---
+  const armSides = [
+    { right: true, elbow: j.elbowR, wrist: j.wristR },
+    { right: false, elbow: j.elbowL, wrist: j.wristL },
+  ];
+  for (const a of armSides) {
+    const s = a.right ? 1 : -1;
+    const side = a.right ? 'R' : 'L';
+    cyl(a.elbow, 'ElbowPin' + side, vec(), h * 0.015, h * 0.088, joint, pinRot);
+    cyl(a.elbow, 'ElbowCapGlow' + side, vec(s * h * 0.045, 0, 0), h * 0.010, h * 0.007, glow, pinRot);
+    cyl(a.wrist, 'WristPin' + side, vec(), h * 0.011, h * 0.062, joint, pinRot);
+    box(a.elbow, 'ForearmGuardTop' + side, vec(s * h * 0.026, -foreLen * 0.24, h * 0.006),
+      vec(h * 0.016, foreLen * 0.30, h * 0.042), armor);
+    box(a.elbow, 'ForearmGuardBottom' + side, vec(s * h * 0.026, -foreLen * 0.68, h * 0.006),
+      vec(h * 0.016, foreLen * 0.30, h * 0.042), armor);
+    const fistY = -(d.handLen + h * 0.005);
+    box(a.wrist, 'KnuckleGuard' + side, vec(0, fistY, h * 0.024), vec(h * 0.050, h * 0.032, h * 0.014), armor);
+    box(a.wrist, 'KnuckleGlow' + side, vec(0, fistY, h * 0.032), vec(h * 0.038, h * 0.007, h * 0.005), glow);
+  }
+
+  // --- 脚: 関節ピン・太腿プレート・爪先と踵の装甲 ---
+  const legSides = [
+    { right: true, hip: j.hipR, knee: j.kneeR, ankle: j.ankleR },
+    { right: false, hip: j.hipL, knee: j.kneeL, ankle: j.ankleL },
+  ];
+  for (const l of legSides) {
+    const s = l.right ? 1 : -1;
+    const side = l.right ? 'R' : 'L';
+    cyl(l.hip, 'HipPin' + side, vec(), h * 0.019, h * 0.128, joint, pinRot);
+    cyl(l.hip, 'HipCapGlow' + side, vec(s * h * 0.065, 0, 0), h * 0.011, h * 0.007, glow, pinRot);
+    box(l.hip, 'ThighPlate' + side, vec(s * h * 0.050, -d.thigh * 0.46, 0),
+      vec(h * 0.016, d.thigh * 0.52, h * 0.058), armor);
+    cyl(l.knee, 'KneePin' + side, vec(), h * 0.017, h * 0.102, joint, pinRot);
+    cyl(l.knee, 'KneeCapGlow' + side, vec(s * h * 0.052, 0, 0), h * 0.010, h * 0.007, glow, pinRot);
+    cyl(l.ankle, 'AnklePin' + side, vec(), h * 0.011, h * 0.068, joint, pinRot);
+    box(l.ankle, 'ToePlate' + side, vec(0, h * 0.012, h * 0.088), vec(h * 0.056, h * 0.028, h * 0.048), armor);
+    box(l.ankle, 'HeelSpur' + side, vec(0, h * 0.010, -h * 0.048), vec(h * 0.038, h * 0.022, h * 0.028), joint);
+  }
 }
