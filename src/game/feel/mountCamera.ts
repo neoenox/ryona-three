@@ -2,10 +2,9 @@
 //
 // 馬乗り（マウント）の間、彼女の顔が読める画を選んで固定する。
 //   1. 跨った最初の 1 回で、彼女の体の脇から「顔が読める距離（水平 1.35〜1.95m）」の候補を総当たりで採点し、最良の画へカットする。
-//   2. 以降は画を固定する。パンチの腕がレンズの前に来たときだけ、少しずらして避ける（HoldLensMargin 0.25m、追従 40/s）。
-//      ずらしは前フレームの値を保ち（ヒステリシス）、足りないときだけ上限付きの速さで移す（毎フレームの左右の入れ替えを防ぐ）。
-//   3. 固定の画で顔が隠れ続けた（0.4 秒）／背けたまま（0.6 秒）／レンズが敵に埋まりそうなときは、その時点の姿勢で選び直す。
-//   4. 選んだ画は、顔が画面の高さの 16% になるまで画角を絞ってズームする（下限 20°）。
+//   2. 以降は画を完全に固定する。パンチ中も腕がレンズの前に来て避けたり、顔が隠れて選び直したりせず、
+//      最初に選んだ位置・注視点・画角をそのまま要求し続ける（ユーザー指示 2026-12-15）。
+//   3. 選んだ画は、顔が画面の高さの 16% になるまで画角を絞ってズームする（下限 20°）。
 // 顔が映っているかは FaceVisibility（faceVisibility.ts）で測る。カメラ本体は ThirdPersonCamera.requestCinematicShot へ要求する。
 // 値は Unity 版の最新（2026-11-23）に合わせてある。
 import * as THREE from 'three';
@@ -35,18 +34,8 @@ export const MountCandidatesPerFrame = 12;
 export const MountFaceTarget = 0.16;
 /** 寄せるときの画角の下限（度）。 */
 export const MountMinFov = 20;
-/** 固定中にレンズ前の敵を避け始める余裕（ハード下限 0.5m に足す）。 */
-export const HoldLensMargin = 0.25;
-/** 固定中にレンズを逃がす動きの追従の速さ（1 秒あたり。既定は 13）。 */
+/** 固定中の画を要求する追従の速さ（1 秒あたり）。 */
 export const HoldDodgeSharpness = 40;
-/** 固定中にレンズを逃がす動きの速さの上限（m / 秒）。0.35m のずらしでも 1 フレームでは飛ばさない。 */
-export const HoldDodgeSpeed = 4;
-/** ずらす前の画がこの余裕まで空いたら、ずらしを元へ戻す（行き来して揺れないように余白を取る）。 */
-export const HoldDodgeRelease = 0.2;
-/** 固定の画で顔が隠れ続けたら選び直すまでの秒数。 */
-export const HoldBlockedSeconds = 0.4;
-/** 固定の画で顔を背け続けたら選び直すまでの秒数。 */
-export const HoldTurnedSeconds = 0.6;
 /** 降りる段（Dismount）で全身を映す、彼女の体の脇からの水平距離。 */
 export const DismountDistance = 2.45;
 /** 降りる段で全身を映す高さ（注視点から）。 */
@@ -153,13 +142,6 @@ export class MountCamera {
   private holdPos = new THREE.Vector3();
   private holdTarget = new THREE.Vector3();
   private holdFov = 0;
-  // 固定中にレンズを逃がすためのずらし（holdPos からの変位）。前フレームの値を保ち、足りないときだけ選び直す。
-  private dodge = new THREE.Vector3();
-  private dodgeTarget = new THREE.Vector3();
-  private dodgeValid = false;
-  private holdBlocked = 0;
-  private holdTurned = 0;
-  private nextHoldRepick = 0;
   private searchCursor = -1;
   private searchBestScore = -Number.MAX_VALUE;
   private searchBest = new THREE.Vector3();
@@ -190,11 +172,6 @@ export class MountCamera {
     this.shotOffset.set(0, 0, 0);
     this.holdValid = false;
     this.holdFov = 0;
-    this.dodge.set(0, 0, 0);
-    this.dodgeTarget.set(0, 0, 0);
-    this.dodgeValid = false;
-    this.holdBlocked = 0;
-    this.holdTurned = 0;
     this.mountWanted.set(0, 0, 0);
     this.searchCursor = -1;
     this.mountLockUntil = 0;
@@ -265,7 +242,6 @@ export class MountCamera {
       .addScaledVector(axis, DismountHeadOffset)
       .addScaledVector(UP, DismountHeight);
     this.holdValid = false;
-    this.dodgeValid = false;
     this.deps.camera.requestCinematicShot(position, target, false, 0, DismountSharpness);
   }
 
@@ -278,61 +254,15 @@ export class MountCamera {
     const firstFrame = this.shotOffset.lengthSq() === 0;
     const now = this.deps.now();
 
-    // 固定中: 普段は止めたまま。パンチの腕などがレンズの前に来たときだけ、少しずらして避ける。
+    // 固定中: パンチ中もカメラを動かさない。腕がレンズの前に来ても避けず、顔が隠れても選び直さず、
+    // 最初に選んだ位置・注視点・画角をそのまま要求し続ける（ユーザー指示 2026-12-15）。
     if (!firstFrame && this.holdValid) {
-      const baseOffset = this.holdPos.clone().sub(this.holdTarget);
-      const basePos = this.holdTarget.clone().add(baseOffset);
-      const inner = MountMinLens + HoldLensMargin;
-      const baseLens = lensClearance(basePos, figures);
-      const currentLens = lensClearance(basePos.clone().add(this.dodge), figures);
-
-      // ヒステリシス: いまのずらしでレンズの余裕（下限 + HoldLensMargin）が保てている間は、逃げ先を選び直さない。
-      // 毎フレーム選び直すと 0.05m 刻みの別解（反対側など）へ飛び、敵が少し動くたびに画が入れ替わる。
-      // ずらす前の画が十分に空いたら（敵が去ったら）、元のずらし無しへ戻す。
-      if (!this.dodgeValid || currentLens < inner || baseLens >= inner + HoldDodgeRelease) {
-        this.dodgeTarget.copy(this.backOffFromLens(this.holdTarget, baseOffset, figures, HoldLensMargin)).sub(baseOffset);
-        this.dodgeValid = true;
-      }
-
-      // 目標のずらしへは上限付きの速さで寄せる（0.35m のずらしでも 1 フレームでは動かさない）。
-      if (this.dodge.distanceToSquared(this.dodgeTarget) > 1e-12) {
-        if (currentLens < MountMinLens) {
-          // レンズが既に敵の中: 画の滑らかさより、遮蔽を映さないことを優先する。
-          this.dodge.copy(this.dodgeTarget);
-        } else {
-          const approach = this.dodgeTarget.clone().sub(this.dodge).multiplyScalar(1 - Math.exp(-HoldDodgeSharpness * deltaTime));
-          const maxStep = HoldDodgeSpeed * Math.max(0, deltaTime);
-          if (approach.length() > maxStep) approach.setLength(maxStep);
-          this.dodge.add(approach);
-        }
-      }
-
-      const heldOffset = baseOffset.clone().add(this.dodge);
-      const heldPos = basePos.clone().add(this.dodge);
-      camera.requestCinematicShot(heldPos, this.holdTarget, false, this.holdFov, HoldDodgeSharpness);
+      const heldOffset = this.holdPos.clone().sub(this.holdTarget);
+      camera.requestCinematicShot(this.holdPos, this.holdTarget, false, this.holdFov, HoldDodgeSharpness);
       const held = this.probeFace(head, figures, this.holdTarget, heldOffset);
       this.mountFaceVisible = held.visible;
       this.mountFaceSize = this.faceSize(head, this.holdTarget, heldOffset);
-      this.mountLens = lensClearance(heldPos, figures);
-
-      // 固定の画で顔が隠れ続けた／背けたままなら、その時点の姿勢で選び直す。殴られた瞬間の一時的な遮りでは切り替えない。
-      const hidden = held.visible < 0.5;
-      const turned = !held.readable;
-      this.holdBlocked = hidden ? this.holdBlocked + deltaTime : 0;
-      this.holdTurned = turned ? this.holdTurned + deltaTime : 0;
-      // 敵が覆いかぶさって固定の位置そのものに迫り、ずらしても下限を割るときは待たずに選び直す（下限の少し手前で切り替える）。
-      // 判定は寄る前の「ずらし先」で行う: 寄っている途中で切り替えると、逃げている最中に毎フレーム切り替え続ける。
-      const settledLens = lensClearance(basePos.clone().add(this.dodgeTarget), figures);
-      const lensLost = settledLens < MountMinLens + 0.06;
-      if (lensLost || ((this.holdBlocked >= HoldBlockedSeconds || this.holdTurned >= HoldTurnedSeconds) && now >= this.nextHoldRepick)) {
-        this.nextHoldRepick = now + 2.0;
-        this.holdTurned = 0;
-        this.holdBlocked = 0;
-        this.holdValid = false;
-        this.shotOffset.set(0, 0, 0);
-        this.mountWanted.set(0, 0, 0);
-        this.deps.log?.(`[MountHold] repick (${lensLost ? 'lens blocked' : hidden ? 'face blocked' : 'face turned away'})`);
-      }
+      this.mountLens = lensClearance(this.holdPos, figures);
       return;
     }
 
@@ -368,10 +298,6 @@ export class MountCamera {
     if (firstFrame) {
       this.holdTarget.copy(target);
       this.holdPos.copy(target).add(this.backOffFromLens(target, this.shotOffset, figures));
-      // 前の跨りのずらしを持ち越さない（新しい画から改めて逃げ先を決める）。
-      this.dodge.set(0, 0, 0);
-      this.dodgeTarget.set(0, 0, 0);
-      this.dodgeValid = false;
       this.zoomOnFace(head, hips, figures);
       this.holdValid = true;
       // 跨った瞬間のカットは寄せた画へ直接切る（遠い画から寄っていく動きは出さない）。

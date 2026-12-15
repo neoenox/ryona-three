@@ -835,7 +835,8 @@ function frame() {
   camera.updateProjectionMatrix();
   sun.position.set(cp.x + 2, 4, -3);
   sun.target.position.set(cp.x, 0, 0);
-  shake.apply(camera, now, raw);
+  // マウントパンチ中は固定ショットを保つため、被弾の揺れも足さない（ユーザー指示 2026-12-15）。
+  if (!session.mountCamera?.isHolding) shake.apply(camera, now, raw);
   // 手前の敵を透かす（カメラを写したあと、描画の前）。
   {
     const g = session.grapple;
