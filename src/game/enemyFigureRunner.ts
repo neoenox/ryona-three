@@ -191,19 +191,25 @@ export class EnemyFigureRunner {
   private dampUpperBodyJump(dt: number): void {
     const j = this.joints;
     const nodes = [
-      j.hips, j.chest, j.head,
+      // root も見る。clampFeetAboveFloor が足の沈みを 1 コマで root.position.y へ足すので、
+      // ここを外すと全身が 0.4m 跳ね上がる（実測 pinball #448 で全身 0.400m）。
+      j.root, j.hips, j.chest, j.head,
       j.shoulderR, j.elbowR, j.wristR, j.shoulderL, j.elbowL, j.wristL,
       j.hipR, j.kneeR, j.ankleR, j.hipL, j.kneeL, j.ankleL,
     ];
+    // 判定はワールド位置で行う。ローカルの回転は肩 10° ＋ 肘 10° のように分散すると閾値に届かないが、
+    // 手首は 0.5m 動く（実測 haulprone #8 で拳 0.508m、pinball #448 で頭 0.401m）。
+    this.holder.updateWorldMatrix(true, true);
+    const tmp = new THREE.Vector3();
     if (!this.upperBones) {
-      this.upperBones = nodes.map((node) => ({ node, q: node.quaternion.clone(), p: node.position.clone() }));
+      this.upperBones = nodes.map((node) => ({ node, q: node.quaternion.clone(), p: node.position.clone(),
+        w: node.getWorldPosition(new THREE.Vector3()).clone() }));
       return;
     }
     let jump = false;
     for (let i = 0; i < nodes.length; i++) {
-      const prev = this.upperBones[i];
-      if (nodes[i].quaternion.angleTo(prev.q) > EnemyFigureRunner.upperBoneAngleLimit
-        || nodes[i].position.distanceTo(prev.p) > EnemyFigureRunner.upperBoneMoveLimit) { jump = true; break; }
+      nodes[i].getWorldPosition(tmp);
+      if (tmp.distanceTo(this.upperBones[i].w) > EnemyFigureRunner.upperBoneMoveLimit) { jump = true; break; }
     }
     if (this.upperJumpBlend <= 0 && jump) this.upperJumpBlend = 1e-6;
     if (this.upperJumpBlend > 0) {
@@ -216,9 +222,11 @@ export class EnemyFigureRunner {
       }
       if (this.upperJumpBlend >= 1) this.upperJumpBlend = 0;
     }
+    this.holder.updateWorldMatrix(true, true);
     for (let i = 0; i < nodes.length; i++) {
       this.upperBones[i].q.copy(nodes[i].quaternion);
       this.upperBones[i].p.copy(nodes[i].position);
+      this.upperBones[i].w.copy(nodes[i].getWorldPosition(tmp));
     }
   }
 
@@ -262,7 +270,7 @@ export class EnemyFigureRunner {
    * 被弾・段の切替・拘束ポーズの重みの切替で、頭・腕・脚が 1 コマ 0.3〜0.66m 飛ぶ
    * （実測 wallpin #205 で頭 0.32m・足首 0.66m）。腰から下も含めて見る。
    */
-  private upperBones: { node: THREE.Object3D; q: THREE.Quaternion; p: THREE.Vector3 }[] | null = null;
+  private upperBones: { node: THREE.Object3D; q: THREE.Quaternion; p: THREE.Vector3; w: THREE.Vector3 }[] | null = null;
   /**
    * 表示用の敵の位置。brain.pos が 1 コマで 0.3〜0.4m 飛ぶ（実測 pinball #376 で 0.379m。
    * 攻撃の踏み込み吸収や押し出しで起きる）。ゲームの位置は変えず、見た目だけ速度を制限して運ぶ。
