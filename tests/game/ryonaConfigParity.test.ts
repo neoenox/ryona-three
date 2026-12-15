@@ -1,12 +1,18 @@
 // TS の既定値が、Unity 側 RyonaConfig.cs のフィールド初期化子と一致するかを突き合わせる。
 // 移植期間中は C# と TS の両方に既定値があるので、片方だけ変えたらここで気づく。
-// 隣に ryona-action（Unity 版）が無い環境では飛ばす。
+// 隣に ryona-action（Unity 版）が無い環境では飛ばすが、CI では Unity 版も checkout する
+// （.github/workflows/ci.yml）ため、CI で見つからなければ失敗させる。
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, test } from 'vitest';
 import { RyonaConfig } from '../../src/game/config/ryonaConfig';
 
-const CS_PATH = resolve(__dirname, '../../../ryona-action/MioPrototype/Assets/RyonaGame/Runtime/Config/RyonaConfig.cs');
+// ローカル（リポジトリの隣）→ CI（リポジトリ直下の ryona-action/）の順に探す。
+const CS_CANDIDATES = [
+  resolve(__dirname, '../../../ryona-action/MioPrototype/Assets/RyonaGame/Runtime/Config/RyonaConfig.cs'),
+  resolve(__dirname, '../../ryona-action/MioPrototype/Assets/RyonaGame/Runtime/Config/RyonaConfig.cs'),
+];
+const CS_PATH = CS_CANDIDATES.find((p) => existsSync(p)) ?? CS_CANDIDATES[0];
 
 /** C# の入れ子クラス名 → RyonaConfig の節の名前（RyonaConfig.cs の末尾のフィールド宣言と同じ対応）。 */
 const SECTION_OF: Record<string, string> = {
@@ -33,7 +39,7 @@ function csValue(type: string, raw: string): unknown {
   }
 }
 
-describe.skipIf(!existsSync(CS_PATH))('RyonaConfig の既定値が Unity 版と一致する', () => {
+describe.skipIf(!existsSync(CS_PATH) && !process.env.CI)('RyonaConfig の既定値が Unity 版と一致する', () => {
   const cs = existsSync(CS_PATH) ? readFileSync(CS_PATH, 'utf8') : '';
   const defaults = RyonaConfig.defaults() as unknown as Record<string, Record<string, unknown>>;
 
