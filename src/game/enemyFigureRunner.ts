@@ -152,6 +152,12 @@ export class EnemyFigureRunner {
     this.weaponVisible = !(holdInput.attack === AttackId.Grab &&
       (brain.phase === EnemyPhase.Windup || brain.phase === EnemyPhase.Attack || brain.phase === EnemyPhase.Recover));
 
+    // 脚の FK→IK の切替（引き起こしの段 2 など）では、IK の目標がいきなり本題の姿勢へ飛ぶので、
+    // 足首が 1 コマ 0.39m 動く（実測 haulprone #8）。切替のコマだけ、今の足の位置を目標の出発点にする
+    // （そこから先は legTargetSpeed で運ばれる）。
+    if (pose.LegsExact === true && !this.legsExactBefore) this.seedLegTargetsFromFeet(brain.yaw);
+    this.legsExactBefore = pose.LegsExact === true;
+
     // --- 4) 補間して関節へ流し込む（Step.cs の ApplyPoseTarget） ---
     applyPhasePose(this.joints, pose, this.poseState,
       { ...phaseInput, instant: inv, isTagFacePunch: brain.isTagFacePunch }, dt || 1 / 60);
@@ -217,7 +223,8 @@ export class EnemyFigureRunner {
     if (this.upperJumpBlend <= 0 && jump) this.upperJumpBlend = 1e-6;
     if (this.upperJumpBlend > 0) {
       this.upperJumpBlend = Math.min(1, this.upperJumpBlend + dt / EnemyFigureRunner.upperJumpSeconds);
-      const t = this.upperJumpBlend >= 1 ? 1 : Mathf.smoothStep(0, 1, this.upperJumpBlend);
+      // 直線で寄せる。smoothStep は最初のコマがゆっくりで、0.39m の飛びだと 1 コマで 0.32m 残る（実測 haulprone #9）。
+      const t = this.upperJumpBlend;
       for (let i = 0; i < nodes.length; i++) {
         const prev = this.upperBones[i];
         nodes[i].quaternion.slerpQuaternions(prev.q, nodes[i].quaternion, t);
@@ -231,6 +238,23 @@ export class EnemyFigureRunner {
       this.upperBones[i].p.copy(nodes[i].position);
       this.upperBones[i].w.copy(nodes[i].getWorldPosition(tmp));
     }
+  }
+
+  /** 今の足首の位置（腰から見たローカル・yaw 済み）を IK 目標の出発点にする。 */
+  private seedLegTargetsFromFeet(yaw: number): void {
+    const j = this.joints;
+    this.holder.updateWorldMatrix(true, true);
+    const hips = j.hips.getWorldPosition(new THREE.Vector3());
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const seed = (ankle: THREE.Group): THREE.Vector3 => {
+      const a = ankle.getWorldPosition(new THREE.Vector3());
+      const dx = a.x - hips.x, dz = a.z - hips.z;
+      return new THREE.Vector3(dx * c - dz * s, a.y - hips.y, dx * s + dz * c);
+    };
+    if (!this.poseState.legTargetL) this.poseState.legTargetL = seed(j.ankleL);
+    else this.poseState.legTargetL.copy(seed(j.ankleL));
+    if (!this.poseState.legTargetR) this.poseState.legTargetR = seed(j.ankleR);
+    else this.poseState.legTargetR.copy(seed(j.ankleR));
   }
 
   /** 表示用の位置（1 コマの移動を速度上限までに抑える。離れすぎたら瞬間移動とみなす）。 */
@@ -280,6 +304,8 @@ export class EnemyFigureRunner {
    * 2m 以上離れたら瞬間移動（配置・リスポーン）とみなして合わせる。
    */
   private visualPos: THREE.Vector3 | null = null;
+  /** 前フレームに脚を IK で解いたか（FK→IK の切替で足が 1 コマで飛ぶのを防ぐ）。 */
+  private legsExactBefore = false;
   /** 実際に root.position.z へ足している踏み込み量（戻りを滑らかにする）。 */
   private lungeShown = 0;
   private static readonly lungeReturnSpeed = 4;

@@ -476,7 +476,7 @@ export function newEnemyPoseState(height = 1.75): EnemyPoseState {
     elbowRAngle: 22, elbowLAngle: 22,
     wristRBend: 0, wristLBend: 0, wristRTwist: 0, wristLTwist: 0,
     legRPitch: 0, legLPitch: 0, legRSpread: 6, legLSpread: 6, kneeRAngle: 10, kneeLAngle: 10,
-    legTargetR: null, legTargetL: null, legTargetSpeed: 4.5,
+    legTargetR: null, legTargetL: null, legTargetSpeed: 3.0,
     fallAngle: 0,
   };
 }
