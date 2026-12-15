@@ -2,7 +2,7 @@
 // EnemyBrain の状態を読み、移植済みの各姿勢関数（Step.cs / HoldPose 群 / Mount.cs）へ流す。
 // Unity の MonoBehaviour 依存（EnemyFigure 自身）は持たず、buildEnemyFigure() の骨格と EnemyBrain を注入する。
 import * as THREE from 'three';
-import { AttackId, EnemyPhase, PunchZone, type EnemyBrain } from './enemyBrain';
+import { AttackId, EnemyPhase, type EnemyBrain } from './enemyBrain';
 import type { EnemyJoints } from '../rig/enemyFigure';
 import { step as stepBackHold, newBackHoldState, type BackHoldInput } from '../rig/backHoldPose';
 import { GrappleKind } from '../core';
@@ -17,8 +17,7 @@ import { Mathf } from '../unity/math';
 import { figureDimensions } from '../rig/enemyFigure';
 import {
   newFigureMotion, newEnemyPoseState, neutralPose, tickMotion,
-  buildPhasePose, applyPhasePose, sampleRise, RiseFall, RiseHip, RiseTorso, RiseYaw,
-  RiseHead, RiseArmR, RiseArmL, RiseElbowR, RiseElbowL, RiseKnee, RiseLeg,
+  buildPhasePose, applyPhasePose,
   type PoseInput, type EnemyPoseState,
 } from '../rig/enemyFigurePose';
 import {
@@ -153,6 +152,12 @@ export class EnemyFigureRunner {
     this.weaponVisible = !(holdInput.attack === AttackId.Grab &&
       (brain.phase === EnemyPhase.Windup || brain.phase === EnemyPhase.Attack || brain.phase === EnemyPhase.Recover));
 
+    // 脚の FK→IK の切替（引き起こしの段 2 など）では、IK の目標がいきなり本題の姿勢へ飛ぶので、
+    // 足首が 1 コマ 0.39m 動く（実測 haulprone #8）。切替のコマだけ、今の足の位置を目標の出発点にする
+    // （そこから先は legTargetSpeed で運ばれる）。
+    if (pose.LegsExact === true && !this.legsExactBefore) this.seedLegTargetsFromFeet(brain.yaw);
+    this.legsExactBefore = pose.LegsExact === true;
+
     // --- 4) 補間して関節へ流し込む（Step.cs の ApplyPoseTarget） ---
     applyPhasePose(this.joints, pose, this.poseState,
       { ...phaseInput, instant: inv, isTagFacePunch: brain.isTagFacePunch }, dt || 1 / 60);
@@ -167,8 +172,12 @@ export class EnemyFigureRunner {
     this.joints.root.position.y += lift;
     // 倒れていない段（歩き・拘束・馬乗り）の FK でも足首が床を割る（実測 -0.17m）。
     this.joints.root.position.y += clampFeetAboveFloor(this.joints, 0.005);
-    const lunge = applyLunge(pose, finishInput, hold, this.targetGap(brain, env));
-    this.joints.root.position.z += lunge;
+    // 踏み込みの見た目（root.position.z）。攻撃が終わった瞬間に phase が Attack から外れると
+    // drive が 0 になり、0.39m の踏み込みが 1 コマで消える（実測 pinball #448 で全身 0.400m 跳ぶ）。
+    // 表示だけ速度を制限して戻す。
+    const lungeTarget = applyLunge(pose, finishInput, hold, this.targetGap(brain, env));
+    this.lungeShown = Mathf.moveTowards(this.lungeShown, lungeTarget, (dt || 1 / 60) * EnemyFigureRunner.lungeReturnSpeed);
+    this.joints.root.position.z += this.lungeShown;
 
     const charge = brain.phase === EnemyPhase.Windup ? Math.max(0, Math.min(1, brain.windupProgress)) : 0;
     const blend = 1 - Math.exp(-16 * (dt || 1 / 60));
@@ -191,24 +200,31 @@ export class EnemyFigureRunner {
   private dampUpperBodyJump(dt: number): void {
     const j = this.joints;
     const nodes = [
-      j.hips, j.chest, j.head,
+      // root も見る。clampFeetAboveFloor が足の沈みを 1 コマで root.position.y へ足すので、
+      // ここを外すと全身が 0.4m 跳ね上がる（実測 pinball #448 で全身 0.400m）。
+      j.root, j.hips, j.chest, j.head,
       j.shoulderR, j.elbowR, j.wristR, j.shoulderL, j.elbowL, j.wristL,
       j.hipR, j.kneeR, j.ankleR, j.hipL, j.kneeL, j.ankleL,
     ];
+    // 判定はワールド位置で行う。ローカルの回転は肩 10° ＋ 肘 10° のように分散すると閾値に届かないが、
+    // 手首は 0.5m 動く（実測 haulprone #8 で拳 0.508m、pinball #448 で頭 0.401m）。
+    this.holder.updateWorldMatrix(true, true);
+    const tmp = new THREE.Vector3();
     if (!this.upperBones) {
-      this.upperBones = nodes.map((node) => ({ node, q: node.quaternion.clone(), p: node.position.clone() }));
+      this.upperBones = nodes.map((node) => ({ node, q: node.quaternion.clone(), p: node.position.clone(),
+        w: node.getWorldPosition(new THREE.Vector3()).clone() }));
       return;
     }
     let jump = false;
     for (let i = 0; i < nodes.length; i++) {
-      const prev = this.upperBones[i];
-      if (nodes[i].quaternion.angleTo(prev.q) > EnemyFigureRunner.upperBoneAngleLimit
-        || nodes[i].position.distanceTo(prev.p) > EnemyFigureRunner.upperBoneMoveLimit) { jump = true; break; }
+      nodes[i].getWorldPosition(tmp);
+      if (tmp.distanceTo(this.upperBones[i].w) > EnemyFigureRunner.upperBoneMoveLimit) { jump = true; break; }
     }
     if (this.upperJumpBlend <= 0 && jump) this.upperJumpBlend = 1e-6;
     if (this.upperJumpBlend > 0) {
       this.upperJumpBlend = Math.min(1, this.upperJumpBlend + dt / EnemyFigureRunner.upperJumpSeconds);
-      const t = this.upperJumpBlend >= 1 ? 1 : Mathf.smoothStep(0, 1, this.upperJumpBlend);
+      // 直線で寄せる。smoothStep は最初のコマがゆっくりで、0.39m の飛びだと 1 コマで 0.32m 残る（実測 haulprone #9）。
+      const t = this.upperJumpBlend;
       for (let i = 0; i < nodes.length; i++) {
         const prev = this.upperBones[i];
         nodes[i].quaternion.slerpQuaternions(prev.q, nodes[i].quaternion, t);
@@ -216,10 +232,29 @@ export class EnemyFigureRunner {
       }
       if (this.upperJumpBlend >= 1) this.upperJumpBlend = 0;
     }
+    this.holder.updateWorldMatrix(true, true);
     for (let i = 0; i < nodes.length; i++) {
       this.upperBones[i].q.copy(nodes[i].quaternion);
       this.upperBones[i].p.copy(nodes[i].position);
+      this.upperBones[i].w.copy(nodes[i].getWorldPosition(tmp));
     }
+  }
+
+  /** 今の足首の位置（腰から見たローカル・yaw 済み）を IK 目標の出発点にする。 */
+  private seedLegTargetsFromFeet(yaw: number): void {
+    const j = this.joints;
+    this.holder.updateWorldMatrix(true, true);
+    const hips = j.hips.getWorldPosition(new THREE.Vector3());
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const seed = (ankle: THREE.Group): THREE.Vector3 => {
+      const a = ankle.getWorldPosition(new THREE.Vector3());
+      const dx = a.x - hips.x, dz = a.z - hips.z;
+      return new THREE.Vector3(dx * c - dz * s, a.y - hips.y, dx * s + dz * c);
+    };
+    if (!this.poseState.legTargetL) this.poseState.legTargetL = seed(j.ankleL);
+    else this.poseState.legTargetL.copy(seed(j.ankleL));
+    if (!this.poseState.legTargetR) this.poseState.legTargetR = seed(j.ankleR);
+    else this.poseState.legTargetR.copy(seed(j.ankleR));
   }
 
   /** 表示用の位置（1 コマの移動を速度上限までに抑える。離れすぎたら瞬間移動とみなす）。 */
@@ -262,13 +297,18 @@ export class EnemyFigureRunner {
    * 被弾・段の切替・拘束ポーズの重みの切替で、頭・腕・脚が 1 コマ 0.3〜0.66m 飛ぶ
    * （実測 wallpin #205 で頭 0.32m・足首 0.66m）。腰から下も含めて見る。
    */
-  private upperBones: { node: THREE.Object3D; q: THREE.Quaternion; p: THREE.Vector3 }[] | null = null;
+  private upperBones: { node: THREE.Object3D; q: THREE.Quaternion; p: THREE.Vector3; w: THREE.Vector3 }[] | null = null;
   /**
    * 表示用の敵の位置。brain.pos が 1 コマで 0.3〜0.4m 飛ぶ（実測 pinball #376 で 0.379m。
    * 攻撃の踏み込み吸収や押し出しで起きる）。ゲームの位置は変えず、見た目だけ速度を制限して運ぶ。
    * 2m 以上離れたら瞬間移動（配置・リスポーン）とみなして合わせる。
    */
   private visualPos: THREE.Vector3 | null = null;
+  /** 前フレームに脚を IK で解いたか（FK→IK の切替で足が 1 コマで飛ぶのを防ぐ）。 */
+  private legsExactBefore = false;
+  /** 実際に root.position.z へ足している踏み込み量（戻りを滑らかにする）。 */
+  private lungeShown = 0;
+  private static readonly lungeReturnSpeed = 4;
   private static readonly visualPosSpeed = 3.5;
   private upperJumpBlend = 0;
   private static readonly upperBoneAngleLimit = 20 * Math.PI / 180;
@@ -367,6 +407,7 @@ export class EnemyFigureRunner {
     };
     // ベアハッグ（BearHugPose）: 両腕を彼女の上腕の外から背中へ回して抱える。
     if (mine && hold && hold.kind === GrappleKind.BearHug && brain.isBearHugging) {
+      // SAFETY: ベアハッグの IK は「位置だけ」を使う口なので、位置を持つ最小の形に合わせる。
       const at = (v: THREE.Vector3 | null | undefined) => (v ? ({ position: v } as unknown as THREE.Object3D) : null);
       const herUp = new THREE.Vector3(0, 1, 0);
       const herRight = input.herRight;
