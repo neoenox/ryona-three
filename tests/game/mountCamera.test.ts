@@ -4,7 +4,7 @@ import { describe, expect, test } from 'vitest';
 import {
   MountCamera, blendShotOffset, fallbackRank, leanBlocksFace, makeProbe,
   FaceDistances, FaceHeights, MountMaxElevation, MountMinLens, MountFaceTarget, MountMinFov, HoldDodgeSharpness,
-  HoldDodgeSpeed, HoldLensMargin, RollShotSharpness,
+  RollShotSharpness,
   type MountCameraDeps,
 } from '../../src/game/feel/mountCamera';
 import { MountBeat } from '../../src/game/feel/groundMount';
@@ -161,7 +161,7 @@ describe('跨った最初の 1 回（候補の総当たり → カット → ズ
   });
 });
 
-describe('固定中（動かさない・レンズを避ける・選び直す）', () => {
+describe('固定中（パンチ中もカメラを動かさない）', () => {
   test('固定中は同じ位置・注視点・画角を、追従 40/s で要求し続ける（cut しない）', () => {
     const t = setup();
     t.frame();
@@ -178,100 +178,48 @@ describe('固定中（動かさない・レンズを避ける・選び直す）'
     }
   });
 
-  test('腕などがレンズの前に来たら、最大 0.35m ずらして避ける（余裕 0.5 + 0.25m を取り戻す）', () => {
+  test('パンチの腕などがレンズの前に来ても、カメラは動かない（固定のまま）', () => {
     const t = setup();
     t.frame();
     const held = t.shots[t.shots.length - 1];
     const pos = held.position.clone();
-    // レンズの 0.3m 前方（注視点側）に敵の球（半径 0.15m）を置く: レンズとの距離 0.15m
+    // レンズの 0.3m 前方（注視点側）に敵の球を置く。以前は最大 0.35m ずらして避けていた。
     const toward = held.target.clone().sub(pos).normalize();
     t.state.figures = [sphereAt(pos.clone().addScaledVector(toward, 0.3), 0.3)];
     t.shots.length = 0;
-    t.frame();
-    const dodged = t.shots[t.shots.length - 1];
-    expect(dodged.position.distanceTo(pos)).toBeGreaterThan(0.04);
-    expect(dodged.position.distanceTo(pos)).toBeLessThanOrEqual(0.35 + 1e-6);
-    expect(dodged.cut).toBe(false);
-    expect(t.cam.mountLens).toBeGreaterThan(0.15);
+    for (let i = 0; i < 30; i++) t.frame();
+    expect(t.shots.length).toBe(30);
+    for (const s of t.shots) {
+      expect(s.cut).toBe(false);
+      expect(s.position.distanceTo(pos)).toBeLessThan(1e-6);
+      expect(s.target.distanceTo(held.target)).toBeLessThan(1e-6);
+      expect(s.fov).toBeCloseTo(held.fov, 6);
+    }
+    expect(t.cam.isHolding).toBe(true);
   });
 
-  test('レンズ前の敵が居座っても、毎フレームの移動は小さく（飛ばさず）、余計なカットを要求しない', () => {
+  test('レンズ前の敵が居座っても、顔が隠れ続けても、選び直さず同じ画を要求し続ける', () => {
     const t = setup();
     t.frame();
     const held = t.shots[t.shots.length - 1];
-    const home = held.position.clone();
-    const toward = held.target.clone().sub(home).normalize();
-    const side = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), toward).normalize();
-    // レンズの前方 0.6m・横 0.75m に敵の球（半径 0.35m）: レンズとの距離 0.61m（下限 0.5m は超える）で、
-    // ずらさないと余裕（下限 + 0.25m）を確保できない。顔への線分からは横に外れているので顔は隠さない。
-    t.state.figures = [sphereAt(home.clone().addScaledVector(toward, 0.6).addScaledVector(side, 0.75), 0.7)];
-
-    // 1 フレームで動ける量の上限（HoldDodgeSpeed）。0.2〜0.35m のずらしを 1 フレームで飛ばさない。
-    const bound = HoldDodgeSpeed / 60 + 1e-6;
-    let prev = home.clone();
-    let minLens = Number.MAX_VALUE;
-    for (let i = 0; i < 60; i++) {
-      t.frame();
-      const s = t.shots[t.shots.length - 1];
-      expect(s.cut).toBe(false);
-      expect(s.position.distanceTo(prev)).toBeLessThanOrEqual(bound);
-      expect(t.cam.mountLens).toBeGreaterThanOrEqual(MountMinLens);
-      minLens = Math.min(minLens, t.cam.mountLens);
-      prev = s.position.clone();
-    }
-    // 居座っている間は、ずらした画で止まる（左右へ入れ替わらない）＝ レンズの余裕も確保できている。
-    expect(t.cam.isHolding).toBe(true);
-    expect(t.cam.mountLens).toBeGreaterThanOrEqual(MountMinLens + HoldLensMargin - 1e-3);
-
-    // 敵が去ったら、カットせずに元の画へ戻る。
-    t.state.figures = [];
-    for (let i = 0; i < 30; i++) {
-      t.frame();
-      const s = t.shots[t.shots.length - 1];
-      expect(s.cut).toBe(false);
-      expect(s.position.distanceTo(prev)).toBeLessThanOrEqual(bound);
-      prev = s.position.clone();
-    }
-    expect(t.cam.isHolding).toBe(true);
-    expect(t.shots[t.shots.length - 1].position.distanceTo(home)).toBeLessThan(1e-3);
-    expect(minLens).toBeGreaterThanOrEqual(MountMinLens);
-  });
-
-  test('顔が隠れ続けて 0.4 秒たつと、その姿勢で選び直す（固定を解く）。一瞬の遮りでは選び直さない', () => {
-    const t = setup();
-    t.frame();
-    const held = t.shots[t.shots.length - 1];
-    // 顔の手前に大きな敵（レンズは塞がない遠さ）
     const face = t.state.head.position;
     const toLens = held.position.clone().sub(face).normalize();
-    const blocker = sphereAt(face.clone().addScaledVector(toLens, 0.7), 0.5);
-    t.state.figures = [blocker];
-    for (let i = 0; i < 12; i++) t.frame(1 / 60); // 0.2 秒
-    expect(t.cam.isHolding).toBe(true);
-    t.state.figures = [];
-    for (let i = 0; i < 5; i++) t.frame(1 / 60); // 隠れが解けたので数え直す
-    t.state.figures = [blocker];
-    for (let i = 0; i < 30; i++) t.frame(1 / 60); // 0.5 秒続く
-    // 選び直したあと、同じフレームで新しい画を選んで再び固定に入るので、固定の位置が変わっているか、選び直しの記録がある
-    const repicked = t.shots.some(s => s.cut);
-    expect(repicked).toBe(true);
-  });
-
-  test('レンズが敵に埋まり下限を割ると、待たずに選び直す', () => {
-    const t = setup();
-    t.frame();
-    const held = t.shots[t.shots.length - 1];
-    // レンズの周りを敵が取り囲む（どこへずらしても下限 0.5m を割る）
-    t.state.figures = [sphereAt(held.position.clone(), 1.2)];
-    t.frame();
-    // 待たずに（0.4 秒を待たず 1 フレームで）固定を解いている
-    expect(t.cam.isHolding).toBe(false);
-    expect(t.cam.mountLens).toBeLessThan(MountMinLens + 0.06);
+    // 顔の手前を塞ぐ敵と、レンズの周りを取り囲む敵を交互に置く。
     t.shots.length = 0;
-    t.frame();
-    // 次のフレームで、敵に埋まっていない新しい画へ切る
-    expect(t.shots.some(x => x.cut)).toBe(true);
-    expect(t.cam.mountLens).toBeGreaterThanOrEqual(MountMinLens);
+    for (let i = 0; i < 120; i++) {
+      t.state.figures = i % 40 < 20
+        ? [sphereAt(face.clone().addScaledVector(toLens, 0.7), 0.5)]
+        : [sphereAt(held.position.clone(), 1.2)];
+      t.frame();
+    }
+    expect(t.shots.length).toBe(120);
+    for (const s of t.shots) {
+      expect(s.cut).toBe(false);
+      expect(s.position.distanceTo(held.position)).toBeLessThan(1e-6);
+      expect(s.target.distanceTo(held.target)).toBeLessThan(1e-6);
+      expect(s.fov).toBeCloseTo(held.fov, 6);
+    }
+    expect(t.cam.isHolding).toBe(true);
   });
 });
 
